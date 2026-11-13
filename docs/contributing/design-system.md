@@ -108,8 +108,11 @@ colours.
   active, focus and selected states.
 - Error, warning, success and run colours stay separate; never recolour errors or series to the
   accent.
-- Run colours follow W&B's light and dark palettes in both themes
-  ([research notes](../history/wandb-reference.md#run-colors)).
+- Run colours come from W&B's 16-colour palette (`run-colors.ts`): a run takes the colour of
+  its creation index, a group the colour of its value's hash, and a view may override either.
+  Each colour has a light and a dark value; dark values are lightened where needed to reach
+  3:1 for marks and 4.5:1 for text on the dark surfaces. A custom hex colour is shown exactly
+  as chosen in both themes.
 - Contrast: 4.5:1 for text, 3:1 for large text and for control and focus indicators. Check the
   rendered colours in both themes, including hover, focus, pressed, selected, loading and error
   states.

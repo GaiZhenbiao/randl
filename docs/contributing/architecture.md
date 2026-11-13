@@ -156,9 +156,8 @@ live run that logs only scalars gets `{unchanged: true}` for its media panels.
 - `panel-frame.ts` admits one panel data update per animation frame;
   `linked-frame.ts` coalesces linked hover and cursor updates across panels.
 
-Measured costs and the history of these choices are in
-[../history/performance.md](../history/performance.md); current budgets are in
-[../guides/performance.md](../guides/performance.md).
+The budgets these choices are held to are in
+[../guides/performance.md](../guides/performance.md#performance-budgets).
 
 ## Live updates
 

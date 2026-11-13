@@ -65,18 +65,19 @@ A parent that matches no run leaves the run marked **unresolved** in
 
 Each segment:
 
-| Field         | Meaning                                                                        |
-| ------------- | ------------------------------------------------------------------------------ |
-| `from_update` | The update the segment starts at.                                              |
-| `to_update`   | The update it ends at, or `null` while it runs.                                |
-| `host`        | The host.                                                                      |
-| `gpu_count`   | How many GPUs.                                                                 |
-| `gpu_ids`     | The GPU indices on the host, in PCI order. Rows of the GPU occupancy timeline. |
-| `gpu_model`   | The GPU model, for display.                                                    |
-| `slot`        | A legacy name for a group of GPUs; GPU requests have replaced slots.           |
+| Field         | Meaning                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `from_update` | The update the segment starts at.                                                       |
+| `to_update`   | The update it ends at, or `null` while it runs.                                         |
+| `host`        | The host.                                                                               |
+| `gpu_count`   | How many GPUs.                                                                          |
+| `gpu_ids`     | The GPU indices on the host, in PCI order. Rows of the GPU occupancy timeline.          |
+| `gpu_model`   | The GPU model, for display.                                                             |
+| `slot`        | A name for a group of GPUs on the host; a plan naming it runs on the GPUs it last used. |
 
 randl times each segment from the run's history using the project's `progressKey` (default
-`update`). A running run that logs no compute block sits on the GPUs its plan's claim was given.
+`update`), and leaves out the time a run was paused: a gap of over 30 minutes between history
+records, after which the same run resumed. A running run that logs no compute block sits on the GPUs its plan's claim was given.
 
 ## Where it is read
 

@@ -72,8 +72,7 @@ randl plans move --project team/navigation --id v6 --before v5 --by me
 
 On the Plans page, drag a waiting plan up or down, or use **Move earlier** and **Move later**.
 Above the queue, each host's GPUs show as free, running, claimed or reserved. Each waiting plan
-shows its GPU request, where and when it is projected to start, how long it runs and what runs
-alongside it. A plan no host can run says why: no GPUs registered, no allowed host, or too few
+shows its GPU request, where and when it is projected to start and how long it runs. A plan no host can run says why: no GPUs registered, no allowed host, or too few
 matching GPUs. **History** in the header lists plans that are over (done, stopped and
 cancelled) by month.
 
@@ -98,6 +97,17 @@ The **GPU occupancy** timeline has a row per GPU, grouped by host. It shows past
 runs up to now and on to their estimated end, claimed plans, and waiting plans where the
 allocator would start them (hatched). Reserved GPUs are struck through.
 
+A run is drawn on the GPUs its `lineage.compute` block names, for the time it logged. A run
+paused and later resumed under the same run ID (no history record for over 30 minutes) draws as
+separate bars, leaving its GPUs free in between; a shorter silence, such as a crash relaunched on
+the same GPUs, stays one bar. A finished run without a compute block is not drawn; add one with
+`run_metadata_update`:
+
+```sh
+randl runs update-meta --id team/navigation/wide02 --by backfill \
+  --merge '{"lineage": {"compute": {"host": "gpu-a", "gpu_count": 2, "segments": [{"from_update": 0, "to_update": null, "host": "gpu-a", "gpu_count": 2, "gpu_ids": [0, 1]}]}}}'
+```
+
 The projection runs the same allocation rules forward in time. How long things take:
 
 | What           | Length or end, first that is known                                                                                                                                                                                                          |
@@ -105,11 +115,9 @@ The projection runs the same allocation rules forward in time. How long things t
 | A running run  | Its measured progress: the summary's `progressKey` (default `update`) toward the config's `budgetKey` (default `rl.algorithm.total_updates`) from `startKey`, at its own pace; else its plan's `estimated_hours` from when the plan started |
 | A waiting plan | Its `estimated_hours`; else its `updates` (or config budget, or the usual length on that host) at the recent pace there; else a 6-hour placeholder                                                                                          |
 
-The queue and the timeline's tooltips say which: "runs 14h, as its plan estimates" for a stated
-estimate, "runs about 9h" for one inferred from pace, and "length unknown" for the placeholder.
+The queue shows a stated estimate as "runs 14h", a length inferred from pace as "runs about
+9h", and the placeholder as "length unknown"; the timeline's tooltips name the source.
 Set the progress keys in Lineage settings.
-[`project_occupancy`](../reference/tools.md#project_occupancy) returns the timeline, with plans
-that fit no host as `unfit`.
 
 ## 4. Host agents
 

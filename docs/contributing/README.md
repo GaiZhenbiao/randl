@@ -84,8 +84,8 @@ node scripts/seed-demo.mjs --data-dir /tmp/randl-demo     # synthetic demo proje
 
 ## Writing documentation
 
-- Describe current behaviour in the present tense. Change history belongs in commits; dated
-  decision records go in [docs/history](../history/README.md).
+- Describe only current behaviour, in the present tense, and update the docs in the same change
+  as the code. What changed and why belongs in commit messages, never in the docs.
 - Give each fact one home and link to it.
 - Use the synthetic project `team/navigation`, hosts `gpu-a` and `gpu-b`, and run IDs such as
   `wide02` in examples.

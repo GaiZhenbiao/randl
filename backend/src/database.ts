@@ -23,7 +23,7 @@ import { Artifacts } from './artifact-store.js';
 import { Ledger, seconds, claimTimeout, type GpuRequest, type Plan, type PlanEvent } from './ledger.js';
 import { choose, moveWithin, queueOrder, statusFromRun } from './plan-queue.js';
 import { ensureTables } from './schema.js';
-import { occupancy, type OccupancyPlan, type OccupancyRun } from './occupancy.js';
+import { occupancy, pauseGap, type OccupancyPlan, type OccupancyRun } from './occupancy.js';
 import {
   RunMatcher,
   acyclic,
@@ -3140,6 +3140,15 @@ export class Store {
           () => this.reachedAt(row.id, settings.progressKey, compute!.segments),
           () => 256,
         );
+      // A run paused and resumed later (the same run ID) held its GPUs only while it logged.
+      if (compute || row.state === 'running') {
+        const active = this.remembered(
+          JSON.stringify(['active', row.id, row.revision]),
+          () => this.activeSpans(row.id),
+          (spans) => 64 + (spans?.length ?? 0) * 16,
+        );
+        if (active) run.active = active;
+      }
       runs.push(run);
       if (due()) yield;
     }
@@ -3201,6 +3210,26 @@ export class Store {
       metric: settings.metric,
       scale: settings.scale,
     };
+  }
+  /**
+   * The spans of time a run logged in, split where its history's `_timestamp` stops for longer
+   * than `pauseGap` (a run paused and resumed later), or null when it never paused.
+   */
+  private activeSpans(run: string): [number, number][] | null {
+    if (!this.history.hasPoints(run, '_timestamp')) return null;
+    const times = this.history.series(run, '_timestamp').values,
+      spans: [number, number][] = [];
+    let start = times[0],
+      last = times[0];
+    for (const time of times) {
+      if (time - last > pauseGap) {
+        spans.push([start, last]);
+        start = time;
+      }
+      last = Math.max(last, time);
+    }
+    spans.push([start, last]);
+    return spans.length > 1 ? spans : null;
   }
   /** When a run's progress first reached each segment boundary, by its `_timestamp`. */
   private reachedAt(run: string, key: string, segments: { from_update: number | null }[]) {

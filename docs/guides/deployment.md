@@ -126,11 +126,14 @@ tar -C /srv -czf /backups/randl-$(date +%F).tar.gz randl
 systemctl start randl
 ```
 
-**While it runs:** copy the database with SQLite's online backup, which is consistent even
-during writes, then the files. Never copy only a live `randl.sqlite3` without its WAL.
+**While it runs:** copy the database with `VACUUM INTO` on a read-only connection, then the
+files. It reads the whole database in one read transaction, a consistent snapshot that runs keep
+writing beside. Never copy only a live `randl.sqlite3` without its WAL. Avoid the `sqlite3`
+shell's `.backup` on a busy server: it starts over whenever the database changes between its
+steps, so while runs are logging it may never finish.
 
 ```sh
-sqlite3 /srv/randl/randl.sqlite3 ".backup /backups/randl-$(date +%F).sqlite3"
+sqlite3 'file:/srv/randl/randl.sqlite3?mode=ro' "VACUUM INTO '/backups/randl-$(date +%F).sqlite3'"
 rsync -a /srv/randl/files /srv/randl/artifacts /srv/randl/plugins /srv/randl/pi /backups/randl-files/
 ```
 
@@ -164,8 +167,8 @@ both.
 ### Schema changes
 
 At startup the server creates missing tables and adds missing columns to existing ones; it never
-drops or rewrites columns. Some startup steps convert stored records to a newer shape (for
-example, plans saved with a host and slot gain a GPU request). The database records its storage
+drops or rewrites columns. Some startup steps convert stored records to the shape the current
+code uses. The database records its storage
 format, and the server refuses a data directory in a format it does not support rather than
 guessing.
 

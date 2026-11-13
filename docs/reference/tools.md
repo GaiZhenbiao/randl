@@ -2720,7 +2720,7 @@ Response:
 
 ### idea_promote
 
-Make a planned run from an idea: its draft's plan fields, then its hypothesis and source, then the plan fields given here (host, slot or pool, queue, name, change, rule, config_yaml, …). plan is the new plan's id (default: the plan the idea was made from, else the idea's id). The plan links to the idea (plan.idea) and the idea becomes promoted with plan set. Promoting again to the same plan changes nothing; IDEA_PLAN_EXISTS when that plan id is taken.
+Make a planned run from an idea: its draft's plan fields, then its hypothesis and source, then the plan fields given here (resources, estimated_hours, queue, name, change, rule, config_yaml, …). plan is the new plan's id (default: the plan the idea was made from, else the idea's id). The plan links to the idea (plan.idea) and the idea becomes promoted with plan set. Promoting again to the same plan changes nothing; IDEA_PLAN_EXISTS when that plan id is taken.
 
 Not available to the Assistant.
 

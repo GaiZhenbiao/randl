@@ -117,9 +117,8 @@ after `npm run build`.
 ### Performance
 
 These measure time or memory against fixed budgets on seeded synthetic runs. Results depend
-on the machine; run them on an otherwise idle one. Budgets and past measurements are in
-[../guides/performance.md](../guides/performance.md) and
-[../history/performance.md](../history/performance.md).
+on the machine; run them on an otherwise idle one. The budgets are listed in
+[../guides/performance.md](../guides/performance.md#performance-budgets).
 
 | Command                      | Measures                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------- |

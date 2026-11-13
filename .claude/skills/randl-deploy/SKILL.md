@@ -41,7 +41,7 @@ against a copy of the data:
 
 ```sh
 mkdir -p /tmp/randl-rehearsal
-sqlite3 /srv/randl/randl.sqlite3 ".backup /tmp/randl-rehearsal/randl.sqlite3"
+sqlite3 'file:/srv/randl/randl.sqlite3?mode=ro' "VACUUM INTO '/tmp/randl-rehearsal/randl.sqlite3'"
 node backend/dist/cli.js serve --port 8799 --data-dir /tmp/randl-rehearsal
 ```
 
@@ -51,13 +51,15 @@ Check the change there (`RANDL_URL=http://127.0.0.1:8799`), then stop it.
 
 ```sh
 STAMP=$(date +%Y%m%d-%H%M%S)
-sqlite3 /srv/randl/randl.sqlite3 ".backup /backups/randl-$STAMP.sqlite3"
+sqlite3 'file:/srv/randl/randl.sqlite3?mode=ro' "VACUUM INTO '/backups/randl-$STAMP.sqlite3'"
 cp -a /opt/randl-frontend /backups/randl-frontend-$STAMP     # if a dashboard copy is served
 git rev-parse HEAD > /backups/randl-$STAMP.commit
 ```
 
-`.backup` is consistent while the server runs. Copying `randl.sqlite3` alone with `cp` is not
-(it misses the WAL). For a full restore point also copy `files/`, `artifacts/`, `plugins/` and
+`VACUUM INTO` on a read-only connection copies a consistent snapshot while the server runs and
+runs keep logging. Do not use the shell's `.backup` on a live server: it restarts whenever the
+database changes between its steps and may never finish. Copying `randl.sqlite3` alone with
+`cp` is not consistent (it misses the WAL). For a full restore point also copy `files/`, `artifacts/`, `plugins/` and
 `pi/`, or stop the server and copy the whole directory.
 
 ## 4. Restart on the same port

@@ -292,18 +292,6 @@
   };
   /** Plans no host can run, and why. */
   let unfit = $derived(new Map((occupancy?.unfit ?? []).map((item) => [item.id, item.reason])));
-  /** What else is running or projected to run while a plan starts: its company. */
-  const alongside = (bar: Bar) =>
-    (occupancy?.bars ?? [])
-      .filter(
-        (other) =>
-          other !== bar &&
-          (other.kind === 'remaining' || other.kind === 'planned') &&
-          other.start <= bar.start + 60 &&
-          other.end > bar.start + 60 &&
-          (other.run ?? other.plan) !== bar.plan,
-      )
-      .map((other) => other.name);
   /** When a plan ended: when its run last reported, else its last change of status. */
   const ended = (plan: Plan) => {
     const run = plan.run ? runById.get(plan.run) : undefined;
@@ -979,9 +967,7 @@
       {#if bar}<span>{clock(bar.start)} → {estimate ? clock(estimate.end) : '?'}</span>
         <span class="queue-sub"
           >{estimate
-            ? $t(estimate.basis === 'estimate' ? 'plans.lane.endsInEstimated' : 'plans.lane.endsIn', {
-                wait: span(estimate.end - now),
-              })
+            ? $t('plans.lane.endsIn', { wait: span(estimate.end - now) })
             : $t('plans.lane.noEstimate')}</span
         >{/if}
       {#if bar?.inferred}<span class="queue-sub">{$t('plans.lane.fromPlan')}</span>{/if}
@@ -1083,13 +1069,7 @@
                 length: span(at.end - at.start),
               })}</span
         >
-        {#if alongside(at).length}<span class="queue-sub queue-alongside"
-            >{$t('plans.gpus.alongside', {
-              names: alongside(at)
-                .map((name) => name.split('_')[0])
-                .join(', '),
-            })}</span
-          >{/if}{/if}
+        {/if}
     </td>
     <td class="queue-col-state">
       <Tag size="sm" type={plan.status === 'planned' ? 'cool-gray' : statusTag(plan)}

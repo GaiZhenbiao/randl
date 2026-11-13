@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from '../backend/dist/server.js';
 import { occupancy, placeholderLength } from '../backend/dist/occupancy.js';
+import { Store } from '../backend/dist/database.js';
+import { lineageDefaults } from '../backend/dist/lineage.js';
 
 // GPU occupancy for the Plans page, with synthetic hosts, runs and plans.
 const hour = 3600,
@@ -164,6 +166,55 @@ test("a plan's estimated hours set its length; running runs keep their measured 
   // 100 updates at the median pace of alpha's single-GPU runs: 36 and 360 s per update.
   assert.equal(bar('plan:inferred').end - bar('plan:inferred').start, 100 * 198);
   assert.equal(bar('plan:inferred').basis, 'pace');
+});
+
+test('a run paused and resumed draws apart, leaving its GPUs to the run between', () => {
+  const on56 = { host: 'alpha', gpu_count: 2, segments: [segment('alpha', 'a', [5, 6], 0)] };
+  const runs = [
+    // Logged 80-82 h, paused, then resumed 88-92 h: the same run ID.
+    run('paused', {
+      start: 80 * hour,
+      end: 92 * hour,
+      progress: 600,
+      from: 0,
+      compute: on56,
+      active: [
+        [80 * hour, 82 * hour],
+        [88 * hour, 92 * hour],
+      ],
+    }),
+    // Ran on the same GPUs during the pause.
+    run('between', { start: 82 * hour, end: 88 * hour, progress: 100, from: 0, compute: on56 }),
+    // Paused, then running again since 97 h.
+    run('again', {
+      state: 'running',
+      start: 93 * hour,
+      progress: 300,
+      budget: 600,
+      from: 0,
+      compute: { host: 'alpha', gpu_count: 1, segments: [segment('alpha', 'b', [1], 0)] },
+      active: [
+        [93 * hour, 94 * hour],
+        [97 * hour, 99 * hour],
+      ],
+    }),
+  ];
+  const result = occupancy(runs, [], now);
+  const of = (id) => result.bars.filter((bar) => bar.run === id);
+  assert.deepEqual(
+    of('paused').map((bar) => [bar.id, bar.start / hour, bar.end / hour, bar.kind]),
+    [
+      ['paused#0.0', 80, 82, 'past'],
+      ['paused#0', 88, 92, 'past'],
+    ],
+  );
+  // Nothing shares GPUs 5 and 6 with the run between, so it needs no lane.
+  assert.equal(of('between')[0].lanes ?? 1, 1);
+  // 300 updates in the 4 h it logged (1 h, then 97 h to now at 100 h), not the 7 h since it began.
+  const running = of('again').find((bar) => bar.kind === 'running');
+  assert.deepEqual([running.start / hour, running.end / hour], [97, 100]);
+  assert.equal(running.rate, (4 * hour) / 300);
+  assert.equal(of('again').find((bar) => bar.kind === 'remaining').end, now + 300 * running.rate);
 });
 
 test('plans queued after a run or a later plan wait for it; unknown lengths are placeholders', () => {
@@ -444,4 +495,49 @@ test('project_occupancy reads compute blocks, settings, history times and open p
     tools: module.toolCatalog,
   }));
   assert.equal(tools.find((tool) => tool.name === 'project_occupancy').agent, false);
+});
+
+test("a pause in a run's history (over 30 minutes without a record) splits its bar", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'randl-occupancy-pause-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new Store(directory);
+  t.after(() => store.close?.());
+  const t0 = Date.now() / 1000 - 6 * hour;
+  store.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'paused',
+    config: {
+      lineage: {
+        value: { compute: { host: 'k', gpu_count: 2, segments: [segment('k', 't', [2, 3], 0)] } },
+      },
+    },
+  });
+  // Logged for 20 minutes, silent for 2 hours, then 10 more: a 23-minute silence would not split.
+  store.ingest('e/p/paused', {
+    files: {
+      'wandb-history.jsonl': {
+        offset: 0,
+        content: [0, 600, 1200, 8400, 9000].map((offset, step) =>
+          JSON.stringify({ _step: step, _timestamp: t0 + offset, update: step * 10 }),
+        ),
+      },
+    },
+    complete: true,
+  });
+  store.db
+    .prepare('UPDATE runs SET created=?, started=?, finished=? WHERE id=?')
+    .run(t0, t0, t0 + 9000, 'e/p/paused');
+  const job = store.occupancy('e/p', lineageDefaults);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  assert.deepEqual(
+    step.value.bars
+      .filter((bar) => bar.run === 'e/p/paused')
+      .map((bar) => [bar.start - t0, bar.end - t0]),
+    [
+      [0, 1200],
+      [8400, 9000],
+    ],
+  );
 });

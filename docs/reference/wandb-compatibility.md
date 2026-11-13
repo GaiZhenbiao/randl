@@ -54,9 +54,6 @@ SDK 0.30.0 reports a resumed run's `_runtime` with a large offset
 increment rule ignores such jumps, so the stored runtime stays right, but the `_runtime` values in
 those history rows are stored as sent.
 
-For data written before this rule, stop the server and run
-`node scripts/rebuild-runtimes.mjs --data-dir DIR` once.
-
 ## Environment and command
 
 randl reads `wandb-metadata.json` after upload and stores host, OS, Python, executable,

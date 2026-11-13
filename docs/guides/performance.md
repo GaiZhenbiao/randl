@@ -2,8 +2,7 @@
 
 Randl stays responsive by loading only panels on or near the screen, sending each chart
 only as many points as its width can show, caching responses in the browser and on the
-server, and batching live updates. Most of this needs no setup. For the decisions and
-measurements behind it, see the [performance history](../history/performance.md).
+server, and batching live updates. Most of this needs no setup.
 
 ## Settings you can change
 
@@ -131,8 +130,7 @@ charts and snapshots run as jobs in 20 ms slices that yield every 4,096 records,
 writes and other panels are served in between; a job stops when its request is
 abandoned. The server keeps 16 MiB of chart responses and 64 MiB of per-run derived
 series. An unchanged chart returns a revision token, and a changed one a point diff when
-that is smaller. Text responses of 1 KiB or more are compressed with Brotli or gzip.
-Recording request metrics was measured at about 0.3 µs per request. See
+that is smaller. Text responses of 1 KiB or more are compressed with Brotli or gzip. See
 the [architecture notes](../contributing/architecture.md) for the full request flow.
 
 ## Performance budgets

@@ -49,8 +49,3 @@ The tool and CLI references are generated from the code by `npm run docs`, and
 `.claude/skills/` holds skills for coding agents such as Claude Code: tracking runs and the
 ledger, planning and host agents, the workspace, custom panels and deployment. Each skill
 is a short procedure that links back to these pages.
-
-## History
-
-[history/](history/README.md) keeps records of past decisions and measurements. They
-describe how randl got here, not how it works now.

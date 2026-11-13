@@ -6795,37 +6795,44 @@ th.findings-col-citations .findings-sort {
   overflow-wrap: anywhere;
 }
 .recipe-timeline {
-  position: relative;
+  /* Dots on a line: each dot centred on the line, the line running from one dot to the next. */
+  --dot: 11px;
+  --rail: 7px;
+  --gap: 16px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px 16px 16px 36px;
+  gap: var(--gap);
+  padding: 0 0 0 calc(var(--rail) * 2 + var(--dot));
 }
 .recipe-timeline li {
   position: relative;
   display: grid;
   gap: 2px;
+  min-width: 0;
   font-size: 14px;
   line-height: 20px;
 }
-/* A dot per promotion on a line; the current recipe's dot is filled. */
+/* A dot per promotion, on the first line of its entry; the current recipe's dot is filled. */
 .recipe-timeline li::before {
   position: absolute;
-  top: 6px;
-  left: -17px;
-  width: 9px;
-  height: 9px;
+  top: calc((20px - var(--dot)) / 2);
+  left: calc(-1 * (var(--rail) + var(--dot)));
+  box-sizing: border-box;
+  width: var(--dot);
+  height: var(--dot);
   border: 2px solid var(--cds-text-02);
   border-radius: 50%;
   background: var(--cds-ui-01);
   content: '';
 }
+/* The line from below this dot to the top of the next one, whatever this entry's height. */
 .recipe-timeline li:not(:last-child)::after {
   position: absolute;
-  top: 17px;
-  bottom: -15px;
-  left: -13px;
-  border-left: 1px solid var(--cds-ui-03);
+  top: calc((20px + var(--dot)) / 2);
+  bottom: calc(-1 * var(--gap) - (20px - var(--dot)) / 2);
+  left: calc(-1 * (var(--rail) + var(--dot) / 2) - 0.5px);
+  width: 1px;
+  background: var(--cds-ui-04);
   content: '';
 }
 .recipe-timeline li[aria-current='true']::before {
@@ -6834,7 +6841,7 @@ th.findings-col-citations .findings-sort {
 }
 .recipe-timeline-date {
   color: var(--cds-text-02);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .recipe-timeline-run {
   min-width: 0;
@@ -7564,11 +7571,6 @@ th.findings-col-citations .findings-sort {
   display: block;
   font-size: 13px;
   color: var(--cds-text-error);
-}
-.queue-alongside {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .queue-table {
   width: 100%;

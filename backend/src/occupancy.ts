@@ -28,6 +28,11 @@ export type OccupancyRun = {
   /** When the run reached each segment boundary, where its history told. */
   reached?: Record<number, number>;
   /**
+   * When it logged, where it paused and later resumed (the same run ID): the spans of time
+   * between pauses longer than `pauseGap`. Absent when it never paused.
+   */
+  active?: [number, number][];
+  /**
    * The plan it carries out's estimated length (seconds) and when that plan started, for a run
    * whose progress cannot tell its end.
    */
@@ -116,6 +121,11 @@ export type Occupancy = {
   unfit: { id: string; name: string; reason: string }[];
 };
 
+/**
+ * A run silent for longer than this, then logging again, was paused: its GPUs were free in
+ * between. Shorter silences (a crash relaunched on the same GPUs) keep it one bar.
+ */
+export const pauseGap = 30 * 60;
 /** How long a plan with no known budget or rate is drawn. */
 export const placeholderLength = 6 * 3600;
 const median = (values: number[]) => {
@@ -268,13 +278,22 @@ export function occupancy(
         if ((slotGpus.get(key)?.at ?? -Infinity) <= segment.start)
           slotGpus.set(key, { gpus: segment.gpu_ids, at: segment.start });
       }
-      // Seconds per update on this host and slot, from the segment's own progress.
+      // The times it logged in, without its pauses; a running run's last span runs to now.
+      const spans = (run.active ?? [[segment.start, segment.end]]).map(
+          ([from, to], i, all): [number, number] =>
+            live && i === all.length - 1 ? [from, now] : [from, to],
+        ),
+        pieces = spans
+          .map(([from, to]) => [Math.max(from, segment.start), Math.min(to, segment.end)])
+          .filter(([from, to]) => to > from),
+        parts = pieces.length ? pieces : [[segment.start, segment.end]],
+        worked = parts.reduce((sum, [from, to]) => sum + to - from, 0);
+      // Seconds per update on this host and slot, from the segment's own progress and the time
+      // it spent on it.
       const from = segment.from_update ?? (index === 0 ? run.from : null),
         to = segment.last ? run.progress : segment.to_update,
         rate =
-          from !== null && to !== null && to > from && segment.end > segment.start
-            ? (segment.end - segment.start) / (to - from)
-            : null;
+          from !== null && to !== null && to > from && worked > 0 ? worked / (to - from) : null;
       const count = segment.gpu_ids?.length || segment.gpu_count || 0;
       if (rate !== null) {
         note(rates, host + '#' + count, { rate, at: segment.end });
@@ -295,17 +314,20 @@ export function occupancy(
         rows: [],
         ...(placement ? { inferred: true } : {}),
       };
-      if (!(live && segment.last)) {
+      // Each part but the last (the one still running, for a live run) is a past bar.
+      const current = live && segment.last;
+      for (const [part, [start, end]] of parts.entries()) {
+        if (current && part === parts.length - 1) continue;
         bars.push({
           ...base,
-          id: run.id + '#' + index,
-          start: segment.start,
-          end: segment.end,
+          id: run.id + '#' + index + (part < parts.length - 1 ? '.' + part : ''),
+          start,
+          end,
           kind: 'past',
           estimated: false,
         });
-        continue;
       }
+      if (!current) continue;
       const remaining =
         rate !== null && run.budget !== null && run.progress !== null && run.budget > run.progress
           ? (run.budget - run.progress) * rate
@@ -321,7 +343,7 @@ export function occupancy(
         ...base,
         ...facts,
         id: run.id + '#' + index,
-        start: segment.start,
+        start: parts.at(-1)![0],
         end: now,
         kind: 'running',
         estimated: false,

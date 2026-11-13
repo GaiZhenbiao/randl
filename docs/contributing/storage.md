@@ -59,7 +59,7 @@ To add a column, add it to the table's declaration with a default; existing data
 it at the next start. `tests/schema-upgrade.test.mjs` covers this.
 
 One-off data repairs are scripts rather than startup steps: `scripts/rebuild-runtimes.mjs --data-dir DIR`
-recomputes run runtimes for data written before active-time runtimes. Stop
+recomputes every run's runtime from its stored history. Stop
 the server before running it.
 
 ## History tables

@@ -164,9 +164,10 @@ try {
     'p5_after',
     'p3_next',
   ]);
-  await expect(queue.locator('.plan-row', { hasText: 'p5_after' })).toContainText(
-    /in 1h · runs 3h, as its plan estimates/,
-  );
+  // A stated estimate shows plainly; an inferred length says "about".
+  await expect(
+    queue.locator('.plan-row', { hasText: 'p5_after' }).locator('.queue-sub', { hasText: 'in 1h' }),
+  ).toHaveText('in 1h · runs 3h');
   // The GPU strip: each host's GPUs now, the reserved host last.
   const strip = page.locator('.gpu-host');
   await expect(strip.locator('strong')).toHaveText(['hostA', 'hostB', 'hostR']);
