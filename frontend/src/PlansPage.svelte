@@ -36,9 +36,17 @@
 
   import { tool, apiMessage } from './api';
   import { t, number, date, locale, type Message, type MessageKey } from './i18n';
-  import { filterChoice, interceptLink, resultCount, runURL } from './ui';
+  import { filterChoice, interceptLink, resultCount, runChoices, runURL } from './ui';
   import type { OpenTarget, Plugin, Run } from './types';
-  import type { GpuRequest, Idea, InventoryGpu, Plan, RecipeEvent } from './lineage-graph';
+  import type {
+    ConfigChange,
+    GpuRequest,
+    Idea,
+    InventoryGpu,
+    Plan,
+    RecipeEvent,
+    StartsFrom,
+  } from './lineage-graph';
   import type { OccupancyData } from './plugins/occupancy';
 
   let {
@@ -177,7 +185,9 @@
   // GPUs for, then the waiting plans in the order the allocator takes them, each with its GPU
   // request and where and when the projection (the timeline's future) starts it.
   type Running = { id: string; name: string; bar: Bar | null; estimate: Bar | null };
-  const laneKey = (host: string, slot: string) => host + '\u0000' + slot;
+  /** The host a plan ran on or asks for: its allocation's, else its request's only host. */
+  const planHost = (plan: Plan) =>
+    plan.allocation?.host ?? (plan.resources?.hosts?.length === 1 ? plan.resources.hosts[0] : '');
   // The queue, and the plans that are over (done, stopped, cancelled, and started plans whose
   // run is not running), which the history shows.
   let board = $derived.by(() => {
@@ -332,26 +342,17 @@
     }
   });
   const pastLanes = $derived.by(() => {
-    const counts = new Map<string, { host: string; slot: string; count: number }>();
-    for (const plan of past) {
-      const key = laneKey(plan.host, plan.slot),
-        entry = counts.get(key) ?? { host: plan.host, slot: plan.slot, count: 0 };
-      entry.count++;
-      counts.set(key, entry);
-    }
+    const counts = new Map<string, number>();
+    for (const plan of past) counts.set(planHost(plan), (counts.get(planHost(plan)) ?? 0) + 1);
     return [...counts.entries()]
-      .map(([key, entry]) => ({ key, ...entry }))
-      .sort(
-        (a, b) =>
-          a.host.localeCompare(b.host, undefined, { numeric: true }) ||
-          a.slot.localeCompare(b.slot, undefined, { numeric: true }),
-      );
+      .map(([host, count]) => ({ key: host, host, count }))
+      .sort((a, b) => a.host.localeCompare(b.host, undefined, { numeric: true }));
   });
   /** The past plans the search and slot match, before the status filter. */
   const pastMatches = $derived.by(() => {
     const words = historySearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return past.filter((plan) => {
-      if (historyLane && laneKey(plan.host, plan.slot) !== historyLane) return false;
+      if (historyLane && planHost(plan) !== historyLane) return false;
       if (!words.length) return true;
       const text = [
         plan.id,
@@ -359,8 +360,7 @@
         plan.change,
         plan.hypothesis,
         plan.rule,
-        plan.host,
-        plan.slot,
+        planHost(plan),
         plan.run ? (runById.get(plan.run)?.display_name ?? plan.run) : '',
       ]
         .join(' ')
@@ -547,7 +547,7 @@
       busy = false;
     }
   }
-  let runItems = $derived(runs.map((run) => ({ id: run.id, text: run.display_name })));
+  let runItems = $derived(runChoices(runs));
   const choice = {
     selectionClearedText: '',
     translateWithIdSelection: () => $t('common.combobox.clear'),
@@ -558,10 +558,12 @@
   type Draft = {
     id: string;
     name: string;
-    parent: string;
-    parentUpdate: string;
     hypothesis: string;
     change: string;
+    /** The change summary last drafted from the config: replaced by the next draft until edited. */
+    drafted: string;
+    /** The name proposed for a new plan: replaced by the next proposal until edited. */
+    proposed: string;
     baseline: string;
     rule: string;
     /** The GPU request: how many, at least how much memory, which model, on which hosts. */
@@ -570,13 +572,12 @@
     model: string;
     hosts: string[];
     queue: string;
-    updates: string;
+    after: string;
     estimatedHours: string;
     config_yaml: string;
     /** The config file as loaded: sent again only when edited, so its bytes stay as they are. */
     configYamlLoaded: string;
     resume_run: string;
-    config: string;
     status: Plan['status'];
     /** Claimed by a host agent, its run not logged yet. */
     claimed: boolean;
@@ -584,7 +585,21 @@
     /** Promoting this idea: saving makes the plan from it. */
     fromIdea: string | null;
   };
+  /** What randl derives for the plan being edited (plan_derive). */
+  type Derived = {
+    starts_from: StartsFrom | null;
+    updates: number | null;
+    changes: {
+      against: { run: string; name: string; as: 'baseline' | 'starts_from'; config: string } | null;
+      count: number;
+      keys: ConfigChange[];
+    };
+    change: string;
+    config_plan: string | null;
+    estimate: { hours: number; host: string; seconds_per_update: number } | null;
+  };
   let draft = $state<Draft | null>(null),
+    planDerived = $state<Derived | null>(null),
     editError = $state<Message>(''),
     saving = $state(false);
   /** The hosts and GPU models the inventory lists, for the request's choices. */
@@ -595,6 +610,15 @@
     ...new Set(inventory.flatMap((host) => host.gpus.map((gpu) => gpu.model)).filter(Boolean)),
   ]);
   const text = (value: unknown) => (value === null || value === undefined ? '' : String(value));
+  /** A config value in a change list: small and large numbers in exponent form, as configs write them. */
+  const shownValue = (value: unknown) =>
+    value === undefined
+      ? $t('plans.edit.unset')
+      : typeof value === 'number' && value !== 0 && (Math.abs(value) < 1e-3 || Math.abs(value) >= 1e7)
+        ? value.toExponential()
+        : typeof value === 'string'
+          ? value
+          : JSON.stringify(value);
   /** A draft from a plan, or from the plan fields an idea keeps. */
   function draftOf(plan: Partial<Plan> & Record<string, unknown>, created: boolean): Draft {
     const yaml = text(plan.config_yaml),
@@ -602,10 +626,10 @@
     return {
       id: text(plan.id),
       name: text(plan.name),
-      parent: text(plan.parent),
-      parentUpdate: text(plan.parentUpdate),
       hypothesis: text(plan.hypothesis),
       change: text(plan.change),
+      drafted: '',
+      proposed: '',
       baseline: text(plan.baseline),
       rule: text(plan.rule),
       gpuCount: text(request?.gpus ?? 1),
@@ -613,29 +637,58 @@
       model: text(request?.model),
       hosts: [...(request?.hosts ?? [])],
       queue: text(plan.queue),
-      updates: text(plan.updates),
+      after: text(plan.after),
       estimatedHours: text(plan.estimated_hours),
       config_yaml: yaml,
       configYamlLoaded: created ? yaml : '',
       resume_run: text(plan.resume_run),
-      config: plan.config ? JSON.stringify(plan.config, null, 2) : '',
       status: plan.status ?? 'planned',
       claimed: !!plan.claim && !plan.run,
       created,
       fromIdea: null,
     };
   }
+  /**
+   * A name for a new plan: the latest plan's name with the next free version number (one past
+   * the highest vN among plans and runs), such as forest-v672-, for the rest to be typed.
+   */
+  function nextName() {
+    const version = /(^|[^a-z0-9])v(\d+)(?![0-9])/i;
+    let top = 0;
+    for (const name of [...(plans ?? []).map((plan) => plan.name), ...runs.map((run) => run.display_name)]) {
+      const match = version.exec(name);
+      if (match) top = Math.max(top, Number(match[2]));
+    }
+    if (!top) return '';
+    const latest = [...(plans ?? [])]
+      .sort((a, b) => b.created - a.created)
+      .find((plan) => version.test(plan.name));
+    if (!latest) return 'v' + (top + 1);
+    const match = version.exec(latest.name)!,
+      at = match.index + match[1].length,
+      rest = latest.name.slice(at + match[0].length - match[1].length);
+    return latest.name.slice(0, at) + 'v' + (top + 1) + (/^[-_]/.test(rest) ? rest[0] : '');
+  }
   function edit(plan?: Plan) {
     editError = '';
+    planDerived = null;
     if (historyOpen) {
       historyOpen = false;
       reopenHistory = true;
     }
     draft = draftOf(plan ?? {}, !!plan);
   }
+  // A new plan's name is the next free version until it is edited; it follows the plans and
+  // runs as they load.
+  $effect(() => {
+    if (!draft || draft.created || draft.fromIdea || draft.name !== draft.proposed) return;
+    const next = nextName();
+    if (next !== draft.proposed) draft.name = draft.proposed = next;
+  });
   /** Opens the editor on a plan made from an idea; saving promotes the idea. */
   function promote(idea: Idea) {
     editError = '';
+    planDerived = null;
     const kept = idea.draft ?? {};
     draft = {
       ...draftOf(
@@ -663,27 +716,77 @@
   );
   const positive = (text: string | undefined) =>
     !text?.trim() || (Number.isFinite(Number(text)) && Number(text) > 0);
-  let updatesValid = $derived(positive(draft?.updates));
-  let hoursValid = $derived(positive(draft?.estimatedHours) && Number(draft?.estimatedHours || 0) <= 100000);
-  let configError = $derived.by(() => {
-    if (!draft?.config.trim()) return false;
-    try {
-      const value = JSON.parse(draft.config);
-      return !value || typeof value !== 'object' || Array.isArray(value);
-    } catch {
-      return true;
+  let hoursValid = $derived(
+    positive(draft?.estimatedHours) && Number(draft?.estimatedHours || 0) <= 100000,
+  );
+  /** The GPU request as the editor states it. */
+  function requestOf(value: Draft): GpuRequest {
+    return {
+      gpus: Number(value.gpuCount),
+      ...(value.minMemory.trim() ? { min_memory_gb: Number(value.minMemory) } : {}),
+      ...(value.model.trim() ? { model: value.model.trim() } : {}),
+      ...(value.hosts.length ? { hosts: value.hosts } : {}),
+    };
+  }
+  /** An ID from a plan's name: the name without spaces or slashes. */
+  const idOf = (name: string) => name.trim().replace(/[\s/]+/g, '-').slice(0, 200);
+  /** The plan's ID: as typed, else the one its config logs, else made from its name. */
+  let draftId = $derived(
+    draft
+      ? draft.created
+        ? draft.id
+        : draft.id.trim() || planDerived?.config_plan || idOf(draft.name)
+      : '',
+  );
+  // The run binds to the plan its config logs as lineage.plan.
+  let idMismatch = $derived(
+    !!draft && !!planDerived?.config_plan && planDerived.config_plan !== draftId,
+  );
+  // What randl derives from the plan as written, a moment after it changes.
+  let deriveTimer: ReturnType<typeof setTimeout> | undefined,
+    deriveRequest = 0;
+  $effect(() => {
+    if (!draft) return;
+    const body = {
+      project,
+      ...(draft.created ? { id: draft.id } : {}),
+      ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
+      config_yaml: draft.config_yaml || null,
+      resume_run: draft.resume_run || null,
+      baseline: draft.baseline || null,
+      ...(countValid && memoryValid ? { resources: requestOf(draft) } : {}),
+    };
+    const request = ++deriveRequest;
+    clearTimeout(deriveTimer);
+    deriveTimer = setTimeout(() => {
+      tool('plan_derive', body).then(
+        (value) => {
+          if (request === deriveRequest) planDerived = value as Derived;
+        },
+        () => {
+          if (request === deriveRequest) planDerived = null;
+        },
+      );
+    }, 300);
+    return () => clearTimeout(deriveTimer);
+  });
+  // The change summary starts as the draft from the config changes, and follows the next
+  // draft until it is edited.
+  $effect(() => {
+    const next = planDerived?.change;
+    if (!draft || !next) return;
+    if (!draft.change.trim() || draft.change === draft.drafted) {
+      draft.change = next;
+      draft.drafted = next;
     }
   });
   let validDraft = $derived(
     !!draft &&
-      !!(draft.id.trim() || draft.name.trim()) &&
-      !configError &&
-      [draft.parentUpdate, draft.queue].every(
-        (text) => !text.trim() || Number.isFinite(Number(text)),
-      ) &&
+      !!draftId &&
+      !draftId.includes('/') &&
+      [draft.queue].every((text) => !text.trim() || Number.isFinite(Number(text))) &&
       countValid &&
       memoryValid &&
-      updatesValid &&
       hoursValid,
   );
   /** Where a run or plan is: a host and its GPUs, such as gpu-a · GPUs 3, 4. */
@@ -698,34 +801,43 @@
       model: value.model ?? '',
     });
   }
+  /** What a plan can be queued after: the runs, and the other waiting or started plans. */
+  let afterItems = $derived(
+    draft
+      ? [
+          ...(plans ?? [])
+            .filter(
+              (plan) => plan.id !== draft!.id && ['planned', 'started'].includes(plan.status),
+            )
+            .map((plan) => ({
+              id: 'plan:' + plan.id,
+              text: plan.name,
+              note: $t(planStatusLabels[plan.status]),
+            })),
+          ...runChoices(runs),
+        ]
+      : [],
+  );
   async function save(status?: Plan['status']) {
     if (!draft) return;
     saving = true;
     editError = '';
-    const id = draft.id.trim() || draft.name.trim(),
+    const id = draftId,
       fields = {
-        name: draft.name.trim() || draft.id.trim(),
-        parent: draft.parent || null,
-        parentUpdate: numberOrNull(draft.parentUpdate),
+        name: draft.name.trim() || id,
         hypothesis: draft.hypothesis,
         change: draft.change,
         baseline: draft.baseline || null,
         rule: draft.rule,
-        resources: {
-          gpus: Number(draft.gpuCount),
-          ...(draft.minMemory.trim() ? { min_memory_gb: Number(draft.minMemory) } : {}),
-          ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
-          ...(draft.hosts.length ? { hosts: draft.hosts } : {}),
-        },
+        resources: requestOf(draft),
         queue: numberOrNull(draft.queue),
-        updates: numberOrNull(draft.updates),
+        after: draft.after.trim() || null,
         estimated_hours: numberOrNull(draft.estimatedHours),
         // Sent only when edited, as typed: the supervisor writes it byte for byte.
         ...(draft.config_yaml !== draft.configYamlLoaded
           ? { config_yaml: draft.config_yaml ? draft.config_yaml : null }
           : {}),
         resume_run: draft.resume_run || null,
-        config: draft.config.trim() ? JSON.parse(draft.config) : null,
       };
     try {
       if (draft.fromIdea)
@@ -818,17 +930,13 @@
           <dt>{$t('lineage.plan.rule')}</dt>
           <dd class="lineage-hypothesis">{plan.rule}</dd>
         </div>{/if}
-      {#if plan.parent}<div>
-          <dt>{$t('lineage.plan.parent')}</dt>
-          <dd>
-            {@render runLink(plan.parent)}{plan.parentUpdate === null
-              ? ''
-              : ' @' + $number(plan.parentUpdate)}
-          </dd>
-        </div>{/if}
-      {#if plan.resume_run}<div>
-          <dt>{$t('plans.edit.resumeRun')}</dt>
-          <dd>{@render runLink(plan.resume_run)}</dd>
+      {#if plan.starts_from}<div>
+          <dt>
+            {$t(
+              plan.starts_from.relation === 'resume' ? 'plans.edit.resumeRun' : 'lineage.plan.parent',
+            )}
+          </dt>
+          <dd>{@render startsFrom(plan.starts_from)}</dd>
         </div>{/if}
       {#if plan.after}<div>
           <dt>{$t('lineage.plan.after')}</dt>
@@ -851,6 +959,10 @@
   </li>
 {/snippet}
 
+{#snippet startsFrom(start: StartsFrom)}{#if start.run}{@render runLink(start.run)}{:else}<code
+      class="plan-checkpoint">{start.checkpoint}</code
+    >{/if}{start.update === null ? '' : ' @' + $number(start.update)}{/snippet}
+
 {#snippet planDetails(plan: Plan)}<div class="queue-details">
     <dl class="queue-facts">
       {#if plan.change}<div>
@@ -869,17 +981,13 @@
           <dt>{$t('lineage.plan.baseline')}</dt>
           <dd>{@render runLink(plan.baseline)}</dd>
         </div>{/if}
-      {#if plan.parent}<div>
-          <dt>{$t('lineage.plan.parent')}</dt>
-          <dd>
-            {@render runLink(plan.parent)}{plan.parentUpdate === null
-              ? ''
-              : ' @' + $number(plan.parentUpdate)}
-          </dd>
-        </div>{/if}
-      {#if plan.resume_run}<div>
-          <dt>{$t('plans.edit.resumeRun')}</dt>
-          <dd>{@render runLink(plan.resume_run)}</dd>
+      {#if plan.starts_from}<div>
+          <dt>
+            {$t(
+              plan.starts_from.relation === 'resume' ? 'plans.edit.resumeRun' : 'lineage.plan.parent',
+            )}
+          </dt>
+          <dd>{@render startsFrom(plan.starts_from)}</dd>
         </div>{/if}
       {#if plan.after}<div>
           <dt>{$t('lineage.plan.after')}</dt>
@@ -895,7 +1003,7 @@
           <dd>
             {$t('plans.lane.claimedBy', {
               by: plan.claim.by || '–',
-              host: [plan.claim.host, plan.claim.slot].filter(Boolean).join(' · ') || '–',
+              host: plan.claim.host || '–',
               when: when(plan.claim.at),
             })}
           </dd>
@@ -1420,20 +1528,15 @@
           size="sm"
           inline
           hideLabel
-          labelText={$t('plans.history.slot')}
+          labelText={$t('plans.history.host')}
           selected={historyLane}
           on:change={(event) => (historyLane = (event.target as HTMLSelectElement).value)}
           ><SelectItem
             value=""
-            text={$t('plans.history.allSlots')}
+            text={$t('plans.history.allHosts')}
           />{#each pastLanes as lane (lane.key)}<SelectItem
               value={lane.key}
-              text={[lane.host || $t('plans.queues.unassigned'), lane.slot]
-                .filter(Boolean)
-                .join(' · ') +
-                ' (' +
-                $number(lane.count) +
-                ')'}
+              text={(lane.host || $t('plans.queues.unassigned')) + ' (' + $number(lane.count) + ')'}
             />{/each}</Select
         >{/if}
     </div>
@@ -1479,9 +1582,8 @@
                     ></span>
                     <span class="plan-history-name">{plan.name}</span>
                     <span class="plan-history-meta"
-                      >{$t(planStatusLabels[plan.status])} · {[plan.host, plan.slot]
-                        .filter(Boolean)
-                        .join(' · ') || $t('plans.queues.unassigned')} · {$date(
+                      >{$t(planStatusLabels[plan.status])} · {planHost(plan) ||
+                        $t('plans.queues.unassigned')} · {$date(
                         ended(plan),
                         true,
                       )}</span
@@ -1571,12 +1673,19 @@
         <legend>{$t('plans.edit.section.run')}</legend>
         <div class="plan-form-grid">
           <div class="span-8">
-            <TextInput labelText={$t('plans.edit.name')} bind:value={draft.name} />
+            <TextInput
+              labelText={$t('plans.edit.name')}
+              helperText={draft.created ? '' : $t('plans.edit.nameHelp')}
+              bind:value={draft.name}
+            />
           </div>
           {#if !draft.created}<div class="span-4">
               <TextInput
                 labelText={$t('plans.edit.id')}
-                helperText={$t('plans.edit.idHelp')}
+                helperText={idMismatch ? '' : $t('plans.edit.idHelp')}
+                placeholder={planDerived?.config_plan || idOf(draft.name)}
+                warn={idMismatch}
+                warnText={$t('plans.edit.idMismatch', { id: planDerived?.config_plan ?? '' })}
                 bind:value={draft.id}
               />
             </div>{:else}<div class="span-4 plan-form-status">
@@ -1591,6 +1700,9 @@
                 ><code class="plan-form-id">{draft.id}</code></span
               >
             </div>{/if}
+          {#if draft.created && idMismatch}<p class="span-12 plan-form-warning">
+              {$t('plans.edit.idMismatch', { id: planDerived?.config_plan ?? '' })}
+            </p>{/if}
         </div>
       </fieldset>
       <fieldset class="plan-form-section">
@@ -1614,7 +1726,7 @@
               bind:value={draft.minMemory}
             />
           </div>
-          <div class="span-3">
+          <div class="span-6">
             <Select labelText={$t('plans.edit.model')} bind:selected={draft.model}
               ><SelectItem
                 value=""
@@ -1627,13 +1739,6 @@
                   text={draft.model}
                 />{/if}</Select
             >
-          </div>
-          <div class="span-3">
-            <TextInput
-              labelText={$t('plans.edit.queue')}
-              inputmode="numeric"
-              bind:value={draft.queue}
-            />
           </div>
           <fieldset class="span-12 plan-form-hosts">
             <legend class="bx--label">{$t('plans.edit.hosts')}</legend>
@@ -1651,31 +1756,62 @@
           </fieldset>
           <div class="span-4">
             <TextInput
+              labelText={$t('plans.edit.queue')}
+              inputmode="numeric"
+              bind:value={draft.queue}
+            />
+          </div>
+          <div class="span-8">
+            <Choice
+              {...choice}
+              labelText={$t('lineage.plan.after')}
+              helperText={$t('plans.edit.afterHelp')}
+              allowCustomValue
+              selectionClearedText={$t('common.combobox.selectionCleared')}
+              filterResultsText={(count) => resultCount(count, $t)}
+              translateWithId={(id) =>
+                $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+              items={afterItems}
+              selectedId={afterItems.some((item) => item.id === draft!.after)
+                ? draft.after
+                : undefined}
+              value={afterItems.some((item) => item.id === draft!.after) ? undefined : draft.after}
+              on:select={(event) => (draft!.after = String(event.detail.selectedId))}
+              on:input={(event) =>
+                (draft!.after = (event.target as HTMLInputElement | null)?.value ?? draft!.after)}
+              on:clear={() => (draft!.after = '')}
+            />
+          </div>
+          <div class="span-4">
+            <TextInput
               labelText={$t('plans.edit.estimatedHours')}
               inputmode="decimal"
+              placeholder={planDerived?.estimate ? $number(Number(planDerived.estimate.hours.toFixed(1))) : ''}
               invalid={!hoursValid}
               bind:value={draft.estimatedHours}
             />
           </div>
           <p class="span-8 plan-form-help plan-form-help-beside">
-            {$t('plans.edit.estimatedHoursHelp')}
+            {planDerived?.estimate
+              ? $t('plans.edit.estimatedHoursPace', {
+                  hours: $number(Number(planDerived.estimate.hours.toFixed(1))),
+                  host: planDerived.estimate.host,
+                })
+              : $t('plans.edit.estimatedHoursHelp')}
           </p>
-          <div class="span-4">
-            <TextInput
-              labelText={$t('plans.edit.updates')}
-              inputmode="numeric"
-              invalid={!updatesValid}
-              bind:value={draft.updates}
-            />
-          </div>
-          <p class="span-8 plan-form-help plan-form-help-beside">{$t('plans.edit.updatesHelp')}</p>
         </div>
       </fieldset>
       <fieldset class="plan-form-section">
         <legend>{$t('plans.edit.section.test')}</legend>
         <div class="plan-form-grid">
           <div class="span-12">
-            <TextInput labelText={$t('plans.edit.change')} bind:value={draft.change} />
+            <TextInput
+              labelText={$t('plans.edit.change')}
+              helperText={draft.change && draft.change === draft.drafted
+                ? $t('plans.edit.changeDrafted')
+                : ''}
+              bind:value={draft.change}
+            />
           </div>
           <div class="span-12">
             <TextArea
@@ -1688,6 +1824,7 @@
             <Choice
               {...choice}
               labelText={$t('lineage.plan.baseline')}
+              helperText={$t('plans.edit.baselineHelp')}
               selectionClearedText={$t('common.combobox.selectionCleared')}
               filterResultsText={(count) => resultCount(count, $t)}
               translateWithId={(id) =>
@@ -1704,27 +1841,15 @@
         </div>
       </fieldset>
       <fieldset class="plan-form-section">
-        <legend>{$t('plans.edit.section.start')}</legend>
+        <legend>{$t('plans.edit.section.config')}</legend>
         <div class="plan-form-grid">
-          <div class="span-8">
-            <Choice
-              {...choice}
-              labelText={$t('lineage.plan.parent')}
-              selectionClearedText={$t('common.combobox.selectionCleared')}
-              filterResultsText={(count) => resultCount(count, $t)}
-              translateWithId={(id) =>
-                $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
-              items={runItems}
-              selectedId={draft.parent || undefined}
-              on:select={(event) => (draft!.parent = String(event.detail.selectedId))}
-              on:clear={() => (draft!.parent = '')}
-            />
-          </div>
-          <div class="span-4">
-            <TextInput
-              labelText={$t('plans.edit.parentUpdate')}
-              inputmode="numeric"
-              bind:value={draft.parentUpdate}
+          <div class="span-12">
+            <TextArea
+              labelText={$t('plans.edit.configYaml')}
+              helperText={$t('plans.edit.configYamlHelp')}
+              rows={8}
+              class="plan-config-yaml"
+              bind:value={draft.config_yaml}
             />
           </div>
           <div class="span-12">
@@ -1742,30 +1867,56 @@
               on:clear={() => (draft!.resume_run = '')}
             />
           </div>
-        </div>
-      </fieldset>
-      <fieldset class="plan-form-section">
-        <legend>{$t('plans.edit.section.config')}</legend>
-        <div class="plan-form-grid">
-          <div class="span-12">
-            <TextArea
-              labelText={$t('plans.edit.configYaml')}
-              helperText={$t('plans.edit.configYamlHelp')}
-              rows={8}
-              class="plan-config-yaml"
-              bind:value={draft.config_yaml}
-            />
-          </div>
-          <div class="span-12">
-            <TextArea
-              labelText={$t('lineage.plan.config')}
-              helperText={$t('plans.edit.configHelp')}
-              rows={4}
-              invalid={configError}
-              invalidText={$t('plans.edit.configInvalid')}
-              bind:value={draft.config}
-            />
-          </div>
+          <dl class="span-12 plan-derived" aria-live="polite">
+            <div class="plan-derived-start">
+              <dt>
+                {$t(
+                  planDerived?.starts_from?.relation === 'resume'
+                    ? 'plans.edit.resumeRun'
+                    : 'lineage.plan.parent',
+                )}
+              </dt>
+              <dd>
+                {#if planDerived?.starts_from}{@render startsFrom(planDerived.starts_from)}{:else}<span
+                    class="lineage-muted">{$t('plans.edit.startsFromNone')}</span
+                  >{/if}
+              </dd>
+            </div>
+            <div>
+              <dt>{$t('plans.edit.updates')}</dt>
+              <dd>
+                {#if planDerived?.updates != null}{$number(planDerived.updates)}{:else}<span
+                    class="lineage-muted">{$t('plans.edit.updatesNone')}</span
+                  >{/if}
+              </dd>
+            </div>
+            {#if planDerived?.changes.against}<div class="plan-derived-changes">
+                <dt>
+                  {$t(
+                    planDerived.changes.against.as === 'baseline'
+                      ? 'plans.edit.changesBaseline'
+                      : 'plans.edit.changesParent',
+                    { count: $number(planDerived.changes.count) },
+                  )}
+                  <RunName id={planDerived.changes.against.run} name={planDerived.changes.against.name} />
+                </dt>
+                <dd>
+                  {#if planDerived.changes.keys.length}<ul class="plan-change-list">
+                      {#each planDerived.changes.keys.slice(0, 12) as change (change.key)}<li>
+                          <code>{change.key}</code>
+                          <span>{shownValue(change.from)} → {shownValue(change.to)}</span>
+                        </li>{/each}
+                    </ul>{#if planDerived.changes.keys.length > 12}<p class="lineage-muted">
+                        {$t('plans.edit.changesMore', {
+                          count: $number(planDerived.changes.count - 12),
+                        })}
+                      </p>{/if}{:else}<span class="lineage-muted"
+                      >{$t('plans.edit.changesNone')}</span
+                    >{/if}
+                </dd>
+              </div>{/if}
+          </dl>
+          <p class="span-12 plan-form-help">{$t('plans.edit.derivedHelp')}</p>
         </div>
       </fieldset>
       {#if draft.created}<div class="plan-form-actions">

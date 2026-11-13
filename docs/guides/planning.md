@@ -30,35 +30,56 @@ randl gpus list --project team/navigation
 
 ## 2. Write plans
 
-A plan is a run to try: its name, parent, what it changes and why, the rule for stopping it, its
-exact config, and a **GPU request**:
+A plan is a run to try: its name, what it changes and why, the rule for judging it, its exact
+config file, and a **GPU request**:
 
 ```sh
 randl plans save --project team/navigation --id v5 --name v5_wider_still \
-  --json '{"parent": "team/navigation/wide02", "parentUpdate": 10000,
-           "change": "Hidden layer widened from 512 to 1024 units",
+  --json '{"change": "Hidden layer widened from 512 to 1024 units",
            "hypothesis": "The gain from width has not saturated",
            "rule": "Stop if return trails v2 by 10 at update 15000",
-           "resources": {"gpus": 2, "min_memory_gb": 24}, "estimated_hours": 14}' \
+           "baseline": "team/navigation/wide02",
+           "resources": {"gpus": 2, "min_memory_gb": 24}}' \
   --config-yaml-file configs/v5.yaml --by me
 ```
 
-| Field                     | Meaning                                                                                                                                                   |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resources.gpus`          | How many GPUs, all on one host.                                                                                                                           |
-| `resources.min_memory_gb` | Minimum memory per GPU.                                                                                                                                   |
-| `resources.model`         | A model name to match, case-insensitive substring (`4090`, `H100`).                                                                                       |
-| `resources.hosts`         | Hosts it may run on; any host when omitted.                                                                                                               |
-| `config_yaml`             | The config file text, returned verbatim to the agent that claims the plan.                                                                                |
-| `config`                  | The same config as JSON, for display and diffs.                                                                                                           |
-| `resume_run`              | A run this plan continues in its own directory (see [resume plans](#resume-plans)).                                                                       |
-| `estimated_hours`         | How long it runs, in hours (a number above 0, such as `14` or `2.5`). Used before anything inferred.                                                      |
-| `updates`                 | How far it trains. Without `estimated_hours`, the length is this (else the config's budget, else the usual length on that host) at the recent pace there. |
-| `queue` / `after`         | A queue position, or a run or `plan:<id>` to wait for and follow.                                                                                         |
+| Field                     | Meaning                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `resources.gpus`          | How many GPUs, all on one host.                                                                                    |
+| `resources.min_memory_gb` | Minimum memory per GPU.                                                                                            |
+| `resources.model`         | A model name to match, case-insensitive substring (`4090`, `H100`).                                                |
+| `resources.hosts`         | Hosts it may run on; any host when omitted.                                                                        |
+| `config_yaml`             | The config file text, returned verbatim to the agent that claims the plan.                                         |
+| `baseline`                | The run its result is compared with.                                                                               |
+| `resume_run`              | A run this plan continues in its own directory (see [resume plans](#resume-plans)).                                |
+| `estimated_hours`         | How long it runs, in hours (a number above 0, such as `14` or `2.5`), when you know better than the measured pace. |
+| `queue` / `after`         | A queue position, or a run or `plan:<id>` to wait for and follow.                                                  |
 
 The [`plan_save`](../reference/tools.md#plan_save) reference lists every field. Saving the same
 plan again with the same content reports `unchanged`. Planned runs also appear on the Lineage
-page as dashed cards linked from their parent.
+page as dashed cards linked from the run they start from.
+
+### What randl derives
+
+randl reads the rest from the config file with the project's
+[lineage settings](lineage.md#runs-without-a-block), every time a plan is read; none of it is saved:
+
+| Derived       | From                                                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `starts_from` | The run it resumes; else the config's `lineage.parent` block; else the first parent key (default `rl.checkpoint.initialize_from`) that holds a checkpoint path, matched to a run as the Lineage page matches runs. |
+| `updates`     | The config's budget key (default `rl.algorithm.total_updates`) less its start key (default `rl.algorithm.start_update`), else less the update it starts from. A resume counts from the resumed run's progress.     |
+
+[`plan_derive`](../reference/tools.md#plan_derive) also compares the config with the baseline's
+(else with the run it starts from), drafts a change summary from the keys that differ, names the
+plan ID the config's `lineage` block logs, and estimates the length at the measured pace on the
+host the queue would give it. The plan editor shows all of this as you type: the name starts with
+the next free version number, the ID follows the config or the name, **What it changes** starts
+as the drafted summary, and **Estimated hours** shows the pace estimate until you enter one.
+
+```sh
+randl plans derive --project team/navigation --config-yaml-file configs/v5.yaml \
+  --json '{"baseline": "team/navigation/wide02", "resources": {"gpus": 2}}'
+```
 
 ## 3. The queue
 
@@ -113,7 +134,7 @@ The projection runs the same allocation rules forward in time. How long things t
 | What           | Length or end, first that is known                                                                                                                                                                                                          |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A running run  | Its measured progress: the summary's `progressKey` (default `update`) toward the config's `budgetKey` (default `rl.algorithm.total_updates`) from `startKey`, at its own pace; else its plan's `estimated_hours` from when the plan started |
-| A waiting plan | Its `estimated_hours`; else its `updates` (or config budget, or the usual length on that host) at the recent pace there; else a 6-hour placeholder                                                                                          |
+| A waiting plan | Its `estimated_hours`; else its derived `updates` (or the usual length on that host) at the recent pace there; else a 6-hour placeholder                                                                                                    |
 
 The queue shows a stated estimate as "runs 14h", a length inferred from pace as "runs about
 9h", and the placeholder as "length unknown"; the timeline's tooltips name the source.
@@ -132,11 +153,11 @@ POST /api/tools/plan_claim
 
 The response is one of:
 
-| `status`  | Meaning                                                                                                               |
-| --------- | --------------------------------------------------------------------------------------------------------------------- |
-| `claimed` | `plan` (with `config_yaml` verbatim, `resume_run`, `updates`, `estimated_hours`, `parent`) and `gpu_ids` to launch on |
-| `empty`   | Nothing waiting fits these GPUs; `waiting` counts the queue                                                           |
-| `held`    | The head of the queue has waited too long and this host is holding GPUs for it                                        |
+| `status`  | Meaning                                                                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `claimed` | `plan` (with `config_yaml` verbatim, `resume_run`, `estimated_hours`, `starts_from`, `updates`) and `gpu_ids` to launch on |
+| `empty`   | Nothing waiting fits these GPUs; `waiting` counts the queue                                                                |
+| `held`    | The head of the queue has waited too long and this host is holding GPUs for it                                             |
 
 The agent must then:
 

@@ -84,6 +84,7 @@ export const sections = [
       'gpus_delete',
       'plan_save',
       'plans_list',
+      'plan_derive',
       'plan_queue',
       'plan_move',
       'plan_claim',
@@ -147,10 +148,10 @@ function tidy(value, ids, cut, key = '') {
   }
   if (value && typeof value === 'object')
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, tidy(v, ids, cut, k)]));
-  // Elapsed times (null until a run's first report) depend on how long the examples took;
-  // show them as 0.
+  // Elapsed times (null until a run's first report), and paces and lengths measured from them,
+  // depend on how long the examples took; show them as 0.
   if (
-    /(runtime|compute|duration|elapsed)$/i.test(key) &&
+    (/(runtime|compute|duration|elapsed|seconds_per_update)$/i.test(key) || key === 'hours') &&
     (value === null || typeof value === 'number')
   )
     return 0;

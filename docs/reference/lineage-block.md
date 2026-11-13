@@ -65,15 +65,15 @@ A parent that matches no run leaves the run marked **unresolved** in
 
 Each segment:
 
-| Field         | Meaning                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------- |
-| `from_update` | The update the segment starts at.                                                       |
-| `to_update`   | The update it ends at, or `null` while it runs.                                         |
-| `host`        | The host.                                                                               |
-| `gpu_count`   | How many GPUs.                                                                          |
-| `gpu_ids`     | The GPU indices on the host, in PCI order. Rows of the GPU occupancy timeline.          |
-| `gpu_model`   | The GPU model, for display.                                                             |
-| `slot`        | A name for a group of GPUs on the host; a plan naming it runs on the GPUs it last used. |
+| Field         | Meaning                                                                        |
+| ------------- | ------------------------------------------------------------------------------ |
+| `from_update` | The update the segment starts at.                                              |
+| `to_update`   | The update it ends at, or `null` while it runs.                                |
+| `host`        | The host.                                                                      |
+| `gpu_count`   | How many GPUs.                                                                 |
+| `gpu_ids`     | The GPU indices on the host, in PCI order. Rows of the GPU occupancy timeline. |
+| `gpu_model`   | The GPU model, for display.                                                    |
+| `slot`        | A name for the group of GPUs on the host, shown beside the host.               |
 
 randl times each segment from the run's history using the project's `progressKey` (default
 `update`), and leaves out the time a run was paused: a gap of over 30 minutes between history

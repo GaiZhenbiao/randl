@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { managementError } from './management-errors.js';
 
 type Row = Record<string, any>;
-export type Citation = { run: string; update?: number; step?: number; note?: string };
+export type Citation = { run: string; update?: number; note?: string };
 /** Where a record came from, such as lines of a handbook it was extracted from. */
 export type Source = { document: string; lines?: [number, number]; quote?: string };
 export type Finding = {
@@ -29,23 +29,20 @@ export type Plan = {
   project: string;
   id: string;
   name: string;
-  parent: string | null;
-  parentUpdate: number | null;
   hypothesis: string;
+  /** What it changes, in a sentence. */
   change: string;
-  config: Row | null;
+  /** The run it is compared with. */
   baseline: string | null;
+  /** How its result is judged. */
   rule: string;
-  host: string;
-  slot: string;
   queue: number | null;
   /** The run or plan this one is queued after, when its position is stated that way. */
   after: string | null;
-  /** GPU indices on its host; otherwise those its slot last used. */
-  gpus?: number[] | null;
-  /** How much progress (updates) it will train, for its estimated length. */
-  updates?: number | null;
-  /** How long it is expected to run, in hours; the timeline prefers it to any inferred length. */
+  /**
+   * How long it is expected to run, in hours, as a person or agent estimates it; without one the
+   * timeline uses its updates at the measured pace.
+   */
   estimated_hours?: number | null;
   /**
    * planned: waiting in its slot's queue; started: claimed by a supervisor or carried out by
@@ -66,11 +63,8 @@ export type Plan = {
   idea?: string | null;
   /** The GPUs it asks for; the allocator picks the host and GPU ids (plan_claim). */
   resources?: GpuRequest | null;
-  /**
-   * The host agent that took it from the queue (plan_claim); `slot` is kept from claims made
-   * before GPU requests.
-   */
-  claim?: { by: string; host: string; at: number; slot?: string } | null;
+  /** The host agent that took it from the queue (plan_claim). */
+  claim?: { by: string; host: string; at: number } | null;
   /** The host and GPUs allocated to it, until its run ends (released). */
   allocation?: Allocation | null;
   /** Status changes, oldest first. */
@@ -176,10 +170,25 @@ export class Ledger {
       CREATE TABLE IF NOT EXISTS gpu_inventory(project TEXT NOT NULL,host TEXT NOT NULL,gpu INTEGER NOT NULL,model TEXT NOT NULL DEFAULT '',memory_gb REAL,allowed INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '',updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,host,gpu));
       CREATE TABLE IF NOT EXISTS ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
       CREATE TABLE IF NOT EXISTS planned_runs(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
-      CREATE TABLE IF NOT EXISTS run_journal(id TEXT PRIMARY KEY,run TEXT NOT NULL,time REAL NOT NULL,update_index REAL,step REAL,text TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',by TEXT NOT NULL,created REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS run_journal(id TEXT PRIMARY KEY,run TEXT NOT NULL,time REAL NOT NULL,update_index REAL,text TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',by TEXT NOT NULL,created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS run_journal_time ON run_journal(run,time);
     `,
     );
+    // Journal entries and citations are placed by update alone.
+    const journal = db.prepare("SELECT name FROM pragma_table_info('run_journal')").pluck().all();
+    if (journal.includes('step')) db.exec('ALTER TABLE run_journal DROP COLUMN step');
+    for (const row of db
+      .prepare(
+        "SELECT project,id,citations FROM findings WHERE EXISTS (SELECT 1 FROM json_each(citations) WHERE json_type(value,'$.step') IS NOT NULL)",
+      )
+      .all() as Row[])
+      db.prepare('UPDATE findings SET citations=? WHERE project=? AND id=?').run(
+        JSON.stringify(
+          (JSON.parse(row.citations) as Row[]).map(({ step: _, ...citation }) => citation),
+        ),
+        row.project,
+        row.id,
+      );
   }
 
   // Findings: one current record per id, every earlier version kept.
@@ -335,22 +344,15 @@ export class Ledger {
     const optional = (key: string, value: unknown) => (value === null ? {} : { [key]: value });
     const record = {
       name: field('name', args.id),
-      parent: field('parent', null),
-      parentUpdate: field('parentUpdate', null),
       hypothesis: field('hypothesis', ''),
       change: field('change', ''),
-      config: field('config', null),
       baseline: field('baseline', null),
       rule: field('rule', ''),
-      host: field('host', ''),
-      slot: field('slot', ''),
       queue: field('queue', null),
       after: field('after', null),
       status: field('status', 'planned'),
       source: field('source', null),
-      // Left out while unset, so records saved before these fields existed stay unchanged.
-      ...optional('gpus', field('gpus', null)),
-      ...optional('updates', field('updates', null)),
+      // Left out while unset.
       ...optional('estimated_hours', field('estimated_hours', null)),
       ...optional('config_yaml', field('config_yaml', null)),
       ...optional('resume_run', field('resume_run', null)),
@@ -431,11 +433,12 @@ export class Ledger {
 
   // Run journals: append-only entries, idempotent by key or by content.
   journalAdd(args: Row) {
+    // Without a key, the id hashes [run, update, null, text]: entries added before keep their ids.
     const time = seconds(args.time),
       id =
         args.key ??
         createHash('sha256')
-          .update(JSON.stringify([args.run, args.update ?? null, args.step ?? null, args.text]))
+          .update(JSON.stringify([args.run, args.update ?? null, null, args.text]))
           .digest('hex')
           .slice(0, 24);
     const old = this.db.prepare('SELECT * FROM run_journal WHERE id=?').get(id) as Row | undefined;
@@ -452,14 +455,13 @@ export class Ledger {
     if (args.dryRun) return { status: 'added', dryRun: true };
     this.db
       .prepare(
-        'INSERT INTO run_journal(id,run,time,update_index,step,text,source,by,created) VALUES(?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO run_journal(id,run,time,update_index,text,source,by,created) VALUES(?,?,?,?,?,?,?,?)',
       )
       .run(
         id,
         args.run,
         time,
         args.update ?? null,
-        args.step ?? null,
         args.text,
         JSON.stringify(args.source ?? null),
         args.by ?? '',

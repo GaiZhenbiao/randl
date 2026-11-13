@@ -117,17 +117,32 @@ test('the recipe keeps its history; plans and journal entries are idempotent', a
     project: 'e/p',
     id: 'next',
     name: 'v700_next',
-    parent: 'e/p/arm',
-    parentUpdate: 500,
-    host: 'hostA',
-    slot: 'a1',
+    // Where it starts comes from its config: the lineage block names the run and update.
+    config_yaml:
+      'lineage:\n  parent: {run_id: e/p/arm, update: 500}\nrl:\n  algorithm: {total_updates: 900}\n',
+    resources: { gpus: 1, hosts: ['hostA'] },
     queue: 2,
   };
   assert.equal((await call('plan_save', plan)).status, 'created');
   assert.equal((await call('plan_save', plan)).status, 'unchanged');
   const moved = await call('plan_save', { project: 'e/p', id: 'next', queue: 1 });
-  assert.deepEqual([moved.status, moved.plan.queue, moved.plan.host], ['updated', 1, 'hostA']);
-  assert.equal((await call('plans_list', { project: 'e/p' })).plans.length, 1);
+  assert.deepEqual(
+    [moved.status, moved.plan.queue, moved.plan.resources.hosts],
+    ['updated', 1, ['hostA']],
+  );
+  const [listed] = (await call('plans_list', { project: 'e/p' })).plans;
+  assert.deepEqual(
+    [listed.starts_from.run, listed.starts_from.update, listed.updates],
+    ['e/p/arm', 500, 400],
+  );
+  // Fields randl derives are not saved.
+  await call('plan_save', { ...plan, starts_from: { run: 'e/p/base' } }, 400);
+  const derived = await call('plan_derive', {
+    project: 'e/p',
+    id: 'next',
+    config_yaml: plan.config_yaml.replace('900', '1100'),
+  });
+  assert.deepEqual([derived.starts_from.run, derived.updates], ['e/p/arm', 600]);
 
   const entry = {
     run: 'e/p/arm',
@@ -231,9 +246,9 @@ test('the CLI saves findings, sets the recipe, plans runs and adds journal entri
     '--name',
     'v1',
     '--json',
-    '{"host":"h","queue":1}',
+    '{"resources":{"gpus":1,"hosts":["h"]},"queue":1}',
   );
-  assert.deepEqual([plan.plan.host, plan.plan.queue], ['h', 1]);
+  assert.deepEqual([plan.plan.resources.hosts, plan.plan.queue], [['h'], 1]);
   assert.equal(
     (await cli('journal', 'add', '--run', 'e/p/arm', '--text', 'note', '--update', '500')).entry
       .update,
@@ -280,7 +295,13 @@ test('plans know the run that carried them out; the graph carries evidence and r
   });
   await call('project_lineage_settings_update', { id: 'e/p', metric: audit, window: 2 });
   await call('recipe_set', { project: 'e/p', run: 'e/p/arm', reason: 'best' });
-  await call('plan_save', { project: 'e/p', id: 'p-open', name: 'v3', parent: 'e/p/arm' });
+  // Its config starts it from arm's checkpoint, matched by arm's folder name.
+  await call('plan_save', {
+    project: 'e/p',
+    id: 'p-open',
+    name: 'v3',
+    config_yaml: 'rl:\n  checkpoint:\n    initialize_from: /ckpt/arm/update_00000400\n',
+  });
   await call('plan_save', { project: 'e/p', id: 'p-carried', name: 'v2-planned' });
   await call('plan_save', { project: 'e/p', id: 'p-named', name: 'base' });
   const graph = await call('project_lineage', { id: 'e/p' });
@@ -301,6 +322,10 @@ test('plans know the run that carried them out; the graph carries evidence and r
   assert.ok(Math.abs(node('e/p/base').recent - 0.45) < 1e-9, 'mean of the last 2 audits');
   assert.deepEqual(node('e/p/eval').examines, ['e/p/arm']);
   assert.equal(node('e/p/carried').plan, 'p-carried');
+  assert.deepEqual(
+    [plans[0].starts_from.run, plans[0].starts_from.update, plans[0].starts_from.relation],
+    ['e/p/arm', 400, 'initialize_from'],
+  );
 
   const compared = await call('runs_compare', {
     baseline: 'e/p/base',
@@ -360,8 +385,7 @@ test('ledger writes carry their source, plans queue after a run, and dry runs wr
     project: 'e/p',
     id: 'v657',
     after: 'e/p/arm',
-    host: 'gpu-a',
-    slot: 'gpu-a_34',
+    resources: { gpus: 2, hosts: ['gpu-a'] },
     source,
   });
   assert.deepEqual([plan.plan.after, plan.plan.queue, plan.plan.source], ['e/p/arm', null, source]);

@@ -35,14 +35,18 @@ randl gpus list --project team/navigation
 
 ```sh
 randl plans save --project team/navigation --id v5 --name v5_wider_still \
-  --json '{"parent": "team/navigation/wide02", "parentUpdate": 10000, "change": "Hidden layer widened from 512 to 1024 units", "hypothesis": "The gain from width has not saturated", "rule": "Stop if return trails v2 by 10 at update 15000", "resources": {"gpus": 2, "min_memory_gb": 24}, "estimated_hours": 14}' \
+  --json '{"change": "Hidden layer widened from 512 to 1024 units", "hypothesis": "The gain from width has not saturated", "rule": "Stop if return trails v2 by 10 at update 15000", "baseline": "team/navigation/wide02", "resources": {"gpus": 2, "min_memory_gb": 24}}' \
   --config-yaml-file configs/v5.yaml --by me
 ```
 
 - `resources`: `gpus` (on one host), optional `min_memory_gb`, `model` (substring), `hosts`.
-- `config_yaml` is returned verbatim to the agent: pass the real file, not a summary.
-- `estimated_hours`: how long it runs, in hours. The projection and timeline use it before
-  anything inferred; a running run's measured progress still wins. Fill it in for every plan.
+- `config_yaml` is returned verbatim to the agent: pass the real file, not a summary. randl
+  derives where the run starts (`starts_from`) and its `updates` from it; there are no fields
+  for them. Before saving, check them and draft `change` with `randl plans derive` (same
+  `--config-yaml-file`, with the baseline in `--json`).
+- `estimated_hours`: how long it runs, in hours, when you know better than the measured pace.
+  Without it the timeline uses the derived updates at the pace measured on the host; a running
+  run's measured progress always wins.
 - Order with `queue` (position) or `after` (`"plan:v4"` or a run ID to follow).
 - Re-saving identical content reports `unchanged`; omitted fields keep their values.
 

@@ -127,8 +127,6 @@ test('a plan is started, done or stopped as its run goes; existing plans are bro
       'legacy',
       JSON.stringify({
         name: 'legacy',
-        host: 'h',
-        slot: 'a',
         queue: null,
         after: null,
         status: 'planned',
@@ -143,8 +141,8 @@ test('a plan is started, done or stopped as its run goes; existing plans are bro
   assert.deepEqual([migrated.status, migrated.run], ['done', legacy.id]);
   assert.equal(migrated.events.at(-1).status, 'done');
 
-  await call('plan_save', { project: 'e/p', id: 'p1', host: 'h', slot: 'a' });
-  await call('plan_save', { project: 'e/p', id: 'p2', host: 'h', slot: 'a' });
+  await call('plan_save', { project: 'e/p', id: 'p1', resources: { gpus: 1, hosts: ['h'] } });
+  await call('plan_save', { project: 'e/p', id: 'p2', resources: { gpus: 1, hosts: ['h'] } });
   assert.equal((await plan('p1')).status, 'planned');
   const one = await launch('r1', 'p1');
   assert.deepEqual([(await plan('p1')).status, (await plan('p1')).run], ['started', one.id]);
@@ -156,7 +154,12 @@ test('a plan is started, done or stopped as its run goes; existing plans are bro
   await call('run_state_set', { id: two.id, state: 'stopped', reason: 'Fell behind' });
   assert.equal((await plan('p2')).status, 'stopped');
   // Cancelled stays cancelled while no run carries it out.
-  await call('plan_save', { project: 'e/p', id: 'p3', host: 'h', slot: 'a', status: 'cancelled' });
+  await call('plan_save', {
+    project: 'e/p',
+    id: 'p3',
+    resources: { gpus: 1, hosts: ['h'] },
+    status: 'cancelled',
+  });
   assert.equal((await plan('p3')).status, 'cancelled');
   assert.deepEqual(
     (await plan('p3')).events.map((event) => event.status),
@@ -166,15 +169,14 @@ test('a plan is started, done or stopped as its run goes; existing plans are bro
 
 test("a plan resuming an earlier plan's run binds to it, and the earlier plan keeps how it ended", async (t) => {
   const { server, call, launch, end, plan } = await fixture(t);
-  await call('plan_save', { project: 'e/p', id: 'first', host: 'h', slot: 'a' });
+  await call('plan_save', { project: 'e/p', id: 'first', resources: { gpus: 1, hosts: ['h'] } });
   const run = await launch('long-run', 'first');
   await end(run.id);
   assert.equal((await plan('first')).status, 'done');
   await call('plan_save', {
     project: 'e/p',
     id: 'second',
-    host: 'h',
-    slot: 'a',
+    resources: { gpus: 1, hosts: ['h'] },
     resume_run: run.id,
   });
   const claimed = await call('plan_claim', {
@@ -223,8 +225,7 @@ test("a plan resuming a stopped run waits for its claim instead of taking the ru
         project: 'e/p',
         id: 'paused-run-resume',
         name: 'paused-run',
-        host: 'h',
-        slot: 'a',
+        resources: { gpus: 1, hosts: ['h'] },
         queue: 1,
         resume_run: run.id,
       })
@@ -705,9 +706,9 @@ test('a run marked stopped keeps the mark when a finished upload or an old row a
   assert.deepEqual([after.state, after.state_reason], ['killed', 'Superseded']);
 });
 
-test('older plans with a slot become GPU requests; the queue moves as one', async (t) => {
-  const { server, call, plan } = await fixture(t);
-  // A slot that last ran on two GPUs: its plans ask for two on that host.
+test('stored plans take the current shape at startup; the queue moves as one', async (t) => {
+  const { server, directory, call } = await fixture(t);
+  // A slot that last ran on two GPUs.
   await server.db.call('upsert', {
     entity: 'e',
     project: 'p',
@@ -734,33 +735,88 @@ test('older plans with a slot become GPU requests; the queue moves as one', asyn
       },
     },
   });
-  await call('plan_save', { project: 'e/p', id: 'a1', host: 'k', slot: 'k_45', queue: 1 });
-  await call('plan_save', { project: 'e/p', id: 'a2', host: 'h', slot: 'h_0', queue: 2 });
-  await call('plan_save', { project: 'e/p', id: 'a3', queue: 3, resources: { gpus: 1 } });
-  assert.deepEqual((await plan('a1')).resources, { gpus: 2, hosts: ['k'], same_host: true });
-  assert.deepEqual((await plan('a2')).resources, { gpus: 1, hosts: ['h'], same_host: true });
+  await server.app.close();
+  // Plans and an idea stored with a host, slot, GPU list, starting point, config object and
+  // updates: the host and GPUs become the GPU request, the rest is derived from config_yaml.
+  const raw = new Database(join(directory, 'randl.sqlite3'));
+  const insert = raw.prepare(
+    'INSERT INTO planned_runs(project,id,record,created,updated,by) VALUES(?,?,?,?,?,?)',
+  );
+  const stored = (id, queue, fields) =>
+    insert.run(
+      'e/p',
+      id,
+      JSON.stringify({ name: id, queue, after: null, status: 'planned', source: null, ...fields }),
+      queue,
+      queue,
+      '',
+    );
+  stored('a1', 1, { host: 'k', slot: 'k_45', parent: 'e/p/seed', parentUpdate: 5, config: {} });
+  stored('a2', 2, { host: 'h', slot: 'h_0', gpus: [0, 1, 2], updates: 40 });
+  stored('a3', 3, { resources: { gpus: 1 }, claim: { by: 'x', host: 'h', at: 1, slot: 'h_0' } });
+  raw.prepare('INSERT INTO ideas(project,id,record,created,updated,by) VALUES(?,?,?,?,?,?)').run(
+    'e/p',
+    'i1',
+    JSON.stringify({
+      title: 'i1',
+      status: 'open',
+      waits_on: [],
+      draft: { from_plan: 'old', host: 'k', parent: 'e/p/seed', change: 'kept' },
+    }),
+    1,
+    1,
+    '',
+  );
+  raw.close();
+  const reopened = await createServer(directory);
+  t.after(() => reopened.app.close());
+  const again = async (name, payload, status = 200) => {
+    const response = await reopened.app.inject({
+      method: 'POST',
+      url: '/api/tools/' + name,
+      payload,
+    });
+    assert.equal(response.statusCode, status, name + ': ' + response.body);
+    return response.json();
+  };
+  const records = Object.fromEntries(
+    new Database(join(directory, 'randl.sqlite3'), { readonly: true })
+      .prepare('SELECT id,record FROM planned_runs')
+      .all()
+      .map((row) => [row.id, JSON.parse(row.record)]),
+  );
+  assert.deepEqual(records.a1.resources, { gpus: 2, hosts: ['k'], same_host: true });
+  assert.deepEqual(records.a2.resources, { gpus: 3, hosts: ['h'], same_host: true });
+  for (const record of Object.values(records))
+    for (const key of ['host', 'slot', 'gpus', 'parent', 'parentUpdate', 'config', 'updates'])
+      assert.equal(key in record, false, key);
+  assert.equal('slot' in records.a3.claim, false);
+  const idea = (await again('idea_list', { project: 'e/p' })).ideas.find(
+    (item) => item.id === 'i1',
+  );
+  assert.deepEqual(idea.draft, { from_plan: 'old', change: 'kept' });
   const order = async () =>
-    (await call('plan_queue', { project: 'e/p' })).plans.map((item) => [item.id, item.queue]);
-  await call('plan_move', { project: 'e/p', id: 'a3', before: 'a1', by: 'me' });
+    (await again('plan_queue', { project: 'e/p' })).plans.map((item) => [item.id, item.queue]);
+  await again('plan_move', { project: 'e/p', id: 'a3', before: 'a1', by: 'me' });
   assert.deepEqual(await order(), [
     ['a3', 1],
     ['a1', 2],
     ['a2', 3],
   ]);
-  await call('plan_move', { project: 'e/p', id: 'a3' });
+  await again('plan_move', { project: 'e/p', id: 'a3' });
   assert.deepEqual(
     (await order()).map(([id]) => id),
     ['a1', 'a2', 'a3'],
   );
   // A plan under way does not move.
-  await call('plan_claim', { project: 'e/p', host: 'k', free_gpus: [4, 5], by: 'agent' });
+  await again('plan_claim', { project: 'e/p', host: 'k', free_gpus: [4, 5], by: 'agent' });
   assert.equal(
-    (await call('plan_move', { project: 'e/p', id: 'a1', after: 'a2' }, 409)).code,
+    (await again('plan_move', { project: 'e/p', id: 'a1', after: 'a2' }, 409)).code,
     'PLAN_NOT_WAITING',
   );
   // The timeline places what waits on the GPUs it would get, and marks what can never fit.
-  await call('plan_save', { project: 'e/p', id: 'huge', resources: { gpus: 16 } });
-  const timeline = await call('project_occupancy', { project: 'e/p' });
+  await again('plan_save', { project: 'e/p', id: 'huge', resources: { gpus: 16 } });
+  const timeline = await again('project_occupancy', { project: 'e/p' });
   const bars = Object.fromEntries(
     timeline.bars.filter((bar) => bar.plan).map((bar) => [bar.plan, bar]),
   );

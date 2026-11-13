@@ -39,6 +39,18 @@ export function resultCount(
 ) {
   return t(count ? 'common.combobox.results' : empty, { count });
 }
+/** An ID made from a title or name: lowercase letters and digits joined by hyphens. */
+export function slug(text: string, length = 80) {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, length);
+}
+/** Choice items for runs: each by display name, found by name or ID, with its colour swatch. */
+export function runChoices(runs: { id: string; display_name: string }[]) {
+  return runs.map((run) => ({ id: run.id, text: run.display_name, run: run.id }));
+}
 export function filterChoice(item: { text?: string; id?: string }, value: string) {
   return [item.text, item.id].some((text) => matchScore(value, text ?? '', false) >= 0);
 }
@@ -50,8 +62,6 @@ export function planPlace(
   plan: {
     resources?: { gpus: number; min_memory_gb?: number | null; hosts?: string[] | null } | null;
     allocation?: { host: string; gpus: number[]; released?: number | null } | null;
-    host?: string;
-    slot?: string;
     queue: number | null;
   },
   t: Translator,
@@ -66,7 +76,7 @@ export function planPlace(
             count: request.gpus,
             memory: request.min_memory_gb ?? 0,
           }) + (request.hosts?.length ? ' · ' + request.hosts.join(', ') : '')
-        : [plan.host, plan.slot].filter(Boolean).join(' · '),
+        : '',
     plan.queue === null ? '' : t('lineage.plan.queue', { position: plan.queue }),
   ]
     .filter(Boolean)

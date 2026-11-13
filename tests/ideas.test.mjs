@@ -100,31 +100,30 @@ test('ideas are listed open first by priority, and promoting one makes its plan'
 
 test('a waiting plan becomes an idea and back without losing its fields', async (t) => {
   const { call, ideas, plans } = await fixture(t);
-  const yaml = 'rl:\n  lr: 1.0e-6  # exact\n';
-  await call('plan_save', { project: 'e/p', id: 'head', host: 'h', slot: 'a', queue: 1 });
+  const yaml =
+    'rl:\n  lr: 1.0e-6  # exact\n  algorithm:\n    total_updates: 6000\n    start_update: 1000\n';
+  const onH = { gpus: 1, hosts: ['h'] };
+  await call('plan_save', { project: 'e/p', id: 'head', resources: onH, queue: 1 });
   await call('plan_save', {
     project: 'e/p',
     id: 'later',
     name: 'v20_later',
-    host: 'h',
-    slot: 'a',
+    resources: onH,
     after: 'plan:head',
     change: 'Twice the batch.',
     hypothesis: 'More samples per update steady the critic.',
     rule: 'Stop if holds fall.',
     baseline: 'e/p/seed',
     config_yaml: yaml,
-    updates: 5000,
     source: { document: 'notes', lines: [3, 4] },
   });
   await call('plan_save', {
     project: 'e/p',
     id: 'tail',
-    host: 'h',
-    slot: 'a',
+    resources: onH,
     after: 'plan:later',
   });
-  await call('plan_save', { project: 'e/p', id: 'old', host: 'h', slot: 'a', status: 'cancelled' });
+  await call('plan_save', { project: 'e/p', id: 'old', resources: onH, status: 'cancelled' });
   const dry = await call('idea_from_plan', { project: 'e/p', plan: 'later', dryRun: true });
   assert.deepEqual([dry.idea, dry.requeued], ['later', ['tail']]);
   assert.ok((await plans()).some((plan) => plan.id === 'later'));
@@ -164,7 +163,8 @@ test('a waiting plan becomes an idea and back without losing its fields', async 
     'PLAN_NOT_WAITING',
   );
 
-  // Promoted again, the plan comes back with its id and fields, config byte for byte.
+  // Promoted again, the plan comes back with its id and fields, config byte for byte; its
+  // updates are the config's budget less its start.
   await call('idea_promote', { project: 'e/p', id: 'later', queue: 2 });
   const back = (await plans()).find((plan) => plan.id === 'later');
   assert.deepEqual(

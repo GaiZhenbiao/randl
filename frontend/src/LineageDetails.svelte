@@ -12,7 +12,7 @@
   import LineageLedger from './LineageLedger.svelte';
   import { tool, apiMessage } from './api';
   import { t, number, type Message } from './i18n';
-  import { filterChoice, interceptLink, resultCount, runURL, statusLabel } from './ui';
+  import { filterChoice, interceptLink, resultCount, runChoices, runURL, statusLabel } from './ui';
   import type { Plugin, Run } from './types';
   import {
     formatMetric,
@@ -98,9 +98,7 @@
   $effect(() => pickedDiff.load(compareWith || undefined, node.id));
 
   let compareItems = $derived(
-    graph.nodes
-      .filter((other) => other.id !== node.id && !other.planned)
-      .map((other) => ({ id: other.id, text: other.display_name })),
+    runChoices(graph.nodes.filter((other) => other.id !== node.id && !other.planned)),
   );
   let lineChart = $derived(plugins.find((plugin) => plugin.id === 'line'));
   const shortName = (other: LineageNode | undefined) => other?.display_name.split('_')[0] ?? '';

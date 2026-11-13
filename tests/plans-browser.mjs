@@ -6,8 +6,8 @@ import Database from 'better-sqlite3';
 import { expect as baseExpect } from '@playwright/test';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
-// The Plans page with synthetic hosts, runs and plans: the recipe and its history, one lane per
-// host slot, and the GPU occupancy timeline (a `gpu-occupancy` panel) that scrolls and zooms
+// The Plans page with synthetic hosts, runs and plans: the recipe and its history, the queue
+// of every host, and the GPU occupancy timeline (a `gpu-occupancy` panel) that scrolls and zooms
 // through time and opens the run or plan behind a bar.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-plans-browser-'));
@@ -87,8 +87,7 @@ try {
     project: 'test/plans',
     id: 'p3',
     name: 'p3_next',
-    host: 'hostA',
-    slot: 'a12',
+    resources: { gpus: 2, hosts: ['hostA'] },
     queue: 1,
     hypothesis: 'A constant rate holds the gain.',
     baseline: done,
@@ -100,8 +99,7 @@ try {
     project: 'test/plans',
     id: 'p5',
     name: 'p5_after',
-    host: 'hostB',
-    gpus: [0],
+    resources: { gpus: 1, hosts: ['hostB'] },
     after: bare,
     estimated_hours: 3,
   });
@@ -142,7 +140,7 @@ try {
   await expect(running).toContainText('Update 500 of 1,000 (50%)');
   await expect(running).toContainText('ends in 2h');
   await expect(running.locator('td.queue-col-gpus')).toContainText('hostA · GPUs 1, 2');
-  // p3 was saved with slot a12, which last ran on two GPUs: it asks for two on hostA.
+  // p3 asks for two GPUs on hostA.
   const queued = queue.locator('.plan-row', { hasText: 'p3_next' });
   await expect(queued.locator('td.queue-col-gpus')).toContainText('2 GPUs · hostA');
   await expect(queued).toContainText(/in 2h · runs about/);
@@ -266,7 +264,11 @@ try {
   // One GPU fits hostA's free GPU 0 now.
   await dialog.getByLabel('GPUs', { exact: true }).fill('1');
   await dialog.getByLabel('Minimum memory (GB)').fill('16');
-  await dialog.getByLabel('Updates to train').fill('500');
+  // Its updates come from its config file: budget 1,500 less start 1,000.
+  await dialog
+    .getByLabel('Config file (exact text)')
+    .fill('train:\n  budget: 1500\n  start: 1000\n');
+  await expect(dialog.locator('.plan-derived')).toContainText('500');
   await dialog.getByRole('button', { name: 'Save plan' }).click();
   await expect(dialog).toBeHidden();
   const { plans } = await call('plans_list', { project: 'test/plans' });

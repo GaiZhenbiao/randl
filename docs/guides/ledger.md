@@ -37,7 +37,7 @@ findings that cite it.
 ## Run journals
 
 A journal is a run's dated log, separate from its notes. Entries are only ever added, optionally
-at an update or step:
+at an update:
 
 ```sh
 randl journal add --run team/navigation/wide02 --update 8000 \
@@ -46,7 +46,7 @@ randl journal list --run team/navigation/wide02
 ```
 
 `--key` gives an entry an ID, so a script can add it again safely; without one, the run,
-update, step and text identify it.
+update and text identify it.
 
 ## Verdicts
 

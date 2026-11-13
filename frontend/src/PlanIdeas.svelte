@@ -23,7 +23,7 @@
   import RunName from './RunName.svelte';
   import { tool, apiMessage } from './api';
   import { t, number, date, type Message, type MessageKey } from './i18n';
-  import { filterChoice, interceptLink, resultCount, runURL, statusLabel } from './ui';
+  import { filterChoice, interceptLink, resultCount, runURL, slug, statusLabel } from './ui';
   import type { Run } from './types';
   import type { Idea, IdeaLink, Plan } from './lineage-graph';
 
@@ -162,19 +162,22 @@
           created: false,
         };
   }
-  const slug = (text: string) =>
-    text
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 80);
   // Everything an idea can wait on, by kind.
   const linkItems = $derived([
-    ...runs.map((run) => ({ id: 'run:' + run.id, text: run.display_name })),
+    ...runs.map((run) => ({
+      id: 'run:' + run.id,
+      text: run.display_name,
+      run: run.id,
+      note: $t(kindLabels.run),
+    })),
     ...plans
       .filter((plan) => ['planned', 'started'].includes(plan.status))
-      .map((plan) => ({ id: 'plan:' + plan.id, text: plan.name })),
-    ...findings.map((finding) => ({ id: 'finding:' + finding.id, text: finding.title })),
+      .map((plan) => ({ id: 'plan:' + plan.id, text: plan.name, note: $t(kindLabels.plan) })),
+    ...findings.map((finding) => ({
+      id: 'finding:' + finding.id,
+      text: finding.title,
+      note: $t(kindLabels.finding),
+    })),
   ]);
   let linkPick = $state<string | undefined>(undefined);
   function addLink(value: string) {

@@ -44,6 +44,8 @@ randl artifacts list|show|log|download|alias [--id ID] [--path PATH] [--name NAM
 randl findings list|get|save|delete --project entity/project [--id ID] [--run RUN] [--topic T] [--title T] [--status finding|ruled_out] [--body TEXT | --body-file PATH|-] [--cite RUN[@UPDATE],…] [--by NAME]
 randl recipe get|set --project entity/project [--run RUN --reason TEXT [--since DATE]] [--by NAME]
 randl plans list|save|delete --project entity/project [--id ID] [--name NAME] [--json '{"resources":{"gpus":2,"min_memory_gb":48},"queue":1,"resume_run":"…"}'] [--config-yaml-file PATH|-] [--by NAME]
+randl plans derive --project entity/project [--id ID] [--config-yaml-file PATH|-] [--json '{"baseline":"RUN","resources":{"gpus":2}}']
+  derive prints what randl reads from a plan's config: starts_from, updates, the config changes against its baseline and an estimate at the measured pace.
 randl plans queue --project entity/project
 randl plans claim --project entity/project --host HOST --free-gpus 3,4,5 --by AGENT [--dry-run]
   claim gives the first waiting plan whose GPU request fits the host's free GPUs those GPUs, and prints it with gpu_ids (config_yaml verbatim), or plan null.
@@ -52,7 +54,7 @@ randl gpus list|save|delete --project entity/project [--host HOST --gpus 0,1,2 [
   The project's GPU inventory; --reserved lists GPUs that are never allocated.
 randl ideas list|save|delete|promote|from-plan --project entity/project [--id ID] [--title T] [--priority high|medium|low] [--status open|dropped] [--plan PLAN] [--json '{"hypothesis":"…","evidence":"…","waits_on":[{"kind":"run","id":"…"}]}'] [--by NAME] [--dry-run]
   promote makes a plan from an idea (--plan names it, --json adds plan fields such as resources); from-plan turns a waiting plan into an idea and removes the plan.
-randl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--step N] [--time DATE] [--key KEY] [--by NAME]
+randl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--time DATE] [--key KEY] [--by NAME]
 randl tools
 randl tool NAME --json '{"arguments":"value"}'
 randl agent 'Manage my workspace' [--session ID] [--confirm-delete-project entity/project]

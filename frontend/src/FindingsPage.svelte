@@ -33,7 +33,7 @@
   import type { Source } from './lineage-graph';
   import { api, tool, apiMessage } from './api';
   import { t, number, date, type Message } from './i18n';
-  import { filterChoice, interceptLink, resultCount, runURL } from './ui';
+  import { filterChoice, interceptLink, resultCount, runChoices, runURL, slug } from './ui';
   import type { Plugin, Run } from './types';
   import PanelCard from './Panel.svelte';
   import { runColors } from './run-name';
@@ -150,6 +150,14 @@
     [...new Set((findings ?? []).map((finding) => finding.topic))].sort((a, b) =>
       a.localeCompare(b),
     ),
+  );
+  /** The topics in use, each with how many findings it holds, for the editor's topic field. */
+  let topicItems = $derived(
+    topics.filter(Boolean).map((topic) => ({
+      id: topic,
+      text: topic,
+      note: $number((findings ?? []).filter((finding) => finding.topic === topic).length),
+    })),
   );
   let shown = $derived.by(() => {
     const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean),
@@ -292,12 +300,6 @@
         }
       : { id: '', topic: '', title: '', body: '', status: 'finding', citations: [], version: null };
   }
-  const slug = (text: string) =>
-    text
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 80);
   async function save() {
     if (!draft) return;
     saving = true;
@@ -354,7 +356,7 @@
         (citation) => !citation.update.trim() || Number.isFinite(Number(citation.update)),
       ),
   );
-  let runItems = $derived(runs.map((run) => ({ id: run.id, text: run.display_name })));
+  let runItems = $derived(runChoices(runs));
 
   // Earlier versions of one finding.
   type Version = { version: number; by: string; time: number; record: Finding };
@@ -725,7 +727,19 @@
           subtitle={$t(editError)}
         />{/if}
       <TextInput labelText={$t('findings.edit.titleLabel')} bind:value={draft.title} />
-      <TextInput labelText={$t('findings.edit.topic')} bind:value={draft.topic} />
+      <Choice
+        labelText={$t('findings.edit.topic')}
+        helperText={$t('findings.edit.topicHelp')}
+        allowCustomValue
+        selectionClearedText={$t('common.combobox.selectionCleared')}
+        filterResultsText={(count) => resultCount(count, $t)}
+        translateWithId={(id) =>
+          $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+        translateWithIdSelection={() => $t('common.combobox.clear')}
+        shouldFilterItem={filterChoice}
+        items={topicItems}
+        bind:value={draft.topic}
+      />
       <RadioButtonGroup
         legendText={$t('findings.edit.status')}
         name="finding-status"

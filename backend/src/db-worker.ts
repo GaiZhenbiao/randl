@@ -51,6 +51,7 @@ const allowed = new Set([
   'plans',
   'planQueue',
   'planClaim',
+  'planDerive',
   'planMove',
   'gpusSave',
   'gpusList',

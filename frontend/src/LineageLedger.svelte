@@ -4,12 +4,16 @@
   // and the findings citing it (RunLedger), and the evidence about it.
   import RunName from './RunName.svelte';
   import { Button, InlineNotification, TextArea } from 'carbon-components-svelte';
-  import JsonValue from './JsonValue.svelte';
   import RunLedger from './RunLedger.svelte';
   import LedgerSource from './LedgerSource.svelte';
   import { tool, apiMessage } from './api';
   import { t, number, date, type Message } from './i18n';
-  import { formatMetric, type LineageGraph, type LineageNode } from './lineage-graph';
+  import {
+    formatMetric,
+    type ConfigChange,
+    type LineageGraph,
+    type LineageNode,
+  } from './lineage-graph';
   import { formatBytes, planPlace, runURL } from './ui';
   let {
     node,
@@ -67,6 +71,36 @@
     return () => clearTimeout(timer);
   });
 
+  // A planned run's config changes against its baseline (else where it starts), as randl derives them.
+  let planChanges = $state<{
+    against: { run: string; name: string; as: string } | null;
+    count: number;
+    keys: ConfigChange[];
+  } | null>(null);
+  $effect(() => {
+    const plan = node.planned;
+    planChanges = null;
+    if (!plan?.config_yaml) return;
+    let current = true;
+    tool('plan_derive', { project: graph.project, id: plan.id }).then(
+      (result) => {
+        if (current) planChanges = result.changes;
+      },
+      () => {},
+    );
+    return () => (current = false);
+  });
+  const shownValue = (value: unknown) =>
+    value === undefined
+      ? $t('plans.edit.unset')
+      : typeof value === 'number' &&
+          value !== 0 &&
+          (Math.abs(value) < 1e-3 || Math.abs(value) >= 1e7)
+        ? value.toExponential()
+        : typeof value === 'string'
+          ? value
+          : JSON.stringify(value);
+
   async function promote() {
     busy = true;
     error = '';
@@ -104,15 +138,25 @@
   <section class="lineage-story">
     <h3>{$t('lineage.plan.title')}</h3>
     <dl class="lineage-facts">
-      {#if plan.parent}<div>
-          <dt>{$t('lineage.plan.parent')}</dt>
+      {#if plan.starts_from}{@const start = plan.starts_from}
+        <div>
+          <dt>
+            {$t(start.relation === 'resume' ? 'plans.edit.resumeRun' : 'lineage.plan.parent')}
+          </dt>
           <dd>
-            <RunName
-              id={plan.parent}
-              name={nameOf(plan.parent)}
-              onclick={() => onSelect(plan.parent!)}
-            />{plan.parentUpdate === null ? '' : ' @' + $number(plan.parentUpdate)}
+            {#if start.run}<RunName
+                id={start.run}
+                name={nameOf(start.run)}
+                onclick={() => onSelect(start.run!)}
+              />{:else}<code class="plan-checkpoint">{start.checkpoint}</code>{/if}{start.update ===
+            null
+              ? ''
+              : ' @' + $number(start.update)}
           </dd>
+        </div>{/if}
+      {#if plan.updates != null}<div>
+          <dt>{$t('plans.edit.updates')}</dt>
+          <dd>{$number(plan.updates)}</dd>
         </div>{/if}
       {#if plan.baseline}<div>
           <dt>{$t('lineage.plan.baseline')}</dt>
@@ -137,8 +181,20 @@
           <dd>{planPlace(plan, $t)}</dd>
         </div>{/if}
     </dl>
-    {#if plan.config !== null}<h3>{$t('lineage.plan.config')}</h3>
-      <JsonValue value={plan.config} />{/if}
+    {#if planChanges?.against}<h3>
+        {$t(
+          planChanges.against.as === 'baseline'
+            ? 'plans.edit.changesBaseline'
+            : 'plans.edit.changesParent',
+          { count: $number(planChanges.count) },
+        )}
+      </h3>
+      {#if planChanges.keys.length}<ul class="plan-change-list">
+          {#each planChanges.keys.slice(0, 20) as change (change.key)}<li>
+              <code>{change.key}</code>
+              <span>{shownValue(change.from)} → {shownValue(change.to)}</span>
+            </li>{/each}
+        </ul>{:else}<p class="lineage-muted">{$t('plans.edit.changesNone')}</p>{/if}{/if}
     <p class="lineage-muted"><LedgerSource source={plan.source} /></p>
   </section>
 {:else}

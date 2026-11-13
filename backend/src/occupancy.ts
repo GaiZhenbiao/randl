@@ -37,14 +37,11 @@ export type OccupancyRun = {
    * whose progress cannot tell its end.
    */
   estimate?: { seconds: number; from: number } | null;
-  /** Where the ledger plan it carries out put it, for a run that logs no compute block. */
-  placement?: { host: string; slot: string; gpus: number[] | null } | null;
+  /** The GPUs the ledger plan it carries out was allocated, for a run that logs no compute block. */
+  placement?: { host: string; gpus: number[] } | null;
 };
-export type OccupancyPlan = Pick<
-  Plan,
-  'id' | 'name' | 'host' | 'slot' | 'queue' | 'after' | 'created' | 'parentUpdate' | 'config'
-> & {
-  gpus?: number[] | null;
+export type OccupancyPlan = Pick<Plan, 'id' | 'name' | 'queue' | 'after' | 'created'> & {
+  /** How many updates it trains, from its config file (plan-config.ts). */
   updates?: number | null;
   estimated_hours?: number | null;
   /** The GPUs it asks for. */
@@ -145,8 +142,6 @@ export function configValue(config: Record<string, any> | null | undefined, key:
   }
   return value;
 }
-const finite = (value: unknown) =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
 
 type Segment = ComputeSegment & { start: number; end: number; last: boolean };
 
@@ -197,14 +192,12 @@ export function occupancy(
   runs: OccupancyRun[],
   plans: OccupancyPlan[],
   now = Date.now() / 1000,
-  keys: { budget: string; start: string } = { budget: '', start: '' },
   inventory: Gpu[] = [],
 ): Occupancy {
   const bars: OccupancyBar[] = [],
     unplaced: Occupancy['unplaced'] = [],
     models = new Map<string, { model: string; at: number }>(),
     gpuSets = new Map<string, Set<number>>(),
-    slotGpus = new Map<string, { gpus: number[]; at: number }>(),
     rates = new Map<string, { rate: number; at: number }[]>(),
     lengths = new Map<string, { length: number; at: number }[]>(),
     runEnds = new Map<string, number>();
@@ -222,11 +215,7 @@ export function occupancy(
   for (const run of runs) {
     const live = run.state === 'running',
       placement = !run.compute?.segments.length && run.placement?.host ? run.placement : null,
-      gpus = placement
-        ? placement.gpus?.length
-          ? placement.gpus
-          : (slotGpus.get(placement.host + '\u0000' + placement.slot)?.gpus ?? null)
-        : null;
+      gpus = placement?.gpus.length ? placement.gpus : null;
     // A run without a compute block sits where the plan it carries out put it.
     const segments = segmentTimes(
       placement
@@ -243,7 +232,7 @@ export function occupancy(
                   gpu_count: gpus?.length ?? null,
                   gpu_ids: gpus,
                   gpu_model: null,
-                  slot: placement.slot || null,
+                  slot: null,
                 },
               ],
             },
@@ -273,11 +262,6 @@ export function occupancy(
       if (!host) continue;
       remember(host, segment.gpu_model, segment.gpu_ids, segment.start);
       const slot = segment.slot ?? '';
-      if (slot && segment.gpu_ids?.length) {
-        const key = host + '\u0000' + slot;
-        if ((slotGpus.get(key)?.at ?? -Infinity) <= segment.start)
-          slotGpus.set(key, { gpus: segment.gpu_ids, at: segment.start });
-      }
       // The times it logged in, without its pauses; a running run's last span runs to now.
       const spans = (run.active ?? [[segment.start, segment.end]]).map(
           ([from, to], i, all): [number, number] =>
@@ -385,12 +369,8 @@ export function occupancy(
     (list ?? []).sort((a, b) => b.at - a.at).slice(0, count);
   const lengthOn = (plan: OccupancyPlan, host: string) => {
     const count = Math.max(1, plan.request.gpus),
-      budget = finite(configValue(plan.config, keys.budget)),
-      from = finite(configValue(plan.config, keys.start)) ?? plan.parentUpdate,
-      stated =
-        plan.updates ?? (budget !== null && from !== null && budget > from ? budget - from : null),
       updates =
-        stated ??
+        plan.updates ??
         median(recent(lengths.get(host + '#' + count)).map((entry) => entry.length)) ??
         median(recent(lengths.get(host)).map((entry) => entry.length)),
       rate =

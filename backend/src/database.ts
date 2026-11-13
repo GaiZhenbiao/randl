@@ -38,6 +38,7 @@ import {
   resolveParent,
   verdictOf,
   computeOf,
+  lineageDefaults,
   type LineageEdge,
   type LineageNode,
   type LineageRun,
@@ -47,6 +48,16 @@ import Database from 'better-sqlite3';
 import { bucketWidth, chartResolution, chartSampled, type Series } from './chart-diff.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  changeSummary,
+  configNumber,
+  configPlan,
+  parseConfig,
+  planChanges,
+  plannedUpdates,
+  startsFrom,
+} from './plan-config.js';
 import { limitMedia, mediaCount, mediaPaths } from './media-items.js';
 export type Row = Record<string, any>;
 const summaryBytes = (value: { summaries: Float64Array[] }) =>
@@ -176,6 +187,7 @@ export class Store {
     this.artifacts = new Artifacts(this.db);
     this.conversations = new Conversations(this.db);
     this.ledger = new Ledger(this.db);
+    this.migratePlans();
     this.history = new HistoryStore(this.db);
     if (empty) {
       this.db.pragma('user_version=2');
@@ -2519,19 +2531,6 @@ export class Store {
     const byId = new Map(runs.map((run) => [run.id, run])),
       byPlan = new Map(runs.filter((run) => run.plan).map((run) => [run.plan, run])),
       byName = new Map(runs.map((run) => [run.display_name, run]));
-    // How many GPUs each host's slot last ran on, for plans saved with a slot before GPU
-    // requests: they ask for that many GPUs on that host.
-    const slotGpus = new Map<string, number>();
-    for (const run of runs) {
-      try {
-        const segment = run.compute ? JSON.parse(run.compute)?.segments?.at?.(-1) : null,
-          count = segment?.gpu_ids?.length || segment?.gpu_count;
-        if (segment?.slot && segment.host && count)
-          slotGpus.set(segment.host + '\u0000' + segment.slot, count);
-      } catch {
-        // A compute block that is not JSON names no slot.
-      }
-    }
     const plans = this.ledger.plans(project).map((plan) => {
       // A run logging another plan's id carries that plan out, not this one: a resumed run
       // that once carried this plan leaves it as it ended.
@@ -2570,23 +2569,12 @@ export class Store {
         allocation = { ...allocation, released: now };
       else if (allocation && !allocation.released && run && ['done', 'stopped'].includes(status))
         allocation = { ...allocation, released: now };
-      let resources = record.resources ?? null;
-      if (!resources && ['planned', 'started'].includes(status))
-        resources = {
-          gpus:
-            (Array.isArray(record.gpus) && record.gpus.length) ||
-            slotGpus.get((record.host ?? '') + '\u0000' + (record.slot ?? '')) ||
-            1,
-          ...(record.host ? { hosts: [record.host] } : {}),
-          same_host: true,
-        };
       const changed =
         status !== plan.status ||
         (run?.id ?? null) !== (plan.run ?? null) ||
         claim !== (record.claim ?? null) ||
         binding !== (record.binding ?? null) ||
-        allocation !== (record.allocation ?? null) ||
-        resources !== (record.resources ?? null);
+        allocation !== (record.allocation ?? null);
       if (changed) {
         if (status !== plan.status && !expired)
           events.push({ at: now, status, ...(run ? { run: run.id } : {}) });
@@ -2598,7 +2586,6 @@ export class Store {
         if (claim) next.claim = claim;
         else delete next.claim;
         if (allocation) next.allocation = allocation;
-        if (resources) next.resources = resources;
         this.ledger.planWrite(project, plan.id, next);
         return {
           project: plan.project,
@@ -2615,11 +2602,252 @@ export class Store {
     return { plans, runs };
   }
   /**
+   * Brings plans and ideas' plan drafts to the current shape: a host, slot and GPU list become
+   * the plan's GPU request when it has none (as many GPUs as the list, else as the slot's last
+   * run used, on that host); the starting point, updates and config object, which randl
+   * derives from the config file, are dropped, as is a claim's slot.
+   */
+  private migratePlans() {
+    const dropped = ['parent', 'parentUpdate', 'config', 'host', 'slot', 'gpus', 'updates'],
+      stale = (path: string) =>
+        dropped.map((key) => `json_type(record,'${path}.${key}') IS NOT NULL`).join(' OR ');
+    const plans = this.db
+      .prepare(
+        `SELECT project,id,record FROM planned_runs WHERE ${stale('$')} OR json_type(record,'$.claim.slot') IS NOT NULL`,
+      )
+      .all() as Row[];
+    const ideas = this.db
+      .prepare(`SELECT project,id,record FROM ideas WHERE ${stale('$.draft')}`)
+      .all() as Row[];
+    if (!plans.length && !ideas.length) return;
+    const slotGpus = new Map<string, number>();
+    for (const row of this.db
+      .prepare(
+        "SELECT json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE json_type(config,'$.lineage.value.compute')='object'",
+      )
+      .all() as Row[]) {
+      const segment = JSON.parse(row.compute)?.segments?.at?.(-1),
+        count = segment?.gpu_ids?.length || segment?.gpu_count;
+      if (segment?.slot && segment.host && count) slotGpus.set(segment.host + '\u0000' + segment.slot, count);
+    }
+    const strip = (record: Row) => {
+      for (const key of dropped) delete record[key];
+      return record;
+    };
+    this.db.transaction(() => {
+      for (const row of plans) {
+        const record = JSON.parse(row.record);
+        if (!record.resources && (record.host || record.gpus?.length || record.slot))
+          record.resources = {
+            gpus:
+              (Array.isArray(record.gpus) && record.gpus.length) ||
+              slotGpus.get((record.host ?? '') + '\u0000' + (record.slot ?? '')) ||
+              1,
+            ...(record.host ? { hosts: [record.host] } : {}),
+            same_host: true,
+          };
+        if (record.claim) delete record.claim.slot;
+        this.db
+          .prepare('UPDATE planned_runs SET record=? WHERE project=? AND id=?')
+          .run(JSON.stringify(strip(record)), row.project, row.id);
+      }
+      for (const row of ideas) {
+        const record = JSON.parse(row.record);
+        strip(record.draft);
+        this.db
+          .prepare('UPDATE ideas SET record=? WHERE project=? AND id=?')
+          .run(JSON.stringify(record), row.project, row.id);
+      }
+    })();
+  }
+  /** A project's lineage settings with the defaults for those it does not set. */
+  private lineageSettingsOf(project: string): LineageSettings {
+    return { ...lineageDefaults, ...(this.settingGet('lineage:' + project) ?? {}) };
+  }
+  /** Run matchers for plans' checkpoint paths, rebuilt when a project's runs are added, removed or renamed. */
+  private planMatchers = new Map<string, { key: string; matcher: RunMatcher }>();
+  private planMatcher(project: string, settings: LineageSettings) {
+    const [entity, name] = project.split('/'),
+      keys = settings.identityKeys,
+      print = this.db
+        .prepare(
+          'SELECT count(*) n,max(created) c,total(length(display_name)) l FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL',
+        )
+        .get(entity, name) as Row,
+      key = JSON.stringify([print.n, print.c, print.l, keys]),
+      cached = this.planMatchers.get(project);
+    if (cached?.key === key) return cached.matcher;
+    const rows = this.db
+      .prepare(
+        `SELECT id,name,display_name,created${keys.map((_, index) => `,json_extract(config,?) k${index}`).join('')} FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL`,
+      )
+      .all(...keys.map(configPath), entity, name) as Row[];
+    const matcher = new RunMatcher(
+      rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        display_name: row.display_name || row.name,
+        state: '',
+        group: '',
+        tags: [],
+        created: row.created,
+        jobType: '',
+        files: [],
+        lineage: null,
+        parents: [],
+        identities: keys.map((_, index) =>
+          typeof row['k' + index] === 'string' && row['k' + index] ? row['k' + index] : null,
+        ),
+      })),
+    );
+    this.planMatchers.set(project, { key, matcher });
+    return matcher;
+  }
+  /** A plan's config file parsed (plan-config.ts), kept while its text is unchanged. Read only. */
+  private planConfig(text: string | null | undefined) {
+    if (!text) return null;
+    const hash = createHash('sha256').update(text).digest('hex');
+    return this.remembered(
+      JSON.stringify(['plan-config', hash]),
+      () => parseConfig(text),
+      () => 256 + text.length * 3,
+    );
+  }
+  /** A run by full ID, by ID within the project, or by display name. */
+  private projectRun(project: string, reference: string | null | undefined) {
+    if (!reference) return undefined;
+    const [entity, name] = project.split('/');
+    return (this.db
+      .prepare('SELECT id,display_name,config,summary FROM runs WHERE id=? AND deleted_at IS NULL')
+      .get(reference) ??
+      this.db
+        .prepare('SELECT id,display_name,config,summary FROM runs WHERE id=? AND deleted_at IS NULL')
+        .get(project + '/' + reference) ??
+      this.db
+        .prepare(
+          'SELECT id,display_name,config,summary FROM runs WHERE entity=? AND project=? AND display_name=? AND deleted_at IS NULL ORDER BY created DESC',
+        )
+        .get(entity, name, reference)) as Row | undefined;
+  }
+  /**
+   * What randl derives from a plan (plan-config.ts): where it starts (`starts_from`) and how
+   * many updates it trains (`updates`). A resumed run's updates count from its progress.
+   */
+  private derivePlan(project: string, settings: LineageSettings, plan: Row) {
+    const config = this.planConfig(plan.config_yaml);
+    let starts = startsFrom(
+      { id: plan.id, name: plan.name ?? plan.id, resume_run: plan.resume_run },
+      config,
+      this.planMatcher(project, settings),
+      settings,
+    );
+    if (starts?.relation === 'resume') {
+      const run = this.projectRun(project, starts.run),
+        progress = run ? JSON.parse(run.summary || '{}')[settings.progressKey] : undefined;
+      starts = {
+        ...starts,
+        run: run?.id ?? starts.run,
+        update: typeof progress === 'number' && Number.isFinite(progress) ? progress : null,
+      };
+    }
+    // A resumed run goes on from its progress; a new one from the config's start, else the
+    // update its checkpoint holds.
+    const from =
+      starts?.relation === 'resume'
+        ? starts.update
+        : (configNumber(config, settings.startKey) ?? starts?.update ?? null);
+    return { starts_from: starts, updates: plannedUpdates(config, settings, from) };
+  }
+  /**
+   * What randl derives for a plan as written (plan_derive): where it starts and how many
+   * updates it trains (derivePlan), the config keys it changes against its baseline (else the
+   * run it starts from) with a first draft of its change summary, and how long it would run at
+   * the measured pace on the host the queue would give it, placed last in the queue.
+   */
+  *planDerive(a: Row): Generator<void, Row> {
+    const settings = this.lineageSettingsOf(a.project),
+      stored = a.id ? this.ledger.planRecord(a.project, a.id) : undefined,
+      plan: Row = { ...(stored ?? {}), id: a.id ?? '', name: a.name ?? stored?.name ?? a.id ?? '' };
+    for (const key of ['config_yaml', 'resume_run', 'baseline', 'resources'])
+      if (a[key] !== undefined) plan[key] = a[key];
+    const derived = this.derivePlan(a.project, settings, plan),
+      config = this.planConfig(plan.config_yaml),
+      baseline = this.projectRun(a.project, plan.baseline),
+      start = this.projectRun(a.project, derived.starts_from?.run),
+      against = baseline
+        ? { run: baseline, as: 'baseline' }
+        : start
+          ? { run: start, as: 'starts_from' }
+          : null,
+      // The config file of the plan the run carried out compares like for like; a logged config
+      // also holds values the trainer resolved and lacks some it consumed, so only keys both
+      // state are compared with it.
+      source = against ? this.runPlanConfig(a.project, against.run) : null,
+      changes =
+        against && config
+          ? source
+            ? planChanges(config, source, settings)
+            : planChanges(
+                config,
+                configValues(JSON.parse(against.run.config || '{}')),
+                settings,
+              ).filter((change) => change.from !== undefined && change.to !== undefined)
+          : [];
+    yield;
+    const draft = '\u0000draft',
+      timeline = yield* this.occupancy(a.project, settings, {
+        id: draft,
+        name: plan.name,
+        queue: null,
+        after: null,
+        created: Date.now() / 1000,
+        resources: plan.resources ?? null,
+        updates: derived.updates,
+        estimated_hours: null,
+      }),
+      bar = (timeline.bars as Row[]).find((item) => item.plan === draft);
+    return {
+      ...derived,
+      changes: {
+        against: against
+          ? {
+              run: against.run.id,
+              name: against.run.display_name,
+              as: against.as,
+              config: source ? 'plan' : 'logged',
+            }
+          : null,
+        count: changes.length,
+        keys: changes.slice(0, 200),
+      },
+      change: changeSummary(changes),
+      config_plan: configPlan(config),
+      estimate:
+        bar && !bar.unknownLength && bar.basis === 'pace'
+          ? { hours: (bar.end - bar.start) / 3600, host: bar.host, seconds_per_update: bar.rate }
+          : null,
+    };
+  }
+  /** The parsed config file of the plan a run carried out, when that plan kept one. */
+  private runPlanConfig(project: string, run: Row) {
+    const logged = configValues(JSON.parse(run.config || '{}')).lineage as Row | undefined,
+      plan =
+        (typeof logged?.plan === 'string' ? this.ledger.planRecord(project, logged.plan) : null) ??
+        this.ledger.plans(project).find((item) => item.run === run.id);
+    return this.planConfig(plan?.config_yaml);
+  }
+  /** Plans with what randl derives from each (derivePlan). */
+  private withDerived(project: string, plans: Row[]) {
+    const settings = this.lineageSettingsOf(project);
+    return plans.map((plan): Row => ({ ...plan, ...this.derivePlan(project, settings, plan) }));
+  }
+  /**
    * A project's plans with their status and the run that carried each out, and the running
    * runs with the host and slot their `lineage.compute` names, for the queues.
    */
   plans(a: Row) {
-    const { plans, runs } = this.syncPlans(a.project);
+    const { plans: synced, runs } = this.syncPlans(a.project),
+      plans = this.withDerived(a.project, synced);
     const running = runs
       .filter((run) => run.state === 'running' && run.compute)
       .map((run) => {
@@ -2686,7 +2914,7 @@ export class Store {
     const { plans } = this.syncPlans(a.project);
     return {
       project: a.project,
-      plans: this.waiting(plans).map((plan, index) => ({
+      plans: this.withDerived(a.project, this.waiting(plans)).map((plan, index) => ({
         ...plan,
         position: index + 1,
         resources: Store.requestOf(plan),
@@ -2719,16 +2947,14 @@ export class Store {
           (plan) =>
             plan.status === 'started' && plan.allocation && !plan.allocation.released,
         );
+      const settings = this.lineageSettingsOf(a.project);
       const launch = (plan: Row, gpus: number[]) => ({
         id: plan.id,
         name: plan.name,
         config_yaml: plan.config_yaml ?? null,
-        config: plan.config ?? null,
         resume_run: plan.resume_run ?? null,
-        updates: plan.updates ?? null,
         estimated_hours: plan.estimated_hours ?? null,
-        parent: plan.parent ?? null,
-        parentUpdate: plan.parentUpdate ?? null,
+        ...this.derivePlan(a.project, settings, plan),
         resources: Store.requestOf(plan),
         host: a.host,
         gpu_ids: gpus,
@@ -2910,20 +3136,13 @@ export class Store {
   /** Plan fields an idea keeps for its plan, from a plan it was made from or set on it. */
   private static planFields = [
     'name',
-    'parent',
-    'parentUpdate',
     'hypothesis',
     'change',
-    'config',
     'baseline',
     'rule',
-    'host',
-    'slot',
     'queue',
     'after',
-    'gpus',
     'resources',
-    'updates',
     'estimated_hours',
     'config_yaml',
     'resume_run',
@@ -3080,7 +3299,7 @@ export class Store {
    * GPU occupancy for the Plans page (occupancy.ts): runs by the GPUs their `lineage.compute`
    * segments name, the running ones to their estimated end, then the open plans in queue order.
    */
-  *occupancy(project: string, settings: LineageSettings): Generator<void, Row> {
+  *occupancy(project: string, settings: LineageSettings, draft?: Row): Generator<void, Row> {
     const [entity, name] = project.split('/'),
       summaryKey = (key: string) => '$."' + key.replace(/"/g, '""') + '"';
     const rows = this.db
@@ -3158,8 +3377,7 @@ export class Store {
       byPlan = new Map(runs.filter((run) => run.plan).map((run) => [run.plan!, run])),
       byName = new Map(runs.map((run) => [run.name, run]));
     for (const plan of ledger) {
-      const run = byPlan.get(plan.id) ?? (plan.resume_run ? undefined : byName.get(plan.name)),
-        allocation = plan.allocation && !plan.allocation.released ? plan.allocation : null;
+      const run = byPlan.get(plan.id) ?? (plan.resume_run ? undefined : byName.get(plan.name));
       // Its estimate counts from when it started (a resumed run started long before).
       if (run && plan.estimated_hours) {
         const started = [...((plan.events as PlanEvent[] | undefined) ?? [])]
@@ -3170,10 +3388,8 @@ export class Store {
           from: Math.max(run.start, started?.at ?? plan.claim?.at ?? run.start),
         };
       }
-      if (run && !run.compute && (allocation || plan.host))
-        run.placement = allocation
-          ? { host: allocation.host, slot: '', gpus: allocation.gpus }
-          : { host: plan.host, slot: plan.slot, gpus: plan.gpus ?? null };
+      if (run && !run.compute && plan.allocation)
+        run.placement = { host: plan.allocation.host, gpus: plan.allocation.gpus };
     }
     // Waiting plans in queue order, and claimed ones whose run has not appeared yet.
     const order = new Map(
@@ -3181,13 +3397,13 @@ export class Store {
         (plan, index) => [plan.id, index + 1],
       ),
     );
-    const plans = ledger
-      .filter(
-        (plan) =>
-          (plan.status === 'planned' || (plan.status === 'started' && !plan.run)) &&
-          !carried.has(plan.id) &&
-          (!!plan.resume_run || !carried.has(plan.name)),
-      )
+    const open = ledger.filter(
+      (plan) =>
+        (plan.status === 'planned' || (plan.status === 'started' && !plan.run)) &&
+        !carried.has(plan.id) &&
+        (!!plan.resume_run || !carried.has(plan.name)),
+    );
+    const plans = this.withDerived(project, open)
       .map((plan) => ({
         ...plan,
         request: Store.requestOf(plan),
@@ -3198,14 +3414,17 @@ export class Store {
             : null,
         position: order.get(plan.id),
       })) as OccupancyPlan[];
+    // A plan being written (plan_derive) goes last in the queue, to see where and how long it runs.
+    if (draft)
+      plans.push({
+        ...draft,
+        request: Store.requestOf(draft),
+        since: Date.now() / 1000,
+        allocation: null,
+        position: order.size + 1,
+      } as OccupancyPlan);
     return {
-      ...occupancy(
-        runs,
-        plans,
-        Date.now() / 1000,
-        { budget: settings.budgetKey, start: settings.startKey },
-        this.ledger.gpus(project),
-      ),
+      ...occupancy(runs, plans, Date.now() / 1000, this.ledger.gpus(project)),
       // What a running run's `audit` is: the lineage metric, shown times its scale.
       metric: settings.metric,
       scale: settings.scale,

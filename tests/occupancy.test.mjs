@@ -38,13 +38,9 @@ const run = (id, fields) => ({
 const plan = (id, fields) => ({
   id,
   name: id,
-  host: '',
-  slot: '',
   queue: null,
   after: null,
   created: 0,
-  parentUpdate: null,
-  config: null,
   since: 0,
   request: { gpus: 1, ...fields.request },
   ...fields,
@@ -91,7 +87,7 @@ test('finished, running and planned bars sit on the GPUs they use', () => {
     plan('then', { request: { gpus: 2 }, queue: 2 }),
     plan('wide', { request: { gpus: 3 }, queue: 3, updates: 100 }),
   ];
-  const result = occupancy(runs, plans, now, undefined, gpus('alpha', [0, 1, 2]));
+  const result = occupancy(runs, plans, now, gpus('alpha', [0, 1, 2]));
   assert.deepEqual(
     result.hosts.map((host) => [host.host, host.model, host.rows.map((row) => row.gpu)]),
     [['alpha', 'GPU 24GB', [0, 1, 2]]],
@@ -155,7 +151,7 @@ test("a plan's estimated hours set its length; running runs keep their measured 
     plan('stated', { request: { gpus: 1 }, queue: 1, updates: 200, estimated_hours: 3 }),
     plan('inferred', { request: { gpus: 1 }, queue: 2, updates: 100 }),
   ];
-  const result = occupancy(runs, plans, now, undefined, gpus('alpha', [0, 1]));
+  const result = occupancy(runs, plans, now, gpus('alpha', [0, 1]));
   const bar = (id) => result.bars.find((item) => item.id === id);
   assert.equal(bar('measured#0:remaining').end, now + 5 * hour);
   assert.equal(bar('measured#0:remaining').basis, 'progress');
@@ -233,10 +229,7 @@ test('plans queued after a run or a later plan wait for it; unknown lengths are 
     plan('second', { request: { gpus: 1, hosts: ['gamma'] }, after: 'plan:first', queue: 1 }),
     plan('first', { request: { gpus: 1, hosts: ['gamma'] }, after: 'live', queue: 2 }),
   ];
-  const result = occupancy(runs, plans, now, undefined, [
-    ...gpus('beta', [0]),
-    ...gpus('gamma', [3, 4]),
-  ]);
+  const result = occupancy(runs, plans, now, [...gpus('beta', [0]), ...gpus('gamma', [3, 4])]);
   const bar = (id) => result.bars.find((item) => item.id === id);
   const liveEnd = now + 300 * ((2 * hour) / 100);
   assert.equal(bar('live#0:remaining').end, liveEnd);
@@ -256,21 +249,16 @@ test('plans queued after a run or a later plan wait for it; unknown lengths are 
   );
 });
 
-test('a running run without a compute block sits where its plan put it, or still holds back its queue', () => {
+test('a running run without a compute block sits on the GPUs its plan was allocated, or still holds back its queue', () => {
   const runs = [
-    run('slot-history', {
-      start: 50 * hour,
-      end: 60 * hour,
-      compute: { host: 'h', gpu_count: 2, segments: [segment('h', 's34', [3, 4])] },
-    }),
-    // Carries a plan for h, slot s34: placed on that slot's GPUs.
+    // Carries a plan allocated GPUs 3 and 4 on h: placed on them.
     run('placed', {
       state: 'running',
       start: 98 * hour,
       progress: 200,
       budget: 1200,
       from: 0,
-      placement: { host: 'h', slot: 's34', gpus: null },
+      placement: { host: 'h', gpus: [3, 4] },
     }),
     // No compute and no plan: unplaced, but it ends in 2 h (100 of 200 updates in 2 h).
     run('loose', { state: 'running', start: 98 * hour, progress: 100, budget: 200, from: 0 }),
@@ -279,7 +267,6 @@ test('a running run without a compute block sits where its plan put it, or still
     runs,
     [plan('behind', { request: { gpus: 1, hosts: ['k'] }, after: 'loose' })],
     now,
-    undefined,
     gpus('k', [0]),
   );
   const bar = (id) => result.bars.find((item) => item.id === id);
@@ -452,16 +439,24 @@ test('project_occupancy reads compute blocks, settings, history times and open p
     config: { lineage: { value: { plan: 'p-done' } } },
   });
   await call('gpus_save', { project: 'e/p', host: 'k', gpus: [2, 3], memory_gb: 24 });
-  await call('plan_save', { project: 'e/p', id: 'p-open', name: 'v3', host: 'k', slot: 't' });
-  await call('plan_save', { project: 'e/p', id: 'p-done', name: 'v2-plan', host: 'k', slot: 't' });
-  await call('plan_save', { project: 'e/p', id: 'p-off', host: 'k', status: 'cancelled' });
+  const onK = { gpus: 2, hosts: ['k'] };
+  await call('plan_save', { project: 'e/p', id: 'p-open', name: 'v3', resources: onK });
+  await call('plan_save', { project: 'e/p', id: 'p-done', name: 'v2-plan', resources: onK });
+  await call('plan_save', { project: 'e/p', id: 'p-off', resources: onK, status: 'cancelled' });
   // Fields a plan never had stay out of its record, so saving it again changes nothing.
   assert.equal(
     (await call('plan_save', { project: 'e/p', id: 'p-open', name: 'v3' })).status,
     'unchanged',
   );
+  // Its updates come from its config file: budget 140 less start 100.
   assert.equal(
-    (await call('plan_save', { project: 'e/p', id: 'p-open', gpus: [2, 3], updates: 40 })).status,
+    (
+      await call('plan_save', {
+        project: 'e/p',
+        id: 'p-open',
+        config_yaml: 'train:\n  budget: 140\n  start: 100\n',
+      })
+    ).status,
     'updated',
   );
   await call('project_lineage_settings_update', {

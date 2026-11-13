@@ -62,6 +62,22 @@
         () => {},
       );
   });
+  // The config keys the project's runs logged, for the key lists.
+  let configKeys = $state<{ id: string; text: string }[]>([]),
+    added = $state(0);
+  $effect(() => {
+    void api('/api/run-fields?project=' + encodeURIComponent(project)).then(
+      (result: { fields: string[] }) =>
+        (configKeys = result.fields
+          .filter((field) => field.startsWith('config.') && !field.startsWith('config.lineage.'))
+          .map((field) => field.slice(7))
+          .map((key) => ({ id: key, text: key }))),
+      () => {},
+    );
+  });
+  /** A key list with one more key, unless it lists it already. */
+  const withKey = (text: string, key: string) =>
+    keysOf(text).includes(key) ? text : [...keysOf(text), key].join('\n');
   let metricItems = $derived(
     [...new Set([...metrics, ...(metric ? [metric] : [])])].sort().map((id) => ({ id, text: id })),
   );
@@ -162,20 +178,44 @@
             rows={2}
             bind:value={parentKeys}
           />
+          {@render addKey('parent', (key) => (parentKeys = withKey(parentKeys, key)))}
           <TextArea
             labelText={$t('lineage.settings.identityKeys.label')}
             helperText={$t('lineage.settings.identityKeys.help')}
             rows={2}
             bind:value={identityKeys}
           />
+          {@render addKey('identity', (key) => (identityKeys = withKey(identityKeys, key)))}
           <TextArea
             labelText={$t('lineage.settings.ignoreKeys.label')}
             helperText={$t('lineage.settings.ignoreKeys.help')}
             rows={4}
             bind:value={ignoreKeys}
           />
+          {@render addKey('ignore', (key) => (ignoreKeys = withKey(ignoreKeys, key)))}
         </div>
       </AccordionItem>
     </Accordion>
   </div>
 </Modal>
+
+{#snippet addKey(list: string, add: (key: string) => void)}{#key added}<Choice
+    id={'lineage-add-' + list}
+    size="sm"
+    labelText={$t('lineage.settings.addKey')}
+    hideLabel
+    placeholder={$t('lineage.settings.addKey')}
+    selectionClearedText={$t('common.combobox.selectionCleared')}
+    filterResultsText={(count) => resultCount(count, $t)}
+    translateWithId={(id) => $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+    translateWithIdSelection={() => $t('common.combobox.clear')}
+    shouldFilterItem={filterChoice}
+    items={configKeys}
+    selectedId={undefined}
+    on:select={(event) => {
+      if (!event.detail.selectedId) return;
+      add(String(event.detail.selectedId));
+      // A fresh picker for the next key.
+      added++;
+    }}
+  />{/key}{/snippet}

@@ -1,8 +1,10 @@
 <script lang="ts">
   // Carbon's ComboBox, kept steady while live data refreshes its items: an open menu keeps
-  // its scroll position and highlighted option until the reader types or reopens it.
+  // its scroll position and highlighted option until the reader types or reopens it. An item
+  // with `run` (a run ID) shows that run's colour swatch before its text, as RunName does.
   import { untrack } from 'svelte';
   import { ComboBox } from 'carbon-components-svelte';
+  import { runColors, swatch } from './run-name';
   import type { ComponentProps } from 'svelte';
   type Props = ComponentProps<InstanceType<typeof ComboBox>>;
   type Items = NonNullable<Props['items']>;
@@ -61,4 +63,14 @@
   on:focus
   on:blur
   on:keydown
-/>
+  let:item
+  >{@const extra = item as { run?: string; note?: string }}<span class="choice-item"
+    >{#if extra.run}<span
+        class="run-label-swatch"
+        style:background={swatch(extra.run, $runColors)}
+        aria-hidden="true"
+      ></span>{/if}<span class="choice-item-text">{item.text}</span>{#if extra.note}<span
+        class="choice-item-note">{extra.note}</span
+      >{/if}</span
+  ></ComboBox
+>

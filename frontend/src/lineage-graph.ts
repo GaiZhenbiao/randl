@@ -73,27 +73,30 @@ export type EvidenceFile = {
   bytes?: number;
   upload?: boolean;
 };
+/** Where a plan's run starts, as randl derives it from the plan's config file. */
+export type StartsFrom = {
+  run: string | null;
+  update: number | null;
+  checkpoint: string | null;
+  /** resume, or the parent key's last part such as initialize_from. */
+  relation: string;
+};
 export type Plan = {
   id: string;
   name: string;
-  parent: string | null;
-  parentUpdate: number | null;
   hypothesis: string;
   change: string;
-  config: Json | null;
   baseline: string | null;
   rule: string;
-  host: string;
-  slot: string;
   queue: number | null;
   /** The run or plan this one is queued after. */
   after: string | null;
-  /** GPU indices on its host; else those its slot last used. */
-  gpus?: number[] | null;
-  /** How far it will train (updates), for its estimated length. */
-  updates?: number | null;
-  /** How long it is expected to run, in hours; preferred over any inferred length. */
+  /** How long it is expected to run, in hours, as estimated; else its updates at the measured pace. */
   estimated_hours?: number | null;
+  /** Derived from its config file: where it starts. */
+  starts_from?: StartsFrom | null;
+  /** Derived from its config file: how many updates it trains. */
+  updates?: number | null;
   source: Source | null;
   /** planned → started (claimed or running) → done | stopped; or cancelled. */
   status: 'planned' | 'started' | 'done' | 'stopped' | 'cancelled';
@@ -101,11 +104,8 @@ export type Plan = {
   config_yaml?: string | null;
   /** The run this plan continues. */
   resume_run?: string | null;
-  /**
-   * The supervisor that took it from its slot's queue, while its run has not appeared, and
-   * the slot it claimed from (for a pool's plan, the member it runs on).
-   */
-  claim?: { by: string; host: string; at: number; slot?: string } | null;
+  /** The host agent that took it from the queue, while its run has not appeared. */
+  claim?: { by: string; host: string; at: number } | null;
   /** The idea it was promoted from. */
   idea?: string | null;
   /** The GPUs it asks for. */
@@ -459,7 +459,7 @@ export function boundsOf(positions: Map<string, Position>, ids: string[]) {
   };
 }
 
-/** Planned runs as stand-in nodes (`plan:<id>`), linked from their parent when it is drawn. */
+/** Planned runs as stand-in nodes (`plan:<id>`), linked from the run they start from when it is drawn. */
 export function withPlans(graph: LineageGraph): LineageGraph {
   if (!graph.plans.length) return graph;
   const ids = new Set(graph.nodes.map((node) => node.id));
@@ -486,17 +486,19 @@ export function withPlans(graph: LineageGraph): LineageGraph {
     files: [],
     unresolved: null,
     bases: [],
-    compute: plan.host ? { host: plan.host, gpu_count: null, segments: [] } : null,
+    compute: plan.allocation
+      ? { host: plan.allocation.host, gpu_count: plan.allocation.gpus.length, segments: [] }
+      : null,
     planned: plan,
   }));
   const edges = graph.plans
-    .filter((plan) => plan.parent && ids.has(plan.parent))
+    .filter((plan) => plan.starts_from?.run && ids.has(plan.starts_from.run))
     .map((plan): LineageEdge => ({
-      source: plan.parent!,
+      source: plan.starts_from!.run!,
       target: 'plan:' + plan.id,
       relation: 'planned',
       traits: [],
-      update: plan.parentUpdate,
+      update: plan.starts_from!.update,
       explicit: true,
       ambiguous: false,
       changedKeys: [],

@@ -67,13 +67,12 @@ try {
       { name: 'episode.mp4', host: 'hostA', path: '/evals/v2/episode.mp4', bytes: 2048 },
     ],
   });
-  // Queued after a plan that is first on the slot.
+  // Queued after the plan made below.
   await call('plan_save', {
     project: 'test/ledger',
     id: 'v4-later',
     name: 'v4_later',
-    host: 'hostA',
-    slot: 'a1',
+    resources: { gpus: 1, hosts: ['hostA'] },
     after: 'plan:v3_next',
   });
 
@@ -157,8 +156,11 @@ try {
   await page.getByRole('button', { name: 'Plan a run' }).click();
   const plan = page.getByRole('dialog', { name: 'Plan a run' });
   await plan.getByLabel('Run name').fill('v3_next');
-  await plan.getByRole('combobox', { name: 'Starts from' }).fill('v2');
-  await page.getByRole('option', { name: 'v2_arm' }).click();
+  // Where it starts is read from its config file, not entered.
+  await plan
+    .getByLabel('Config file (exact text)')
+    .fill('lineage:\n  parent: {run_id: v2_arm, update: 200}\nlr: 0.001\n');
+  await expect(plan.locator('.plan-derived')).toContainText('v2_arm @200');
   await plan.getByLabel('What it changes').fill('Constant LR');
   // It asks for two GPUs of at least 24 GB, first in the queue.
   await plan.getByLabel('GPUs', { exact: true }).fill('2');
@@ -168,6 +170,17 @@ try {
   const queue = page.locator('.plan-queue');
   await expect(queue.locator('.plan-row .queue-name')).toHaveText(['v3_next', 'v4_later']);
   await expect(queue.locator('.plan-row', { hasText: 'v3_next' })).toContainText('2 GPUs ≥ 24 GB');
+  // Saving a plan unchanged keeps what it is queued after.
+  await queue
+    .locator('.plan-row', { hasText: 'v4_later' })
+    .getByRole('button', { name: 'Edit plan' })
+    .click();
+  const later = page.getByRole('dialog', { name: 'Edit plan' });
+  await expect(later.getByRole('combobox', { name: 'Queued after' })).toHaveValue('v3_next');
+  await later.getByRole('button', { name: 'Save plan' }).click();
+  await expect(later).toBeHidden();
+  const { plans } = await call('plans_list', { project: 'test/ledger' });
+  assert.equal(plans.find((item) => item.id === 'v4-later').after, 'plan:v3_next');
   checks.push('The Plans page sets the best recipe and queues planned runs with GPU requests');
 
   // Lineage: the recipe star, the dashed planned node, its plan, a journal entry and a comparison.
