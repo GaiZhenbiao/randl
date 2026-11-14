@@ -28,9 +28,10 @@ export type ConnectorState = {
   /**
    * What is wrong, while failing: port_in_use (another process holds the port on the host, such
    * as a tunnel started by hand), check_failed (the forward did not answer on the host),
+   * check_unavailable (the host could not run the check: no curl there; not counted),
    * ssh_exited (ssh ended or could not start); `error` has ssh's own words.
    */
-  problem: 'port_in_use' | 'check_failed' | 'ssh_exited' | null;
+  problem: 'port_in_use' | 'check_failed' | 'check_unavailable' | 'ssh_exited' | null;
   error: string | null;
   log: { at: number; text: string }[];
 };
@@ -104,6 +105,11 @@ class Tunnel {
       '-T',
       '-o',
       'BatchMode=yes',
+      // Its own connection, not a shared master's, so stopping this ssh frees the port.
+      '-o',
+      'ControlMaster=no',
+      '-o',
+      'ControlPath=none',
       '-o',
       'ExitOnForwardFailure=yes',
       '-o',
@@ -126,9 +132,17 @@ class Tunnel {
       'BatchMode=yes',
       '-o',
       'ConnectTimeout=10',
+      '-o',
+      'ControlMaster=no',
+      '-o',
+      'ControlPath=none',
+      // Forwards the SSH config adds to the destination would collide with the tunnel's.
+      '-o',
+      'ClearAllForwardings=yes',
       '--',
       this.config.destination,
-      `curl -fsS -m 5 -o /dev/null http://${bracket(checkAddress(this.config.remote_bind))}:${this.remotePort}/api/health`,
+      // Any HTTP answer (401 on a server with an API key included) means the forward works.
+      `curl -sS -m 5 -o /dev/null http://${bracket(checkAddress(this.config.remote_bind))}:${this.remotePort}/api/health`,
     ];
   }
   note(text: string) {
@@ -231,6 +245,10 @@ class Tunnel {
       this.state.failures = 0;
       this.backoff = this.options.backoffMin;
       this.set('up', null, null);
+    } else if (result.unavailable) {
+      // The check could not run there (no curl): it says nothing about the tunnel.
+      this.note(`The check could not run on the host: ${result.error}`);
+      this.set(this.state.status === 'up' ? 'up' : 'connecting', 'check_unavailable', result.error);
     } else if (!(await this.options.localCheck())) {
       this.note('Check failed while this server did not answer locally; not counted.');
     } else {
@@ -249,7 +267,7 @@ class Tunnel {
     }
     this.schedule(this.options.checkInterval || this.config.check_seconds * 1000);
   }
-  private remoteCheck(): Promise<{ ok: boolean; error: string }> {
+  private remoteCheck(): Promise<{ ok: boolean; unavailable?: boolean; error: string }> {
     return new Promise((resolve) => {
       let error = '';
       const child = spawn(this.options.ssh, this.checkArgs(), {
@@ -264,6 +282,8 @@ class Tunnel {
         this.checking = null;
         resolve({
           ok: code === 0,
+          // The remote shell's codes for a command it cannot find or run.
+          unavailable: code === 126 || code === 127,
           error: error.trim().split('\n').at(-1) || (signal ? `timed out` : `exit ${code}`),
         });
       });
@@ -321,8 +341,10 @@ export class ConnectorSupervisor {
       backoffMax: 300_000,
       checkInterval: 0,
       localCheck: async () => {
+        // Any HTTP answer: a server with an API key answers 401 without one.
         try {
-          return (await fetch(url, { signal: AbortSignal.timeout(5000) })).ok;
+          await fetch(url, { signal: AbortSignal.timeout(5000) });
+          return true;
         } catch {
           return false;
         }

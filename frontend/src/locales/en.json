@@ -467,6 +467,7 @@
   "hosts.connector.off": "This server was started without connectors (randl serve --connectors). Saved connectors start once it runs them.",
   "hosts.connector.offTitle": "Connectors are not running",
   "hosts.connector.problem.checkFailed": "The tunnel runs, but the forwarded port does not answer on the host.",
+  "hosts.connector.problem.checkUnavailable": "The host could not run the check; is curl installed there? It does not count against the tunnel.",
   "hosts.connector.problem.portInUse": "The port on the host is taken, perhaps by a tunnel started by hand. randl keeps trying.",
   "hosts.connector.problem.sshExited": "ssh ended; randl starts it again after a pause.",
   "hosts.connector.remoteBind": "Address on the host",

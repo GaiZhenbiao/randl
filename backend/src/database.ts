@@ -2506,7 +2506,14 @@ export class Store {
   recipe(a: Row) {
     return this.ledger.recipe(a.project);
   }
+  /** A GPU request naming hosts by their current names (a host's earlier name means the host). */
+  private canonicalRequest(resources: Row | null | undefined) {
+    return resources?.hosts
+      ? { ...resources, hosts: [...new Set(resources.hosts.map((host: string) => this.hosts.canonical(host)))] }
+      : resources;
+  }
   planSave(a: Row) {
+    if (a.resources) a = { ...a, resources: this.canonicalRequest(a.resources) };
     return this.ledger.planSave(a);
   }
   planDelete(a: Row) {
@@ -3220,6 +3227,8 @@ export class Store {
         'An idea is promoted by idea_promote, which makes its plan.',
         { id: a.id },
       );
+    if (a.draft?.resources)
+      a = { ...a, draft: { ...a.draft, resources: this.canonicalRequest(a.draft.resources) } };
     return this.ledger.ideaSave(a);
   }
   ideaList(a: Row) {
@@ -3246,7 +3255,8 @@ export class Store {
    * Makes a plan from an idea (idea_promote): the idea's draft fields, then its hypothesis and
    * source, then those given. The plan links back to the idea, and the idea becomes promoted.
    */
-  ideaPromote(a: Row) {
+  ideaPromote(args: Row) {
+    const a: Row = args.resources ? { ...args, resources: this.canonicalRequest(args.resources) } : args;
     return this.db.transaction(() => {
       const idea = this.ledger.ideaRecord(a.project, a.id);
       if (!idea) throw managementError('LEDGER_NOT_FOUND', `Idea not found: ${a.id}`, { id: a.id }, 404);

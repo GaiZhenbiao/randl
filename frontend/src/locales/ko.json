@@ -467,6 +467,7 @@
   "hosts.connector.off": "이 서버는 커넥터 없이 시작되었습니다(randl serve --connectors). 저장한 커넥터는 서버가 커넥터를 실행하면 시작됩니다.",
   "hosts.connector.offTitle": "커넥터가 실행되지 않습니다",
   "hosts.connector.problem.checkFailed": "터널은 실행 중이지만 전달된 포트가 호스트에서 응답하지 않습니다.",
+  "hosts.connector.problem.checkUnavailable": "호스트에서 확인을 실행하지 못했습니다. curl이 설치되어 있나요? 터널 실패로 세지 않습니다.",
   "hosts.connector.problem.portInUse": "호스트 쪽 포트가 사용 중입니다(직접 시작한 터널 등). randl이 계속 다시 시도합니다.",
   "hosts.connector.problem.sshExited": "ssh가 종료되었습니다. randl이 잠시 후 다시 시작합니다.",
   "hosts.connector.remoteBind": "호스트 쪽 주소",

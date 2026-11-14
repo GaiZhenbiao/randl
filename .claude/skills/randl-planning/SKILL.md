@@ -49,7 +49,7 @@ If the host reaches the server through an SSH reverse tunnel, make it a connecto
 
 ```sh
 randl connectors save --host gpu-a --destination trainer@gpu-a --by me
-randl connectors list   # state: up, connecting, failing (problem: port_in_use, check_failed, ssh_exited), stopped, off
+randl connectors list   # state: up, connecting, failing (problem: port_in_use, check_failed, check_unavailable, ssh_exited), stopped, off
 ```
 
 The destination is an alias from the server user's SSH config or `user@host`; the remote port

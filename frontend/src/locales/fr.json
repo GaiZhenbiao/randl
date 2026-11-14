@@ -467,6 +467,7 @@
   "hosts.connector.off": "Ce serveur a été démarré sans connecteurs (randl serve --connectors). Les connecteurs enregistrés démarreront quand il les fera tourner.",
   "hosts.connector.offTitle": "Les connecteurs ne tournent pas",
   "hosts.connector.problem.checkFailed": "Le tunnel tourne, mais le port redirigé ne répond pas sur l’hôte.",
+  "hosts.connector.problem.checkUnavailable": "L’hôte n’a pas pu lancer la vérification ; curl y est-il installé ? Cela ne compte pas contre le tunnel.",
   "hosts.connector.problem.portInUse": "Le port de l’hôte est pris, peut-être par un tunnel lancé à la main. randl continue d’essayer.",
   "hosts.connector.problem.sshExited": "ssh s’est arrêté ; randl le relance après une pause.",
   "hosts.connector.remoteBind": "Adresse sur l’hôte",

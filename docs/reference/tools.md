@@ -3199,7 +3199,7 @@ Error codes: `GPU_IN_USE`.
 
 ### connector_save
 
-Add or change a host's connector: an SSH reverse tunnel from this server (ssh -N -R remote_bind:remote_port:<this server's address and port> destination, as the user the server runs as, with its keys), so the host reaches this server on its own remote_bind:remote_port. destination is an alias from that user's SSH config or user@host. remote_port null: this server's port. Every check_seconds the server runs curl on the host (over ssh) against the forwarded port; failures failed checks in a row, counted only while this server answers locally, restart the tunnel. A tunnel that exits starts again after a backoff of 5 s doubling to 5 min. enabled false stops it. Omitted fields keep their value.
+Add or change a host's connector: an SSH reverse tunnel from this server (ssh -N -R remote_bind:remote_port:<this server's address and port> destination, as the user the server runs as, with its keys), so the host reaches this server on its own remote_bind:remote_port. destination is an alias from that user's SSH config or user@host. remote_port null: this server's port. Every check_seconds the server runs curl on the host (over ssh) against the forwarded port, where any HTTP answer counts; failures failed checks in a row, counted only while this server answers locally, restart the tunnel. A tunnel that exits starts again after a backoff of 5 s doubling to 5 min. enabled false stops it. Omitted fields keep their value.
 
 Not available to the Assistant.
 
@@ -3251,7 +3251,7 @@ Error codes: `HOST_UNKNOWN`, `CONNECTOR_DESTINATION_REQUIRED`.
 
 ### connector_list
 
-How hosts reach this server: each host's connector, an SSH reverse tunnel this server keeps up (host, destination, remote_bind, remote_port, check_seconds, failures, enabled, note), with its state now: status (off: this server runs no connectors; stopped; connecting; up; failing), pid, started, last_check, last_ok, failures in a row, restarts, next_attempt, problem (port_in_use: something else holds the port on the host, such as a tunnel started by hand; check_failed; ssh_exited), error (ssh's own words) and the last log lines.
+How hosts reach this server: each host's connector, an SSH reverse tunnel this server keeps up (host, destination, remote_bind, remote_port, check_seconds, failures, enabled, note), with its state now: status (off: this server runs no connectors; stopped; connecting; up; failing), pid, started, last_check, last_ok, failures in a row, restarts, next_attempt, problem (port_in_use: something else holds the port on the host, such as a tunnel started by hand; check_failed; check_unavailable: the host could not run curl, never counted; ssh_exited), error (ssh's own words) and the last log lines.
 
 Not available to the Assistant.
 

@@ -77,7 +77,8 @@ ssh -N -R <remote_bind>:<remote_port>:<server address>:<server port> <destinatio
 ```
 
 with `BatchMode`, `ExitOnForwardFailure` and keepalives, as the user the server runs as, with
-that user's keys and SSH config.
+that user's keys and SSH config. It opens its own connection (`ControlPath=none`), so
+stopping it frees the port even when the SSH config shares connections.
 
 | Field           | Meaning                                                                    |
 | --------------- | -------------------------------------------------------------------------- |
@@ -94,7 +95,9 @@ randl connectors list
 randl connectors restart --host gpu-a
 ```
 
-Every `check_seconds` the server runs `curl` on the host over ssh against the forwarded port.
+Every `check_seconds` the server runs `curl` on the host over ssh against the forwarded port;
+any HTTP answer counts, a 401 from a server with an API key included. A host without `curl`
+shows `check_unavailable`, which never restarts the tunnel.
 A failed check counts only while this server answers locally, so a pause of the server itself
 never restarts tunnels. After `failures` failed checks in a row it stops its ssh and starts a
 new one. An ssh that exits is started again after a backoff of 5 seconds, doubling to 5

@@ -467,6 +467,7 @@
   "hosts.connector.off": "本伺服器啟動時未啟用連接器（randl serve --connectors）。已儲存的連接器會在伺服器執行連接器後啟動。",
   "hosts.connector.offTitle": "連接器未執行",
   "hosts.connector.problem.checkFailed": "通道在執行，但轉送的連接埠在主機上沒有回應。",
+  "hosts.connector.problem.checkUnavailable": "主機無法執行檢查；那裡裝了 curl 嗎？這不計為通道失敗。",
   "hosts.connector.problem.portInUse": "主機上的連接埠已被佔用，可能是手動啟動的通道。randl 會繼續重試。",
   "hosts.connector.problem.sshExited": "ssh 已結束；randl 會稍後重新啟動它。",
   "hosts.connector.remoteBind": "主機上的位址",

@@ -467,6 +467,7 @@
   "hosts.connector.off": "Este servidor se inició sin conectores (randl serve --connectors). Los conectores guardados arrancan cuando los ejecute.",
   "hosts.connector.offTitle": "Los conectores no están activos",
   "hosts.connector.problem.checkFailed": "El túnel funciona, pero el puerto reenviado no responde en el host.",
+  "hosts.connector.problem.checkUnavailable": "El host no pudo ejecutar la comprobación; ¿tiene curl instalado? No cuenta contra el túnel.",
   "hosts.connector.problem.portInUse": "El puerto del host está ocupado, quizá por un túnel iniciado a mano. randl sigue intentándolo.",
   "hosts.connector.problem.sshExited": "ssh terminó; randl lo vuelve a iniciar tras una pausa.",
   "hosts.connector.remoteBind": "Dirección en el host",

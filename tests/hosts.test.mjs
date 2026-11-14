@@ -202,6 +202,14 @@ test('hosts: a rename moves randl records to the new name and keeps the old one 
     occupancy.hosts.map((host) => host.host),
     ['gpu-a', 'gpu-b'],
   );
+  // Plans and connectors named by the old name mean the host.
+  await call('plan_save', { project: 'e/p', id: 'p3', resources: { gpus: 1, hosts: ['old-a'] } });
+  assert.deepEqual(
+    (await call('plans_list', { project: 'e/p' })).plans.find((plan) => plan.id === 'p3').resources
+      .hosts,
+    ['gpu-a'],
+  );
+  assert.equal((await call('connector_restart', { host: 'old-a' }, 409)).code, 'CONNECTORS_OFF');
   // Renaming back takes the alias off.
   const back = await call('host_save', { host: 'gpu-a', rename_to: 'old-a' });
   assert.deepEqual(back.host.aliases, ['gpu-a']);
@@ -278,7 +286,7 @@ if (args.includes('-N')) {
   }
   process.on('SIGTERM', () => process.exit(0));
   setInterval(() => {}, 1000);
-} else process.exit(mode.check === 'ok' ? 0 : 7);
+} else process.exit({ ok: 0, nocurl: 127 }[mode.check] ?? 7);
 `,
   );
   await chmod(path, 0o755);
@@ -341,13 +349,21 @@ test('connectors: the server keeps a tunnel up, restarts it after failed checks 
     '--',
     'user@node-a',
   ]);
-  for (const option of ['BatchMode=yes', 'ExitOnForwardFailure=yes', 'ServerAliveInterval=15'])
+  for (const option of [
+    'BatchMode=yes',
+    'ExitOnForwardFailure=yes',
+    'ServerAliveInterval=15',
+    'ControlPath=none',
+  ])
     assert.ok(tunnel.args.includes(option), option);
+  assert.ok(!tunnel.args.includes('ClearAllForwardings=yes'));
   const check = (await ssh.calls()).find((item) => !item.args.includes('-N'));
+  for (const option of ['BatchMode=yes', 'ControlPath=none', 'ClearAllForwardings=yes'])
+    assert.ok(check.args.includes(option), option);
   assert.deepEqual(check.args.slice(-3), [
     '--',
     'user@node-a',
-    `curl -fsS -m 5 -o /dev/null http://127.0.0.1:${port}/api/health`,
+    `curl -sS -m 5 -o /dev/null http://127.0.0.1:${port}/api/health`,
   ]);
   // Checks that fail while this server does not answer locally are not counted.
   local = false;
@@ -402,37 +418,77 @@ test('connectors: the server keeps a tunnel up, restarts it after failed checks 
   assert.equal(alive(last), false);
 });
 
-test('connectors: a server stops the tunnels a killed server left behind, and nothing else', async (t) => {
+test('connectors: on a server with an API key, a 401 counts as an answer; a host without curl restarts nothing', async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), 'randl-fake-ssh-'));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const ssh = await fakeSsh(scratch);
-  const directory = await mkdtemp(join(tmpdir(), 'randl-hosts-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const args = ['-N', '-R', '127.0.0.1:1:127.0.0.1:1', '--', 'node-a'];
-  const orphan = spawn(ssh.path, args, { stdio: 'ignore' }),
-    other = spawn(ssh.path, [...args, 'x'], { stdio: 'ignore' });
-  t.after(() => {
-    orphan.kill('SIGKILL');
-    other.kill('SIGKILL');
+  const key = 'k'.repeat(48);
+  const { server } = await fixture(t, {
+    apiKey: key,
+    connectors: { ssh: ssh.path, firstCheck: 50, checkInterval: 100, backoffMin: 100 },
   });
-  await until(async () => (await ssh.calls()).length === 2, 'the processes to start');
-  const dead = spawn(process.execPath, ['-e', '']);
-  await new Promise((resolve) => dead.on('exit', resolve));
-  // The recorded command line, as /proc shows it: node runs the fake ssh script.
-  const line = (await readFile(`/proc/${orphan.pid}/cmdline`, 'utf8')).split('\0').slice(0, -1);
-  await writeFile(
-    join(directory, 'connectors.pids.json'),
-    JSON.stringify({
-      server: dead.pid,
-      running: [
-        { pid: orphan.pid, args: line },
-        { pid: other.pid, args: line },
-      ],
-    }),
-  );
-  const server = await createServer(directory, { connectors: { ssh: ssh.path } });
-  t.after(() => server.app.close());
   await listen(server);
-  await until(() => !alive(orphan.pid), 'the orphan to stop');
-  assert.ok(alive(other.pid));
+  const call = async (name, payload = {}) =>
+    (
+      await server.app.inject({
+        method: 'POST',
+        url: '/api/tools/' + name,
+        headers: { authorization: 'Bearer ' + key },
+        payload,
+      })
+    ).json();
+  await call('host_save', { host: 'gpu-a' });
+  await call('connector_save', { host: 'gpu-a', destination: 'node-a', failures: 2 });
+  const state = async () => (await call('connector_list')).connectors[0].state;
+  const up = await until(async () => {
+    const value = await state();
+    return value.status === 'up' && value;
+  }, 'up');
+  // No curl on the host: the check says nothing about the tunnel.
+  await ssh.mode({ tunnel: 'run', check: 'nocurl' });
+  await until(async () => (await state()).problem === 'check_unavailable', 'check_unavailable');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual([(await state()).pid, (await state()).restarts], [up.pid, 0]);
+  // The local check reaches this server although it answers 401, so failures count.
+  await ssh.mode({ tunnel: 'run', check: 'fail' });
+  await until(async () => (await state()).restarts > 0, 'a counted restart');
 });
+
+test(
+  'connectors: a server stops the tunnels a killed server left behind, and nothing else',
+  { skip: process.platform !== 'linux' && 'reads /proc' },
+  async (t) => {
+    const scratch = await mkdtemp(join(tmpdir(), 'randl-fake-ssh-'));
+    t.after(() => rm(scratch, { recursive: true, force: true }));
+    const ssh = await fakeSsh(scratch);
+    const directory = await mkdtemp(join(tmpdir(), 'randl-hosts-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const args = ['-N', '-R', '127.0.0.1:1:127.0.0.1:1', '--', 'node-a'];
+    const orphan = spawn(ssh.path, args, { stdio: 'ignore' }),
+      other = spawn(ssh.path, [...args, 'x'], { stdio: 'ignore' });
+    t.after(() => {
+      orphan.kill('SIGKILL');
+      other.kill('SIGKILL');
+    });
+    await until(async () => (await ssh.calls()).length === 2, 'the processes to start');
+    const dead = spawn(process.execPath, ['-e', '']);
+    await new Promise((resolve) => dead.on('exit', resolve));
+    // The recorded command line, as /proc shows it: node runs the fake ssh script.
+    const line = (await readFile(`/proc/${orphan.pid}/cmdline`, 'utf8')).split('\0').slice(0, -1);
+    await writeFile(
+      join(directory, 'connectors.pids.json'),
+      JSON.stringify({
+        server: dead.pid,
+        running: [
+          { pid: orphan.pid, args: line },
+          { pid: other.pid, args: line },
+        ],
+      }),
+    );
+    const server = await createServer(directory, { connectors: { ssh: ssh.path } });
+    t.after(() => server.app.close());
+    await listen(server);
+    await until(() => !alive(orphan.pid), 'the orphan to stop');
+    assert.ok(alive(other.pid));
+  },
+);

@@ -467,6 +467,7 @@
   "hosts.connector.off": "このサーバーはコネクタなしで起動されました（randl serve --connectors）。保存したコネクタは、サーバーがコネクタを動かすと開始します。",
   "hosts.connector.offTitle": "コネクタは動いていません",
   "hosts.connector.problem.checkFailed": "トンネルは動いていますが、転送先のポートがホスト上で応答しません。",
+  "hosts.connector.problem.checkUnavailable": "ホストで確認を実行できませんでした。curl はインストールされていますか？トンネルの失敗としては数えません。",
   "hosts.connector.problem.portInUse": "ホスト側のポートが使用中です（手動で起動したトンネルなど）。randl は再試行を続けます。",
   "hosts.connector.problem.sshExited": "ssh が終了しました。randl は少し待ってから再び開始します。",
   "hosts.connector.remoteBind": "ホスト側のアドレス",

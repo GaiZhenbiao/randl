@@ -467,6 +467,7 @@
   "hosts.connector.off": "本服务器启动时未启用连接器（randl serve --connectors）。已保存的连接器会在服务器运行连接器后启动。",
   "hosts.connector.offTitle": "连接器未运行",
   "hosts.connector.problem.checkFailed": "隧道在运行，但转发的端口在主机上没有响应。",
+  "hosts.connector.problem.checkUnavailable": "主机无法运行检查；那里装了 curl 吗？这不计为隧道失败。",
   "hosts.connector.problem.portInUse": "主机上的端口已被占用，可能是手动启动的隧道。randl 会继续重试。",
   "hosts.connector.problem.sshExited": "ssh 已结束；randl 会稍后重新启动它。",
   "hosts.connector.remoteBind": "主机上的地址",

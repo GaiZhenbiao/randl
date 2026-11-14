@@ -37,7 +37,7 @@
   } = $props();
 
   type Status = 'off' | 'stopped' | 'connecting' | 'up' | 'failing';
-  type Problem = 'port_in_use' | 'check_failed' | 'ssh_exited';
+  type Problem = 'port_in_use' | 'check_failed' | 'check_unavailable' | 'ssh_exited';
   type ConnectorState = {
     status: Status;
     since: number | null;
@@ -93,6 +93,7 @@
   const problemLabels: Record<Problem, MessageKey> = {
     port_in_use: 'hosts.connector.problem.portInUse',
     check_failed: 'hosts.connector.problem.checkFailed',
+    check_unavailable: 'hosts.connector.problem.checkUnavailable',
     ssh_exited: 'hosts.connector.problem.sshExited',
   };
   const statusTags: Record<Status, 'green' | 'blue' | 'red' | 'gray' | 'cool-gray'> = {
