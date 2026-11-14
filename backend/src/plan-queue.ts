@@ -148,8 +148,11 @@ export function project<T extends Waiting>(input: {
   inventory: Gpu[];
   busy: Busy[];
   queue: T[];
-  /** When a plan may start at the earliest (what it is queued after), or null when never. */
-  readyAt: (plan: T, ends: Map<string, number>) => number | null;
+  /**
+   * When a plan may start at the earliest (what it is queued after), or null when never, given
+   * when each projected plan starts and ends (`plan:<id>`; plans already under way start now).
+   */
+  readyAt: (plan: T, ends: Map<string, number>, starts: Map<string, number>) => number | null;
   /** How long a plan runs on a host, or null when unknown. */
   length: (plan: T, host: string) => number | null;
   placeholder: number;
@@ -161,8 +164,10 @@ export function project<T extends Waiting>(input: {
     key = (host: string, gpu: number) => host + '/' + gpu,
     until = new Map<string, number>(),
     holder = new Map<string, { id: string; end: number }>(),
-    ends = new Map<string, number>();
+    ends = new Map<string, number>(),
+    starts = new Map<string, number>();
   for (const item of input.busy) {
+    starts.set(item.by, now);
     const at = key(item.host, item.gpu);
     if ((until.get(at) ?? -Infinity) < item.until) {
       until.set(at, item.until);
@@ -183,7 +188,7 @@ export function project<T extends Waiting>(input: {
     const freeAt = (time: number) =>
       allowed.filter((gpu) => (until.get(key(gpu.host, gpu.gpu)) ?? now) <= time);
     const isReady = (plan: T) => {
-      const at = input.readyAt(plan, ends);
+      const at = input.readyAt(plan, ends, starts);
       return at !== null && at <= t;
     };
     const held = new Set<string>();
@@ -226,6 +231,7 @@ export function project<T extends Waiting>(input: {
         }
         ends.set('plan:' + plan.id, end);
         ends.set(plan.id, end);
+        starts.set('plan:' + plan.id, t);
         placed.push({
           id: plan.id,
           host,
@@ -245,7 +251,7 @@ export function project<T extends Waiting>(input: {
     const times = [
       ...[...until.values()].filter((time) => time > t),
       ...waiting
-        .map((plan) => input.readyAt(plan, ends))
+        .map((plan) => input.readyAt(plan, ends, starts))
         .filter((time): time is number => time !== null && time > t),
     ];
     if (!times.length) break;

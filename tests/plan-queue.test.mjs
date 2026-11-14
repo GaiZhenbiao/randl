@@ -706,6 +706,36 @@ test('a run marked stopped keeps the mark when a finished upload or an old row a
   assert.deepEqual([after.state, after.state_reason], ['killed', 'Superseded']);
 });
 
+test('a plan queued after a plan on another host starts once that plan starts, in the claims and the timeline', async (t) => {
+  const { call } = await fixture(t);
+  await call('plan_save', {
+    project: 'e/p',
+    id: 'lead',
+    queue: 1,
+    resources: { gpus: 4, hosts: ['k'] },
+  });
+  await call('plan_save', {
+    project: 'e/p',
+    id: 'trail',
+    after: 'plan:lead',
+    resources: { gpus: 1, hosts: ['h'] },
+  });
+  // The timeline starts both now, each on its own host: not the trailing plan at lead's end.
+  const timeline = await call('project_occupancy', { project: 'e/p' });
+  const bars = Object.fromEntries(
+    timeline.bars.filter((bar) => bar.plan).map((bar) => [bar.plan, bar]),
+  );
+  assert.deepEqual([bars.lead.host, bars.trail.host], ['k', 'h']);
+  assert.equal(bars.trail.start, bars.lead.start);
+  assert.ok(bars.trail.start < bars.lead.end);
+  // The allocator agrees: h has nothing for it while lead waits, then trail once lead is claimed.
+  const claim = (host, free_gpus) =>
+    call('plan_claim', { project: 'e/p', host, free_gpus, by: host + '-agent' });
+  assert.equal((await claim('h', [0, 1, 2, 3])).status, 'empty');
+  assert.equal((await claim('k', [4, 5, 6, 7])).plan.id, 'lead');
+  assert.equal((await claim('h', [0, 1, 2, 3])).plan.id, 'trail');
+});
+
 test('stored plans take the current shape at startup; the queue moves as one', async (t) => {
   const { server, directory, call } = await fixture(t);
   // A slot that last ran on two GPUs.

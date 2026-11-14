@@ -43,17 +43,17 @@ randl plans save --project team/navigation --id v5 --name v5_wider_still \
   --config-yaml-file configs/v5.yaml --by me
 ```
 
-| Field                     | Meaning                                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `resources.gpus`          | How many GPUs, all on one host.                                                                                    |
-| `resources.min_memory_gb` | Minimum memory per GPU.                                                                                            |
-| `resources.model`         | A model name to match, case-insensitive substring (`4090`, `H100`).                                                |
-| `resources.hosts`         | Hosts it may run on; any host when omitted.                                                                        |
-| `config_yaml`             | The config file text, returned verbatim to the agent that claims the plan.                                         |
-| `baseline`                | The run its result is compared with.                                                                               |
-| `resume_run`              | A run this plan continues in its own directory (see [resume plans](#resume-plans)).                                |
-| `estimated_hours`         | How long it runs, in hours (a number above 0, such as `14` or `2.5`), when you know better than the measured pace. |
-| `queue` / `after`         | A queue position, or a run or `plan:<id>` to wait for and follow.                                                  |
+| Field                     | Meaning                                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `resources.gpus`          | How many GPUs, all on one host.                                                                                                     |
+| `resources.min_memory_gb` | Minimum memory per GPU.                                                                                                             |
+| `resources.model`         | A model name to match, case-insensitive substring (`4090`, `H100`).                                                                 |
+| `resources.hosts`         | Hosts it may run on; any host when omitted.                                                                                         |
+| `config_yaml`             | The config file text, returned verbatim to the agent that claims the plan.                                                          |
+| `baseline`                | The run its result is compared with.                                                                                                |
+| `resume_run`              | A run this plan continues in its own directory (see [resume plans](#resume-plans)).                                                 |
+| `estimated_hours`         | How long it runs, in hours (a number above 0, such as `14` or `2.5`), when you know better than the measured pace.                  |
+| `queue` / `after`         | A queue position, or what it waits for: `plan:<id>` lets it start once that plan starts (is claimed); a run ID, once that run ends. |
 
 The [`plan_save`](../reference/tools.md#plan_save) reference lists every field. Saving the same
 plan again with the same content reports `unchanged`. Planned runs also appear on the Lineage
@@ -84,7 +84,9 @@ randl plans derive --project team/navigation --config-yaml-file configs/v5.yaml 
 ## 3. The queue
 
 Waiting plans form one queue for all hosts, ordered by queue position, then by the `after` chain
-(a plan follows what it waits for), then by creation:
+(a plan follows what it waits for), then by creation. A plan queued after a plan may start as
+soon as that plan starts, on any host with GPUs for it; one queued after a run waits for the run
+to end. The allocator and the timeline both read `after` this way:
 
 ```sh
 randl plans queue --project team/navigation

@@ -172,9 +172,19 @@
           <dt>{$t('lineage.plan.rule')}</dt>
           <dd class="lineage-hypothesis">{plan.rule}</dd>
         </div>{/if}
-      {#if plan.after}<div>
-          <dt>{$t('lineage.plan.after')}</dt>
-          <dd>{nameOf(plan.after)}</dd>
+      {#if plan.after}{@const ofPlan =
+          plan.after.startsWith('plan:') ||
+          (graph.plans.some((item) => item.id === plan.after) &&
+            !graph.nodes.some((other) => other.id === plan.after && !other.planned))}
+        <div>
+          <dt>{$t('plans.after.label')}</dt>
+          <dd>
+            {ofPlan
+              ? (graph.plans.find((item) => item.id === plan.after!.replace(/^plan:/, ''))?.name ??
+                plan.after.replace(/^plan:/, ''))
+              : nameOf(plan.after)}
+            {$t(ofPlan ? 'plans.after.starts' : 'plans.after.ends')}
+          </dd>
         </div>{/if}
       {#if planPlace(plan, $t)}<div>
           <dt>{$t('lineage.plan.where')}</dt>

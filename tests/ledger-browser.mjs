@@ -181,6 +181,13 @@ try {
   await expect(later).toBeHidden();
   const { plans } = await call('plans_list', { project: 'test/ledger' });
   assert.equal(plans.find((item) => item.id === 'v4-later').after, 'plan:v3_next');
+  // Its details say it may start once v3_next starts.
+  await queue
+    .locator('.plan-row', { hasText: 'v4_later' })
+    .getByRole('button', { name: 'v4_later' })
+    .click();
+  await expect(page.locator('#plan-details-v4-later')).toContainText('Waits until');
+  await expect(page.locator('#plan-details-v4-later')).toContainText('v3_next starts');
   checks.push('The Plans page sets the best recipe and queues planned runs with GPU requests');
 
   // Lineage: the recipe star, the dashed planned node, its plan, a journal entry and a comparison.

@@ -47,7 +47,8 @@ randl plans save --project team/navigation --id v5 --name v5_wider_still \
 - `estimated_hours`: how long it runs, in hours, when you know better than the measured pace.
   Without it the timeline uses the derived updates at the pace measured on the host; a running
   run's measured progress always wins.
-- Order with `queue` (position) or `after` (`"plan:v4"` or a run ID to follow).
+- Order with `queue` (position) or `after`: `"plan:v4"` may start once v4 starts (is claimed),
+  on any host; a run ID, once that run ends.
 - Re-saving identical content reports `unchanged`; omitted fields keep their values.
 
 ## 3. Work the queue

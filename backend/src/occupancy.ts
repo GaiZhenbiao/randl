@@ -447,11 +447,17 @@ export function occupancy(
   const waitingPlans = plans.filter((item) => !item.allocation),
     planIds = new Set(plans.map((plan) => plan.id)),
     waitingIds = new Set(waitingPlans.map((plan) => plan.id));
-  const readyAt = (plan: OccupancyPlan, ends: Map<string, number>) => {
+  // As the allocator decides (Store.afterDone): a plan queued after a plan may start once that
+  // plan starts; one queued after a run, once the run ends.
+  const readyAt = (
+    plan: OccupancyPlan,
+    _ends: Map<string, number>,
+    starts: Map<string, number>,
+  ) => {
     if (!plan.after) return now;
     const id = plan.after.replace(/^plan:/, '');
     if (plan.after.startsWith('plan:') || (planIds.has(id) && !runEnds.has(plan.after))) {
-      if (ends.has('plan:' + id)) return ends.get('plan:' + id)!;
+      if (starts.has('plan:' + id)) return starts.get('plan:' + id)!;
       return waitingIds.has(id) ? null : now;
     }
     return runEnds.get(plan.after) ?? now;

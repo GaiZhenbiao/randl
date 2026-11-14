@@ -213,7 +213,7 @@ test('a run paused and resumed draws apart, leaving its GPUs to the run between'
   assert.equal(of('again').find((bar) => bar.kind === 'remaining').end, now + 300 * running.rate);
 });
 
-test('plans queued after a run or a later plan wait for it; unknown lengths are placeholders', () => {
+test('plans queued after a run wait for its end, after a plan for its start; unknown lengths are placeholders', () => {
   const runs = [
     run('live', {
       state: 'running',
@@ -238,7 +238,10 @@ test('plans queued after a run or a later plan wait for it; unknown lengths are 
   assert.ok(bar('plan:first').unknownLength);
   assert.equal(bar('plan:first').basis, 'placeholder');
   assert.equal(bar('plan:first').end, liveEnd + placeholderLength);
-  assert.equal(bar('plan:second').start, bar('plan:first').end);
+  // Queued after a plan: it may start once that plan starts, as the allocator decides; gamma
+  // has a second GPU for it.
+  assert.equal(bar('plan:second').start, bar('plan:first').start);
+  assert.notDeepEqual(bar('plan:second').gpus, bar('plan:first').gpus);
   assert.deepEqual(
     result.hosts.map((host) => [host.host, host.rows.length]),
     [

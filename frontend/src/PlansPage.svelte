@@ -939,12 +939,8 @@
           <dd>{@render startsFrom(plan.starts_from)}</dd>
         </div>{/if}
       {#if plan.after}<div>
-          <dt>{$t('lineage.plan.after')}</dt>
-          <dd>
-            {plan.after.startsWith('plan:')
-              ? plan.after.slice(5)
-              : ''}{#if !plan.after.startsWith('plan:')}{@render runLink(plan.after)}{/if}
-          </dd>
+          <dt>{$t('plans.after.label')}</dt>
+          <dd>{@render waitsFor(plan.after)}</dd>
         </div>{/if}
     </dl>
     <footer class="plan-card-footer">
@@ -962,6 +958,14 @@
 {#snippet startsFrom(start: StartsFrom)}{#if start.run}{@render runLink(start.run)}{:else}<code
       class="plan-checkpoint">{start.checkpoint}</code
     >{/if}{start.update === null ? '' : ' @' + $number(start.update)}{/snippet}
+
+<!-- What a plan is queued after: a plan lets it start once that plan starts, a run once it ends
+(Store.afterDone). -->
+{#snippet waitsFor(after: string)}{@const id = after.replace(/^plan:/, '')}{@const other =
+    plans?.find((item) => item.id === id)}{#if after.startsWith('plan:') || (other && !runById.has(after))}{other?.name ??
+      id}
+    {$t('plans.after.starts')}{:else}{@render runLink(after)}
+    {$t('plans.after.ends')}{/if}{/snippet}
 
 {#snippet planDetails(plan: Plan)}<div class="queue-details">
     <dl class="queue-facts">
@@ -990,13 +994,8 @@
           <dd>{@render startsFrom(plan.starts_from)}</dd>
         </div>{/if}
       {#if plan.after}<div>
-          <dt>{$t('lineage.plan.after')}</dt>
-          <dd>
-            {plan.after.startsWith('plan:')
-              ? (plans?.find((item) => item.id === plan.after!.slice(5))?.name ??
-                plan.after.slice(5))
-              : ''}{#if !plan.after.startsWith('plan:')}{@render runLink(plan.after)}{/if}
-          </dd>
+          <dt>{$t('plans.after.label')}</dt>
+          <dd>{@render waitsFor(plan.after)}</dd>
         </div>{/if}
       {#if plan.claim && !plan.run}<div>
           <dt>{$t('plans.status.claimed')}</dt>
