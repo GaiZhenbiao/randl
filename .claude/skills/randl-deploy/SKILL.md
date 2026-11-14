@@ -45,7 +45,9 @@ sqlite3 'file:/srv/randl/randl.sqlite3?mode=ro' "VACUUM INTO '/tmp/randl-rehears
 node backend/dist/cli.js serve --port 8799 --data-dir /tmp/randl-rehearsal
 ```
 
-Check the change there (`RANDL_URL=http://127.0.0.1:8799`), then stop it.
+Check the change there (`RANDL_URL=http://127.0.0.1:8799`), then stop it. Start the copy
+without `--connectors` (and without `connectors: true` in a script), so it never opens tunnels
+to the live server's hosts.
 
 ## 3. Back up
 
@@ -80,6 +82,9 @@ setsid nohup node backend/dist/cli.js serve --port 8742 --data-dir /srv/randl >>
 ```
 
 - Find the process by its port. Do not `pkill -f` a pattern: it can match your own shell.
+- Keep the server's options across the restart, `--connectors` included when it runs its hosts'
+  tunnels. Those tunnels stop with the server and start again once it listens; a server killed
+  with SIGKILL leaves them running, and its next start stops them.
 - If you serve a dashboard copy, update it in the same deploy as the backend when the API
   changed: `rsync -a --delete frontend/dist/ /opt/randl-frontend/`.
 

@@ -28,6 +28,8 @@
   import SideDrawer from './SideDrawer.svelte';
   import StarFilled from 'carbon-icons-svelte/lib/StarFilled.svelte';
   import RecentlyViewed from 'carbon-icons-svelte/lib/RecentlyViewed.svelte';
+  import Chip from 'carbon-icons-svelte/lib/Chip.svelte';
+  import HostsSettings from './HostsSettings.svelte';
   import Choice from './Choice.svelte';
   import LedgerSource from './LedgerSource.svelte';
   import PanelCard from './Panel.svelte';
@@ -529,7 +531,8 @@
   };
 
   // The best recipe.
-  let promotionsOpen = $state(false),
+  let hostsOpen = $state(false),
+    promotionsOpen = $state(false),
     promoting = $state(false),
     recipeRun = $state(''),
     recipeReason = $state(''),
@@ -1225,6 +1228,20 @@
     >{#if narrow}<Button
         kind="ghost"
         size="small"
+        icon={Chip}
+        iconDescription={$t('hosts.title')}
+        tooltipPosition="bottom"
+        aria-haspopup="dialog"
+        on:click={() => (hostsOpen = true)}
+      />{:else}<Button
+        kind="ghost"
+        size="small"
+        icon={Chip}
+        aria-haspopup="dialog"
+        on:click={() => (hostsOpen = true)}>{$t('hosts.open')}</Button
+      >{/if}{#if narrow}<Button
+        kind="ghost"
+        size="small"
         icon={RecentlyViewed}
         iconDescription={$t('plans.history.openCount', { count: past.length })}
         tooltipPosition="bottom"
@@ -1323,6 +1340,9 @@
           </div>{/if}
       </div>{/if}
   </section>
+  {#if hostsOpen}<SideDrawer id="hosts" title={$t('hosts.title')} onClose={() => (hostsOpen = false)}
+      ><HostsSettings {project} onChanged={load} /></SideDrawer
+    >{/if}
   {#if promotionsOpen && recipe}<SideDrawer
       id="recipe-history"
       title={$t('plans.recipe.historyTitle')}

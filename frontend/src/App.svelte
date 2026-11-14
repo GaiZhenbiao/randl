@@ -51,6 +51,7 @@
   import SidebarResize from './SidebarResize.svelte';
   import { loadWidth } from './sidebar-width';
   import StorageSettings from './StorageSettings.svelte';
+  import HostsSettings from './HostsSettings.svelte';
   import ContextPopover from './ContextPopover.svelte';
   import ViewIcon from 'carbon-icons-svelte/lib/View.svelte';
   import ViewFilled from 'carbon-icons-svelte/lib/ViewFilled.svelte';
@@ -2758,7 +2759,7 @@
       <Tabs autoWidth bind:selected={settingsTab}>
         <Tab label={$t('app.settings.tabs.general')} /><Tab label={$t('assistant.title')} /><Tab
           label={$t('app.settings.tabs.plugins')}
-        /><Tab label={$t('app.settings.tabs.storage')} />
+        /><Tab label={$t('app.settings.tabs.storage')} /><Tab label={$t('app.settings.tabs.hosts')} />
         <svelte:fragment slot="content">
           <TabContent
             ><div class="form-stack">
@@ -2803,6 +2804,11 @@
             >{#if settingsTab === 2}{@render pluginSettingsContent()}{/if}</TabContent
           >
           <TabContent>{#if settingsTab === 3}<StorageSettings />{/if}</TabContent>
+          <TabContent
+            >{#if settingsTab === 4}<HostsSettings
+                projects={projects.map((item) => item.id)}
+              />{/if}</TabContent
+          >
         </svelte:fragment>
       </Tabs>
       {#if authRequired}<div class="app-settings-account">

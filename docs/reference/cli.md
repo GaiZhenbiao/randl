@@ -18,8 +18,9 @@ Comma-separated flags (`--ids`, `--tags`, `--gpus`, `--cite`) take lists; flags 
 ```text
 randl — rewards and losses
 
-randl serve [--port 8742] [--data-dir .data] [--pi-agent-dir DIR] [--frontend-dir DIR] [--host 127.0.0.1] [--run-timeout 600] [--public-url https://randl.example.com] [--entity local]
+randl serve [--port 8742] [--data-dir .data] [--pi-agent-dir DIR] [--frontend-dir DIR] [--host 127.0.0.1] [--run-timeout 600] [--public-url https://randl.example.com] [--entity local] [--connectors]
   --entity (or RANDL_ENTITY) is the W&B entity the SDK uses when wandb.init() names none.
+  --connectors keeps enabled connectors' SSH tunnels up; leave it off for a server on a copy of the data.
 randl status
 randl runs [--project entity/project]
 randl runs show --id entity/project/run
@@ -52,6 +53,10 @@ randl plans claim --project entity/project --host HOST --free-gpus 3,4,5 --by AG
 randl plans move --project entity/project --id ID [--before ID | --after ID] [--by NAME]
 randl gpus list|save|delete --project entity/project [--host HOST --gpus 0,1,2 [--model 'RTX 4090'] [--memory-gb 24] [--reserved | --allowed] [--note TEXT] [--replace]] [--by NAME]
   The project's GPU inventory; --reserved lists GPUs that are never allocated.
+randl hosts list|save|delete|heartbeat [--host HOST] [--rename-to NAME] [--hostname NAME] [--note TEXT] [--json '{"settings":{"python":"/opt/venv/bin/python"}}'] [--version V --free-gpus 0,1] [--by NAME] [--dry-run]
+  The server's hosts: the name the machine reports, settings for its agent; --rename-to keeps the old name as an alias.
+randl connectors list|save|delete|restart [--host HOST] [--destination ALIAS|user@host] [--enable | --disable] [--note TEXT] [--json '{"remote_port":8742,"check_seconds":40,"failures":3}'] [--by NAME]
+  A host's SSH reverse tunnel to this server, kept up by a server started with --connectors.
 randl ideas list|save|delete|promote|from-plan --project entity/project [--id ID] [--title T] [--priority high|medium|low] [--status open|dropped] [--plan PLAN] [--json '{"hypothesis":"…","evidence":"…","waits_on":[{"kind":"run","id":"…"}]}'] [--by NAME] [--dry-run]
   promote makes a plan from an idea (--plan names it, --json adds plan fields such as resources); from-plan turns a waiting plan into an idea and removes the plan.
 randl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--time DATE] [--key KEY] [--by NAME]

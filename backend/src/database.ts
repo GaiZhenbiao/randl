@@ -23,6 +23,7 @@ import { Artifacts } from './artifact-store.js';
 import { Ledger, seconds, claimTimeout, type GpuRequest, type Plan, type PlanEvent } from './ledger.js';
 import { choose, moveWithin, queueOrder, statusFromRun } from './plan-queue.js';
 import { ensureTables } from './schema.js';
+import { Hosts } from './hosts.js';
 import { occupancy, pauseGap, type OccupancyPlan, type OccupancyRun } from './occupancy.js';
 import {
   RunMatcher,
@@ -148,6 +149,7 @@ export class Store {
   projectStore: Projects;
   conversations: Conversations;
   ledger: Ledger;
+  hosts: Hosts;
   constructor(readonly directory: string) {
     mkdirSync(directory, { recursive: true });
     this.db = new Database(join(directory, 'randl.sqlite3'));
@@ -187,6 +189,7 @@ export class Store {
     this.artifacts = new Artifacts(this.db);
     this.conversations = new Conversations(this.db);
     this.ledger = new Ledger(this.db);
+    this.hosts = new Hosts(this.db);
     this.migratePlans();
     this.history = new HistoryStore(this.db);
     if (empty) {
@@ -2855,7 +2858,7 @@ export class Store {
         return {
           id: run.id,
           name: run.display_name,
-          host: typeof compute.host === 'string' ? compute.host : '',
+          host: typeof compute.host === 'string' ? this.hosts.canonical(compute.host) : '',
           slot: typeof compute.segments?.at?.(-1)?.slot === 'string' ? compute.segments.at(-1).slot : '',
         };
       });
@@ -2871,7 +2874,7 @@ export class Store {
    * minutes (after the mark) holds them too: its process may be running. A run that finished
    * or failed has let them go.
    */
-  static runningGpus(runs: Row[], now = Date.now() / 1000) {
+  static runningGpus(runs: Row[], aliases = new Map<string, string>(), now = Date.now() / 1000) {
     const held = new Map<string, Row>();
     const alive = (run: Row) =>
       run.state === 'running' ||
@@ -2882,7 +2885,8 @@ export class Store {
       try {
         const compute = JSON.parse(run.compute),
           segment = compute?.segments?.at?.(-1),
-          host = segment?.host ?? compute?.host;
+          logged = segment?.host ?? compute?.host,
+          host = aliases.get(logged) ?? logged;
         for (const gpu of segment?.gpu_ids ?? []) if (host) held.set(host + '/' + gpu, run);
       } catch {
         // A compute block that is not JSON names no GPUs.
@@ -2929,7 +2933,9 @@ export class Store {
    * time, so two agents never take the same plan or GPU. A claim still waiting for its run is
    * returned again to the agent that made it while its GPUs are reported free.
    */
-  planClaim(a: Row) {
+  planClaim(args: Row) {
+    // An agent still using a host's earlier name claims for the host.
+    const a: Row = { ...args, host: this.hosts.canonical(args.host) };
     return this.db.transaction(() => {
       const now = Date.now() / 1000,
         { plans, runs } = this.syncPlans(a.project, now),
@@ -2979,7 +2985,7 @@ export class Store {
         };
       // Busy whatever the agent reports: GPUs a running run logs in its compute block (runs
       // started before allocations, or by hand) and those an active allocation holds.
-      const held = Store.runningGpus(runs),
+      const held = Store.runningGpus(runs, this.hosts.aliases()),
         taken = new Set([
           ...active
             .filter((plan) => plan.allocation.host === a.host)
@@ -3079,20 +3085,62 @@ export class Store {
     })();
   }
 
-  // GPU inventory (ledger.ts): what each host has, and what holds each GPU now.
-  gpusSave(a: Row) {
+  // GPU inventory (ledger.ts): what each host has, and what holds each GPU now. Hosts
+  // (hosts.ts) are the server's: a project lists its GPUs under them.
+  gpusSave(args: Row) {
+    const a: Row = { ...args, host: this.hosts.canonical(args.host) };
+    if (a.replace) {
+      const removed = this.ledger
+        .gpus(a.project)
+        .filter((gpu) => gpu.host === a.host && !a.gpus.includes(gpu.gpu))
+        .map((gpu) => gpu.gpu);
+      this.refuseHeld(a.project, a.host, removed);
+    }
+    if (!a.dryRun) this.hosts.ensure(a.host, a.by ?? '');
     return this.ledger.gpusSave(a);
   }
-  gpusDelete(a: Row) {
+  gpusDelete(args: Row) {
+    const a: Row = { ...args, host: this.hosts.canonical(args.host) };
+    this.refuseHeld(
+      a.project,
+      a.host,
+      a.gpus?.length
+        ? a.gpus
+        : this.ledger
+            .gpus(a.project)
+            .filter((gpu) => gpu.host === a.host)
+            .map((gpu) => gpu.gpu),
+    );
     return this.ledger.gpusDelete(a);
   }
-  /** Each host's GPUs with what holds them now: a running run, or a plan's allocation. */
-  gpusList(a: Row) {
-    const { plans, runs } = this.syncPlans(a.project),
-      inventory = this.ledger.gpus(a.project),
+  /** Refuses to remove GPUs a running run or a claimed plan holds. */
+  private refuseHeld(project: string, host: string, gpus: number[] | null) {
+    const held: Row[] = [];
+    for (const [key, holder] of this.gpuHolders(project)) {
+      const at = key.lastIndexOf('/'),
+        gpu = Number(key.slice(at + 1));
+      if (key.slice(0, at) === host && (gpus === null || gpus.includes(gpu)))
+        held.push({ gpu, ...holder });
+    }
+    if (held.length)
+      throw managementError(
+        'GPU_IN_USE',
+        `${host} GPU ${held.map((item) => item.gpu).join(', ')} ${held.length > 1 ? 'are' : 'is'} held by ${[...new Set(held.map((item) => item.name))].join(', ')}; remove ${held.length > 1 ? 'them' : 'it'} once ${held.length > 1 ? 'they are' : 'it is'} free.`,
+        {
+          host,
+          gpus: held.map((item) => item.gpu).join(', '),
+          holders: [...new Set(held.map((item) => item.name))].join(', '),
+          project,
+        },
+        409,
+      );
+  }
+  /** What holds each GPU of a project now (host/gpu → holder): a running run, or a plan's allocation. */
+  private gpuHolders(project: string) {
+    const { plans, runs } = this.syncPlans(project),
       holders = new Map<string, Row>();
     // Running runs hold the GPUs their compute block names.
-    for (const [key, run] of Store.runningGpus(runs))
+    for (const [key, run] of Store.runningGpus(runs, this.hosts.aliases()))
       holders.set(key, {
         plan: plans.find((plan) => plan.run === run.id)?.id ?? null,
         name: run.display_name,
@@ -3108,6 +3156,12 @@ export class Store {
             run: plan.run ?? null,
             state: plan.run ? 'running' : 'claimed',
           });
+    return holders;
+  }
+  /** Each host's GPUs with what holds them now: a running run, or a plan's allocation. */
+  gpusList(a: Row) {
+    const inventory = this.ledger.gpus(a.project),
+      holders = this.gpuHolders(a.project);
     const hosts = [...new Set(inventory.map((gpu) => gpu.host))].map((host) => ({
       host,
       gpus: inventory
@@ -3115,6 +3169,47 @@ export class Store {
         .map((gpu) => ({ ...gpu, holder: holders.get(host + '/' + gpu.gpu) ?? null })),
     }));
     return { hosts };
+  }
+  /** The server's hosts, each with the projects that list GPUs under it and how many. */
+  hostsList() {
+    const counts = this.db
+      .prepare('SELECT host,project,count(*) gpus FROM gpu_inventory GROUP BY host,project ORDER BY project')
+      .all() as Row[];
+    return {
+      hosts: this.hosts.list().map((host) => ({
+        ...host,
+        projects: counts
+          .filter((row) => row.host === host.name)
+          .map((row) => ({ project: row.project, gpus: row.gpus })),
+      })),
+    };
+  }
+  hostSave(a: Row) {
+    return this.hosts.save(a);
+  }
+  /** Removes a host everywhere, unless a running run or claimed plan of any project holds its GPUs. */
+  hostDelete(a: Row) {
+    const host = this.hosts.canonical(a.host);
+    for (const project of this.db
+      .prepare(
+        "SELECT DISTINCT project FROM gpu_inventory WHERE host=? UNION SELECT DISTINCT project FROM planned_runs WHERE json_extract(record,'$.allocation.host')=?",
+      )
+      .pluck()
+      .all(host, host) as string[])
+      this.refuseHeld(project, host, null);
+    return this.hosts.delete(host);
+  }
+  hostHeartbeat(a: Row) {
+    return this.hosts.heartbeat(a);
+  }
+  connectorList() {
+    return { connectors: this.hosts.connectors() };
+  }
+  connectorSave(a: Row) {
+    return this.hosts.connectorSave(a);
+  }
+  connectorDelete(a: Row) {
+    return this.hosts.connectorDelete(a.host);
   }
 
   // Ideas: the backlog (ledger.ts). Promoting one makes a plan from it; a plan can become one.
@@ -3315,6 +3410,9 @@ export class Store {
         name,
       ) as Row[];
     yield;
+    // Runs that logged a host's earlier name ran on that host.
+    const aliases = this.hosts.aliases(),
+      named = (host: string | null | undefined) => (host ? (aliases.get(host) ?? host) : host);
     const due = slicer(),
       finite = (value: unknown) =>
         typeof value === 'number' && Number.isFinite(value) ? value : null,
@@ -3328,7 +3426,15 @@ export class Store {
       } catch {
         // A scalar `lineage` value is not a lineage block.
       }
-      const compute = computeOf(lineage),
+      const logged = computeOf(lineage),
+        compute =
+          logged && aliases.size
+            ? {
+                ...logged,
+                host: named(logged.host) ?? null,
+                segments: logged.segments.map((segment) => ({ ...segment, host: named(segment.host) ?? null })),
+              }
+            : logged,
         plan = typeof lineage?.plan === 'string' ? lineage.plan : null,
         display = row.display_name || row.name;
       if (plan) carried.add(plan);

@@ -98,6 +98,19 @@ export const sections = [
     ],
   ],
   [
+    'Hosts and connectors',
+    [
+      'hosts_list',
+      'host_save',
+      'host_heartbeat',
+      'host_delete',
+      'connector_save',
+      'connector_list',
+      'connector_restart',
+      'connector_delete',
+    ],
+  ],
+  [
     'Settings and media limits',
     [
       'settings_get',
@@ -125,7 +138,7 @@ export async function runExamples() {
         url: '/api/tools/' + example.tool,
         payload: request,
       });
-      if (response.statusCode !== 200)
+      if (response.statusCode !== (example.status ?? 200))
         throw Error(`${example.tool} example failed (${response.statusCode}): ${response.body}`);
       done[example.tool] = response.json();
       results.push({ ...example, request, response: response.json() });

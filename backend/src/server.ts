@@ -44,6 +44,7 @@ import {
   chartGroupRule,
 } from './tools.js';
 import { Agent } from './agent.js';
+import { ConnectorSupervisor, type SupervisorOptions } from './connectors.js';
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export class Cache {
   entries = new Map<string, Buffer>();
@@ -94,6 +95,9 @@ export async function createServer(
     piAgentDir?: string;
     // The W&B entity reported as the SDK viewer's default; runs logged without an entity use it.
     entity?: string;
+    // Keep enabled connectors' SSH tunnels up (connectors.ts). Off unless asked for, so a server
+    // started on a copy of the data never competes with the live one for its hosts' ports.
+    connectors?: boolean | Partial<Omit<SupervisorOptions, 'localHost' | 'localPort' | 'pidFile'>>;
   } = {},
 ) {
   const entity = options.entity || process.env.RANDL_ENTITY || 'local';
@@ -1290,7 +1294,25 @@ export async function createServer(
     }
     return reply.send(createReadStream(path));
   });
+  // Connectors start once the server listens, forwarding to the address and port it listens on.
+  if (options.connectors)
+    app.addHook('onListen', async () => {
+      const address = app.server.address();
+      if (!address || typeof address === 'string') return;
+      const localHost = ['0.0.0.0', '::'].includes(address.address) ? '127.0.0.1' : address.address;
+      tools.supervisor = new ConnectorSupervisor(
+        async () => (await db.call('connectorList')).connectors,
+        {
+          localHost,
+          localPort: address.port,
+          pidFile: join(directory, 'connectors.pids.json'),
+          ...(typeof options.connectors === 'object' ? options.connectors : {}),
+        },
+      );
+      await tools.supervisor.start();
+    });
   app.addHook('onClose', async () => {
+    await tools.supervisor?.close();
     agent.close();
     await db.close();
   });

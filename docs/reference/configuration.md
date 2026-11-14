@@ -2,22 +2,23 @@
 
 randl is configured with `randl serve` options and a few environment variables. There is no
 configuration file. Settings changed in the dashboard (media limits, Assistant provider,
-lineage settings) are stored in the database.
+lineage settings, hosts and connectors) are stored in the database.
 
 ## Server options
 
 `randl serve` (`npm start -- …` runs it):
 
-| Option           | Default         | Purpose                                                                   |
-| ---------------- | --------------- | ------------------------------------------------------------------------- |
-| `--port`         | `8742`          | Listening port for the dashboard, SDK, API and file transfers             |
-| `--host`         | `127.0.0.1`     | Listening address                                                         |
-| `--data-dir`     | `.data`         | Database, uploaded files, artifacts, installed plugins, Assistant profile |
-| `--public-url`   |                 | Public HTTPS address, required with a non-loopback host                   |
-| `--entity`       | `local`         | Entity for runs that name none                                            |
-| `--run-timeout`  | `600`           | Seconds without SDK contact before a running run is marked crashed        |
-| `--frontend-dir` | `frontend/dist` | Directory of the built dashboard to serve                                 |
-| `--pi-agent-dir` | `<data-dir>/pi` | Assistant (Pi) profile directory                                          |
+| Option           | Default         | Purpose                                                                     |
+| ---------------- | --------------- | --------------------------------------------------------------------------- |
+| `--port`         | `8742`          | Listening port for the dashboard, SDK, API and file transfers               |
+| `--host`         | `127.0.0.1`     | Listening address                                                           |
+| `--data-dir`     | `.data`         | Database, uploaded files, artifacts, installed plugins, Assistant profile   |
+| `--public-url`   |                 | Public HTTPS address, required with a non-loopback host                     |
+| `--entity`       | `local`         | Entity for runs that name none                                              |
+| `--run-timeout`  | `600`           | Seconds without SDK contact before a running run is marked crashed          |
+| `--frontend-dir` | `frontend/dist` | Directory of the built dashboard to serve                                   |
+| `--pi-agent-dir` | `<data-dir>/pi` | Assistant (Pi) profile directory                                            |
+| `--connectors`   | off             | Keep enabled [connectors](../guides/planning.md#connectors)' SSH tunnels up |
 
 ## Environment variables
 

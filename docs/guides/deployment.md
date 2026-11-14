@@ -85,16 +85,39 @@ cleanly.
 `--frontend-dir` serves a deployed copy of `frontend/dist`, so rebuilding the checkout does
 not change the running dashboard until you copy the new build.
 
+## Training hosts and their tunnels
+
+Training machines that cannot reach the server directly reach it through an SSH reverse tunnel
+from the server: the host's `127.0.0.1:8742` forwards to the server. Save one
+[connector](planning.md#connectors) per host and start the server with `--connectors`; the
+server then runs each tunnel, checks it from the host's side and restarts it when it stops
+answering, so no hand-run `ssh -R` loop or terminal multiplexer session is needed:
+
+```sh
+randl connectors save --host gpu-a --destination trainer@gpu-a --by me
+node backend/dist/cli.js serve --port 8742 --connectors
+```
+
+- ssh runs as the server's user with that user's keys and `~/.ssh/config`; check
+  `ssh -o BatchMode=yes <destination> true` works as that user first.
+- The host needs `curl` for the checks.
+- To move a host from a hand-run tunnel, save its connector while the old tunnel still runs: it
+  shows `port_in_use` and retries until you stop the old tunnel, then takes the port within a
+  backoff (at most 5 minutes; **Restart** takes it at once).
+- A server on a copy of the data starts without `--connectors`, so it never competes with the
+  live server for the hosts' ports.
+
 ## The data directory
 
-| Path            | Contents                                                                                    |
-| --------------- | ------------------------------------------------------------------------------------------- |
-| `randl.sqlite3` | Runs, history, views, the ledger, settings and the audit log (WAL mode: `-wal`, `-shm` too) |
-| `files/`        | Run files and logged media                                                                  |
-| `artifacts/`    | Artifact files                                                                              |
-| `plugins/`      | Installed panel plugins, one folder per plugin                                              |
-| `pi/`           | The Assistant's profile, including provider keys                                            |
-| `cache/`        | Video posters; safe to delete                                                               |
+| Path                   | Contents                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| `randl.sqlite3`        | Runs, history, views, the ledger, settings and the audit log (WAL mode: `-wal`, `-shm` too) |
+| `files/`               | Run files and logged media                                                                  |
+| `artifacts/`           | Artifact files                                                                              |
+| `plugins/`             | Installed panel plugins, one folder per plugin                                              |
+| `pi/`                  | The Assistant's profile, including provider keys                                            |
+| `cache/`               | Video posters; safe to delete                                                               |
+| `connectors.pids.json` | The ssh processes the server started for connectors, so a restarted server stops leftovers  |
 
 ## Data and limits
 
@@ -188,5 +211,8 @@ need first with the CLI.
 - Installed panel plugins run in the dashboard with access to all its data; enable only code
   you trust. randl never runs plugin install or build scripts.
 - The API key also manages plugins, so do not hand it out as a read-only credential.
+- The API key also edits connectors, which make the server run ssh with its user's keys
+  against the destinations they name. Without a key, any process that reaches the port can, and
+  a tunnel's host reaches it; run connectors on a server with a key when hosts are shared.
 - TLS certificates, firewall rules, OS updates, disk space, backups and key rotation are yours
   to manage.

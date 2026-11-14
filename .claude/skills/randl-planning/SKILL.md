@@ -1,6 +1,6 @@
 ---
 name: randl-planning
-description: Plan training runs in randl and run its GPU queue - register hosts' GPUs, write plans with GPU requests and exact configs, reorder, claim, release and cancel queued plans, manage the ideas backlog, write resume plans, and build a host agent against plan_claim. Use when asked to queue or schedule runs, plan the next experiments, allocate GPUs, or write the per-host agent that launches randl plans.
+description: Plan training runs in randl and run its GPU queue - register hosts, their GPUs and the SSH tunnels (connectors) that connect them, write plans with GPU requests and exact configs, reorder, claim, release and cancel queued plans, manage the ideas backlog, write resume plans, and build a host agent against plan_claim. Use when asked to queue or schedule runs, plan the next experiments, allocate GPUs, or write the per-host agent that launches randl plans.
 ---
 
 # Planning and the GPU queue in randl
@@ -19,9 +19,21 @@ Plans are runs to try next. Waiting plans form one queue; host agents report fre
 Setup as in the tracking skill: `RANDL_URL`, `RANDL_API_KEY` if set, `alias randl=…`, and
 `--by NAME` on every change.
 
-## 1. Register GPUs (once per host)
+## 1. Register a host, its GPUs and its connector (once per host)
 
-Indices are PCI order, as `nvidia-smi` prints them.
+The person can do all of this in the dashboard: Plans → **Hosts**, or App settings → Hosts.
+
+Hosts belong to the server; their name is what runs log in `lineage.compute`.
+
+```sh
+randl hosts save --host gpu-a --hostname node-a.lab.example --json '{"settings":{"python":"/opt/venv/bin/python","checkout":"/srv/navigation"}}' --by me
+```
+
+`hostname` is what the machine reports (`hostname`); `settings` are strings for the host's
+agent, which randl only stores. `--rename-to NEW` renames and keeps the old name as an alias.
+
+GPUs are per project. Indices are PCI order, as `nvidia-smi` prints them; a new host is added
+with its first GPUs.
 
 ```sh
 randl gpus save --project team/navigation --host gpu-a --gpus 0,1,2,3 --model 'RTX 4090' --memory-gb 24 --by me
@@ -30,6 +42,20 @@ randl gpus list --project team/navigation
 ```
 
 `--reserved` = never allocated; `--allowed` undoes it; `--replace` drops the host's other GPUs.
+Removing a GPU or host that a running run or claimed plan holds is refused (`GPU_IN_USE`).
+
+If the host reaches the server through an SSH reverse tunnel, make it a connector; the server
+(started with `--connectors`) runs, checks and restarts it:
+
+```sh
+randl connectors save --host gpu-a --destination trainer@gpu-a --by me
+randl connectors list   # state: up, connecting, failing (problem: port_in_use, check_failed, ssh_exited), stopped, off
+```
+
+The destination is an alias from the server user's SSH config or `user@host`; the remote port
+defaults to the server's own. `port_in_use` while a hand-run tunnel still holds the port is
+expected: it takes over once that tunnel stops. Never stop tunnels or tmux sessions you did not
+start; ask the person.
 
 ## 2. Write a plan
 
@@ -93,12 +119,15 @@ waiting or cancelled plans become ideas.
 
 Loop on each training host (the guide has a complete Python version):
 
-1. Find free GPUs (for example `nvidia-smi --query-gpu=index,memory.used --format=csv,noheader,nounits`).
-2. Call `plan_claim` (the request below).
-3. On `"status": "claimed"` and no `"repeat": true`: write `plan.config_yaml` to a file and
+1. At start, read its host with `hosts_list`: stop if `hostname` is set and differs from the
+   machine's; take paths from `settings`.
+2. Find free GPUs (for example `nvidia-smi --query-gpu=index,memory.used --format=csv,noheader,nounits`)
+   and send `host_heartbeat` with the agent's version and those GPUs.
+3. Call `plan_claim` (the request below).
+4. On `"status": "claimed"` and no `"repeat": true`: write `plan.config_yaml` to a file and
    launch with `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<gpu_ids>`. The run must log
    `{"lineage": {"plan": plan.id, "compute": {...gpu_ids...}}}` at start; that binds it.
-4. `"empty"` or `"held"`: launch nothing. Sleep about a minute and repeat.
+5. `"empty"` or `"held"`: launch nothing. Sleep about a minute and repeat.
 
 ```http
 POST /api/tools/plan_claim
@@ -111,7 +140,8 @@ POST /api/tools/plan_claim
 
 ## Checklist
 
-- [ ] Inventory matches the hardware (`randl gpus list`).
+- [ ] Inventory matches the hardware (`randl gpus list`); each host's `hostname` is set.
+- [ ] Hosts reached through a tunnel have a connector that shows `up` (`randl connectors list`).
 - [ ] Every plan has `resources` and the exact `config_yaml`.
 - [ ] `randl plans claim … --dry-run` returns the plan you expect before agents run.
 - [ ] After launch, the plan shows `started` and its run appears in `randl plans list`.

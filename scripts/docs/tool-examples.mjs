@@ -320,6 +320,43 @@ export const examples = [
   },
   { tool: 'gpus_list', request: { project } },
   {
+    tool: 'host_save',
+    request: {
+      host: 'gpu-a',
+      hostname: 'node-a.lab.example',
+      settings: { python: '/opt/venv/bin/python', checkout: '/srv/navigation' },
+      note: 'Rack 2',
+      by: 'me',
+    },
+    errors: ['HOST_NAME_INVALID', 'HOST_NAME_IN_USE', 'HOST_UNKNOWN'],
+  },
+  { tool: 'host_save', label: 'a host with no GPUs yet', request: { host: 'gpu-spare', by: 'me' } },
+  {
+    tool: 'host_save',
+    label: 'a rename',
+    request: { host: 'gpu-spare', rename_to: 'gpu-c', by: 'me' },
+    note: '`gpu-spare` stays an alias of `gpu-c`: runs that logged it count as `gpu-c`, and `gpus_save`, `plan_claim` and `host_heartbeat` accept it.',
+  },
+  {
+    tool: 'host_heartbeat',
+    request: { host: 'gpu-a', version: 'agent 1.4', free_gpus: [2], by: 'gpu-a-agent' },
+    errors: ['HOST_UNKNOWN'],
+  },
+  {
+    tool: 'connector_save',
+    request: { host: 'gpu-a', destination: 'trainer@gpu-a', by: 'me' },
+    errors: ['HOST_UNKNOWN', 'CONNECTOR_DESTINATION_REQUIRED'],
+  },
+  { tool: 'hosts_list', request: {} },
+  { tool: 'connector_list', request: {} },
+  {
+    tool: 'connector_restart',
+    label: 'on a server started without --connectors',
+    request: { host: 'gpu-a', by: 'me' },
+    status: 409,
+    errors: ['CONNECTORS_OFF', 'CONNECTOR_DISABLED', 'LEDGER_NOT_FOUND'],
+  },
+  {
     tool: 'plan_save',
     request: {
       project,
@@ -395,7 +432,13 @@ export const examples = [
   },
   { tool: 'idea_delete', request: { project, id: 'curriculum', by: 'me' } },
   { tool: 'plan_delete', request: { project, id: 'curriculum', by: 'me' } },
-  { tool: 'gpus_delete', request: { project, host: 'gpu-a', gpus: [3], by: 'me' } },
+  {
+    tool: 'gpus_delete',
+    request: { project, host: 'gpu-a', gpus: [3], by: 'me' },
+    errors: ['GPU_IN_USE'],
+  },
+  { tool: 'connector_delete', request: { host: 'gpu-a', by: 'me' } },
+  { tool: 'host_delete', request: { host: 'gpu-c', by: 'me' }, errors: ['GPU_IN_USE'] },
   {
     tool: 'project_delete',
     request: { id: 'team/scratch', confirm: 'Scratch' },

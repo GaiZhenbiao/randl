@@ -22,21 +22,22 @@ not affiliated with Weights & Biases.
 
 ## Core concepts
 
-| Object            | What it is                                                                                                                                                                                   |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Entity**        | The first part of every ID, as in W&B. A run started without one uses the server's default entity, `local`.                                                                                  |
-| **Project**       | `entity/project`, such as `team/navigation`. Holds runs, views, the ledger, the GPU inventory and plans. Created by the first run that logs to it, or by hand.                               |
-| **Run**           | One `wandb.init()`: config, summary, tags, notes, history, files and media. Its ID is `entity/project/run_id`, where `run_id` is the SDK's run ID; its display name is the name shown.       |
-| **State**         | `running`, `finished`, `failed`, `crashed` (no contact for 10 minutes) or **stopped** (ended on purpose before its plan; reported as `killed`, as W&B does).                                 |
-| **History**       | A run's logged records, each with `_step` and the metrics logged together. Charts plot history against `_step`, time or any logged field.                                                    |
-| **View**          | A saved workspace for a project: sections of panels, which runs are visible or soloed, colours, filters and plot settings.                                                                   |
-| **Panel**         | One chart, table or media grid in a view. Every panel type is a **panel plugin**, built in or installed, with the same API.                                                                  |
-| **Lineage**       | Links from each run to the run it started from (warm start, resume, extension), read from a `lineage` config block or from checkpoint paths in the config.                                   |
-| **Ledger**        | What a project learned and plans: findings, run journals, the best recipe, verdicts, evidence runs, plans and ideas. Kept beside the runs, edited through tools, never part of the W&B data. |
-| **GPU inventory** | The GPUs of each host a project may use: index, model, memory, and whether plans may use it.                                                                                                 |
-| **Plan**          | A run to try next: what it changes, why, its exact config and the GPUs it asks for. Waiting plans form the **queue**; host agents claim them.                                                |
-| **Idea**          | A backlog entry not yet planned: a hypothesis with evidence, priority and what it waits on. Promoting an idea makes a plan.                                                                  |
-| **Tool**          | One management operation, such as `view_create` or `plan_claim`. The dashboard, the CLI and the Assistant all go through the same tools.                                                     |
+| Object            | What it is                                                                                                                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Entity**        | The first part of every ID, as in W&B. A run started without one uses the server's default entity, `local`.                                                                                                         |
+| **Project**       | `entity/project`, such as `team/navigation`. Holds runs, views, the ledger, the GPU inventory and plans. Created by the first run that logs to it, or by hand.                                                      |
+| **Run**           | One `wandb.init()`: config, summary, tags, notes, history, files and media. Its ID is `entity/project/run_id`, where `run_id` is the SDK's run ID; its display name is the name shown.                              |
+| **State**         | `running`, `finished`, `failed`, `crashed` (no contact for 10 minutes) or **stopped** (ended on purpose before its plan; reported as `killed`, as W&B does).                                                        |
+| **History**       | A run's logged records, each with `_step` and the metrics logged together. Charts plot history against `_step`, time or any logged field.                                                                           |
+| **View**          | A saved workspace for a project: sections of panels, which runs are visible or soloed, colours, filters and plot settings.                                                                                          |
+| **Panel**         | One chart, table or media grid in a view. Every panel type is a **panel plugin**, built in or installed, with the same API.                                                                                         |
+| **Lineage**       | Links from each run to the run it started from (warm start, resume, extension), read from a `lineage` config block or from checkpoint paths in the config.                                                          |
+| **Ledger**        | What a project learned and plans: findings, run journals, the best recipe, verdicts, evidence runs, plans and ideas. Kept beside the runs, edited through tools, never part of the W&B data.                        |
+| **Host**          | A training machine, named as its runs log it. Belongs to the server, with the name the machine reports, settings for its agent and an optional connector: an SSH tunnel the server keeps up so the host reaches it. |
+| **GPU inventory** | The GPUs of each host a project may use: index, model, memory, and whether plans may use it.                                                                                                                        |
+| **Plan**          | A run to try next: what it changes, why, its exact config and the GPUs it asks for. Waiting plans form the **queue**; host agents claim them.                                                                       |
+| **Idea**          | A backlog entry not yet planned: a hypothesis with evidence, priority and what it waits on. Promoting an idea makes a plan.                                                                                         |
+| **Tool**          | One management operation, such as `view_create` or `plan_claim`. The dashboard, the CLI and the Assistant all go through the same tools.                                                                            |
 
 ## How the pieces fit
 

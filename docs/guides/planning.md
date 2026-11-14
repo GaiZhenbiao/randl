@@ -12,10 +12,41 @@ with its exact config and the GPU IDs to launch on.
                        └──▶ cancelled
 ```
 
-## 1. Register the GPUs
+## 1. Hosts, GPUs and connectors
 
-Each project lists the GPUs of its hosts. A GPU is identified by its host and its index in
-PCI order, as `nvidia-smi` shows it:
+Open **Hosts** in the Plans page header, or **App settings → Hosts**, to see and edit them. Each
+host is a card: open it to change the host, its GPUs in the project and its connector.
+
+### Hosts
+
+A host is a machine runs train on, named by the label its runs log in `lineage.compute` (such
+as `gpu-a`). Hosts belong to the server, so every project names a machine the same way. Each
+host keeps:
+
+- `hostname`: the name the machine reports, so its agent can check that it runs on this host.
+- `settings`: strings for the host's agent, such as its Python and checkout paths. randl stores
+  and returns them and never reads them.
+- `note`, and `heartbeat`: the agent's last [`host_heartbeat`](../reference/tools.md#host_heartbeat),
+  with its version and the GPUs it saw free.
+
+```sh
+randl hosts save --host gpu-a --hostname node-a.lab.example --json '{"settings":{"python":"/opt/venv/bin/python","checkout":"/srv/navigation"}}' --by me
+randl hosts list
+```
+
+**Renaming** a host (`--rename-to`, or the Name field) moves randl's own records to the new name
+in one step: GPU lists, plans' GPU requests, allocations and claims, idea drafts and the
+connector. Runs keep the name they logged, so the old name stays an alias: runs that logged it
+count as this host on the timeline and in the queue, and `gpus_save`, `plan_claim` and
+`host_heartbeat` accept it. A name another host uses, or has used, is refused.
+
+**Deleting** a host removes its GPUs in every project and its connector. randl refuses
+(`GPU_IN_USE`) while a running run or a claimed plan holds one of its GPUs.
+
+### GPUs
+
+Each project lists the GPUs it may use on each host. A GPU is identified by its host and its
+index in PCI order, as `nvidia-smi` shows it:
 
 ```sh
 randl gpus save --project team/navigation --host gpu-a --gpus 0,1,2,3 --model 'RTX 4090' --memory-gb 24 --by me
@@ -24,9 +55,68 @@ randl gpus save --project team/navigation --host gpu-b --gpus 1 --reserved --not
 randl gpus list --project team/navigation
 ```
 
+- A host that is new to the server is added with its first GPUs.
 - `--reserved` keeps a GPU listed but never allocated; `--allowed` lifts that.
 - `--replace` removes the host's other GPUs, for a machine whose cards changed.
-- `randl gpus delete --project team/navigation --host gpu-b` removes a host.
+- `randl gpus delete --project team/navigation --host gpu-b` removes the host's GPUs from the
+  project.
+- Removing a GPU that a running run or a claimed plan holds is refused (`GPU_IN_USE`, naming the
+  holder); remove it once it is free.
+
+In the Hosts drawer, **Add GPUs** takes a range such as `0-7` with a model and memory; the GPU
+rows edit model, memory, whether plans may get it, and a note.
+
+### Connectors
+
+A connector is how a host reaches this server: an SSH reverse tunnel that the server keeps up,
+so the host's agent and training runs reach randl on the host's own `127.0.0.1`. The server
+runs
+
+```text
+ssh -N -R <remote_bind>:<remote_port>:<server address>:<server port> <destination>
+```
+
+with `BatchMode`, `ExitOnForwardFailure` and keepalives, as the user the server runs as, with
+that user's keys and SSH config.
+
+| Field           | Meaning                                                                    |
+| --------------- | -------------------------------------------------------------------------- |
+| `destination`   | An alias from that user's SSH config, or `user@host`                       |
+| `remote_bind`   | Where the forward listens on the host; default `127.0.0.1`                 |
+| `remote_port`   | Its port there; empty: the port this server listens on                     |
+| `check_seconds` | Seconds between checks; default 40                                         |
+| `failures`      | Failed checks in a row before the tunnel restarts; default 3               |
+| `enabled`       | Whether the server keeps it up; the drawer's **Start** and **Stop** set it |
+
+```sh
+randl connectors save --host gpu-a --destination trainer@gpu-a --by me
+randl connectors list
+randl connectors restart --host gpu-a
+```
+
+Every `check_seconds` the server runs `curl` on the host over ssh against the forwarded port.
+A failed check counts only while this server answers locally, so a pause of the server itself
+never restarts tunnels. After `failures` failed checks in a row it stops its ssh and starts a
+new one. An ssh that exits is started again after a backoff of 5 seconds, doubling to 5
+minutes. The drawer and `connector_list` show each connector's state (up, connecting, failing,
+stopped), its last good check and its recent log. `port_in_use` means another process holds
+the port on the host, such as a tunnel started by hand; the connector keeps retrying and takes
+the port once it is free.
+
+The server stops only the ssh processes it started, by their PID: on **Stop**, when a connector
+is removed or changed, and when the server shuts down. It keeps their PIDs in
+`connectors.pids.json` in the data directory, so a server that was killed stops the tunnels it
+left behind when it starts again, if their command lines still match.
+
+Connectors run only on a server started with `randl serve --connectors` (or
+`createServer(directory, { connectors: true })`). A server started without it, such as one
+on a copy of the data, keeps them saved and shows them as not running.
+
+Anyone who can use the server's API can change connectors, and with them what the server runs
+ssh against. On a server with an API key that means whoever holds the key; on a local server
+without one, any process that reaches its port, including those on a host through its tunnel.
+The destination, address and port are checked strictly, so they cannot become ssh options or
+shell text. The Assistant cannot use the host and connector tools.
 
 ## 2. Write plans
 
@@ -170,10 +260,14 @@ The agent must then:
 3. Keep polling. While a claim waits for its run, the same agent reporting those GPUs free gets
    the same claim back (`repeat: true`), so a restarted agent does not launch twice.
 
+An agent can read its host's record with `hosts_list`: check that `hostname` matches the
+machine before claiming, and take paths from `settings`. `host_heartbeat` with the agent's
+version and the GPUs it sees free shows on the host's card, so a stopped agent is noticed.
+
 A minimal agent in Python:
 
 ```python
-import json, os, subprocess, time, urllib.request
+import json, os, socket, subprocess, time, urllib.request
 
 URL = os.environ.get("RANDL_URL", "http://127.0.0.1:8742")
 KEY = os.environ.get("RANDL_API_KEY")
@@ -193,7 +287,12 @@ def free_gpus():
         capture_output=True, text=True, check=True).stdout
     return [int(index) for index, used in (line.split(", ") for line in out.splitlines()) if int(used) < 500]
 
+me = next(host for host in tool("hosts_list", {})["hosts"] if host["name"] == HOST)
+assert me["hostname"] in ("", socket.gethostname()), "this is not " + HOST
+python = me["settings"].get("python", "python")
+
 while True:
+    tool("host_heartbeat", {"host": HOST, "version": "agent 1", "free_gpus": free_gpus()})
     claim = tool("plan_claim", {"project": PROJECT, "host": HOST, "free_gpus": free_gpus(), "by": HOST + "-agent"})
     if claim["status"] == "claimed" and not claim.get("repeat"):
         plan = claim["plan"]
@@ -203,7 +302,7 @@ while True:
         env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
                "CUDA_VISIBLE_DEVICES": ",".join(map(str, claim["gpu_ids"]))}
         # train.py logs {"lineage": {"plan": plan["id"], "compute": ...}} when it starts.
-        subprocess.Popen(["python", "train.py", "--config", path, "--plan", plan["id"]], env=env)
+        subprocess.Popen([python, "train.py", "--config", path, "--plan", plan["id"]], env=env)
     time.sleep(60)
 ```
 

@@ -14,6 +14,8 @@ import {
   projectMediaLimit,
 } from './media-cap.js';
 import type { Plugins } from './plugins.js';
+import type { ConnectorSupervisor } from './connectors.js';
+import { bindPattern, destinationPattern, hostNamePattern } from './hosts.js';
 import { lineageDefaults, type LineageSettings } from './lineage.js';
 type Args = Record<string, any>;
 const string = { type: 'string', maxLength: 4096 },
@@ -677,6 +679,114 @@ export const toolCatalog = [
     ),
   },
   {
+    name: 'hosts_list',
+    description:
+      "The server's hosts: each one's name (what runs log in lineage.compute and GPUs are listed under), hostname (the name the machine reports), settings (free-form strings for its agent, which randl only keeps), note, aliases (names it had before a rename; runs that logged them count as this host), heartbeat (its agent's last host_heartbeat: at, version, free_gpus, note) and projects (each project that lists GPUs under it, with how many), and its connector with its state now (connector_list). connectors_running says whether this server keeps connectors' tunnels up (started with --connectors).",
+    agent: false,
+    parameters: schema(),
+  },
+  {
+    name: 'host_save',
+    description:
+      "Add or change a host of the server. hostname is the name the machine reports, so its agent can confirm it runs on this host; settings is a map of strings for the host's agent (such as python and checkout paths), replaced whole and never read by randl. rename_to renames it: GPU lists, plans' requests, allocations and claims, idea drafts and its connector take the new name, and the old one stays an alias, since runs logged it (gpus_save, plan_claim and host_heartbeat accept it too). Omitted fields keep their value.",
+    agent: false,
+    parameters: schema(
+      {
+        host: { type: 'string', minLength: 1, maxLength: 200 },
+        rename_to: { type: 'string', minLength: 1, maxLength: 100, pattern: hostNamePattern },
+        hostname: { type: 'string', maxLength: 255 },
+        settings: {
+          type: 'object',
+          maxProperties: 100,
+          propertyNames: { minLength: 1, maxLength: 100 },
+          additionalProperties: { type: 'string', maxLength: 4096 },
+        },
+        note: { type: 'string', maxLength: 500 },
+        by: author,
+        dryRun,
+      },
+      ['host'],
+    ),
+  },
+  {
+    name: 'host_delete',
+    description:
+      "Remove a host from the server: its GPUs in every project and its connector (the tunnel stops) go with it. Refused (GPU_IN_USE) while a running run or a claimed plan holds one of its GPUs.",
+    agent: false,
+    parameters: schema(
+      { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
+      ['host'],
+    ),
+  },
+  {
+    name: 'host_heartbeat',
+    description:
+      "A host agent's sign of life: its version, the GPU ids it sees free and a short note, shown with the host (hosts_list). Call it every minute or so; it is not audited.",
+    agent: false,
+    parameters: schema(
+      {
+        host: { type: 'string', minLength: 1, maxLength: 200 },
+        version: { type: 'string', maxLength: 200 },
+        free_gpus: {
+          type: 'array',
+          items: { type: 'integer', minimum: 0, maximum: 1023 },
+          maxItems: 64,
+          uniqueItems: true,
+        },
+        note: { type: 'string', maxLength: 500 },
+        by: author,
+      },
+      ['host'],
+    ),
+  },
+  {
+    name: 'connector_list',
+    description:
+      "How hosts reach this server: each host's connector, an SSH reverse tunnel this server keeps up (host, destination, remote_bind, remote_port, check_seconds, failures, enabled, note), with its state now: status (off: this server runs no connectors; stopped; connecting; up; failing), pid, started, last_check, last_ok, failures in a row, restarts, next_attempt, problem (port_in_use: something else holds the port on the host, such as a tunnel started by hand; check_failed; ssh_exited), error (ssh's own words) and the last log lines.",
+    agent: false,
+    parameters: schema(),
+  },
+  {
+    name: 'connector_save',
+    description:
+      "Add or change a host's connector: an SSH reverse tunnel from this server (ssh -N -R remote_bind:remote_port:<this server's address and port> destination, as the user the server runs as, with its keys), so the host reaches this server on its own remote_bind:remote_port. destination is an alias from that user's SSH config or user@host. remote_port null: this server's port. Every check_seconds the server runs curl on the host (over ssh) against the forwarded port; failures failed checks in a row, counted only while this server answers locally, restart the tunnel. A tunnel that exits starts again after a backoff of 5 s doubling to 5 min. enabled false stops it. Omitted fields keep their value.",
+    agent: false,
+    parameters: schema(
+      {
+        host: { type: 'string', minLength: 1, maxLength: 200 },
+        destination: { type: 'string', minLength: 1, maxLength: 255, pattern: destinationPattern },
+        remote_bind: { type: 'string', minLength: 1, maxLength: 64, pattern: bindPattern },
+        remote_port: orNull({ type: 'integer', minimum: 1, maximum: 65535 }),
+        check_seconds: { type: 'integer', minimum: 10, maximum: 3600 },
+        failures: { type: 'integer', minimum: 1, maximum: 20 },
+        enabled: { type: 'boolean' },
+        note: { type: 'string', maxLength: 500 },
+        by: author,
+        dryRun,
+      },
+      ['host'],
+    ),
+  },
+  {
+    name: 'connector_delete',
+    description: "Remove a host's connector; its tunnel stops.",
+    agent: false,
+    parameters: schema(
+      { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
+      ['host'],
+    ),
+  },
+  {
+    name: 'connector_restart',
+    description:
+      "Restart a host's tunnel now: stop its ssh and start it again. Refused when the connector is disabled or this server runs no connectors.",
+    agent: false,
+    parameters: schema(
+      { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
+      ['host'],
+    ),
+  },
+  {
     name: 'idea_list',
     description:
       "A project's ideas, the backlog of experiments not yet planned: open first, then by priority (high, medium, low), then latest changed. Each has title, hypothesis, evidence (why it is worth running), prerequisites (in words), waits_on (runs, plans and findings it waits on), priority, status (open, promoted, dropped), plan (the plan made from it) and draft (plan fields kept for its plan). status narrows the list.",
@@ -934,6 +1044,8 @@ export const toolCatalog = [
   },
 ];
 export class Tools {
+  /** Keeps connectors' tunnels up, when this server runs them (server.ts). */
+  supervisor: ConnectorSupervisor | null = null;
   private viewLocks=new KeyedLocks();
   private queuedWrites=0;
   constructor(
@@ -995,6 +1107,21 @@ export class Tools {
         `${failure.plugin}: “${failure.key}” has an invalid value.`,
         failure,
       );
+  }
+  /** The stored connectors with their state now. */
+  private async connectorList() {
+    const { connectors } = await this.db.call('connectorList');
+    return connectors.map((connector: Args) => ({
+      ...connector,
+      state: this.connectorState(connector.host, connector.enabled),
+    }));
+  }
+  private connectorState(host: string, enabled = true) {
+    if (!this.supervisor)
+      return { host, status: enabled ? 'off' : 'stopped', since: null, log: [] };
+    return (
+      this.supervisor.state(host) ?? { host, status: 'stopped', since: null, log: [] }
+    );
   }
   private async perform(name:string,a:Args){
     let result: any, removedRuns: string[] | undefined;
@@ -1101,6 +1228,65 @@ export class Tools {
       case 'idea_list':
         await this.db.call('projectGet', a.project);
         return this.db.call(name === 'gpus_list' ? 'gpusList' : 'ideaList', a);
+      case 'hosts_list': {
+        const [{ hosts }, connectors] = await Promise.all([
+          this.db.call('hostsList'),
+          this.connectorList(),
+        ]);
+        return {
+          hosts: hosts.map((host: Args) => ({
+            ...host,
+            connector: connectors.find((item: Args) => item.host === host.name) ?? null,
+          })),
+          connectors_running: !!this.supervisor,
+        };
+      }
+      case 'connector_list':
+        return { connectors: await this.connectorList(), connectors_running: !!this.supervisor };
+      case 'host_heartbeat':
+        return this.db.call('hostHeartbeat', a);
+      case 'host_save':
+      case 'host_delete':
+      case 'connector_save':
+      case 'connector_delete':
+        result = await this.db.call(
+          {
+            host_save: 'hostSave',
+            host_delete: 'hostDelete',
+            connector_save: 'connectorSave',
+            connector_delete: 'connectorDelete',
+          }[name]!,
+          a,
+        );
+        if (a.dryRun || result.status === 'unchanged') return result;
+        await this.supervisor?.sync();
+        if (name === 'connector_save')
+          result = { ...result, state: this.connectorState(result.connector.host) };
+        break;
+      case 'connector_restart': {
+        const [{ connectors }, { hosts }] = await Promise.all([
+            this.db.call('connectorList'),
+            this.db.call('hostsList'),
+          ]),
+          // A host's earlier name means the host.
+          host =
+            hosts.find((item: Args) => item.name === a.host || item.aliases.includes(a.host))
+              ?.name ?? a.host,
+          connector = connectors.find((item: Args) => item.host === host);
+        if (!connector)
+          throw managementError('LEDGER_NOT_FOUND', `No connector for host ${a.host}.`, { id: a.host }, 404);
+        if (!this.supervisor)
+          throw managementError(
+            'CONNECTORS_OFF',
+            'This server runs no connectors; start it with --connectors.',
+            {},
+            409,
+          );
+        if (!(await this.supervisor.restart(connector.host)))
+          throw managementError('CONNECTOR_DISABLED', `The connector for ${a.host} is disabled.`, { host: a.host }, 409);
+        result = { status: 'restarted', host: connector.host, state: this.connectorState(connector.host) };
+        break;
+      }
       case 'gpus_save':
       case 'gpus_delete':
       case 'idea_save':

@@ -10,17 +10,17 @@ to. These pages cover using it, running it, scripting it and working on it.
 
 ## Guides
 
-| Guide                                            | Covers                                                                   |
-| ------------------------------------------------ | ------------------------------------------------------------------------ |
-| [Workspace and panels](guides/workspace.md)      | Views, panels, run selection, grouping, smoothing, media, the runs table |
-| [Lineage](guides/lineage.md)                     | How runs link to the runs they started from, and the Lineage page        |
-| [Experiment ledger](guides/ledger.md)            | Findings, journals, verdicts, the stopped state, the recipe, evidence    |
-| [Planning and the GPU queue](guides/planning.md) | GPU inventory, plans, the queue, projection, ideas, host agents          |
-| [Scripting and agents](guides/scripting.md)      | The `randl` CLI, the tools API, and coding agents                        |
-| [The Assistant](guides/assistant.md)             | The built-in Assistant, providers and conversations                      |
-| [Custom panels](guides/custom-panels.md)         | Writing, installing and testing a panel plugin                           |
-| [Deployment and operation](guides/deployment.md) | Hosting, authentication, backups, upgrades and rollback                  |
-| [Performance](guides/performance.md)             | What keeps randl fast and what you can tune                              |
+| Guide                                            | Covers                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------- |
+| [Workspace and panels](guides/workspace.md)      | Views, panels, run selection, grouping, smoothing, media, the runs table     |
+| [Lineage](guides/lineage.md)                     | How runs link to the runs they started from, and the Lineage page            |
+| [Experiment ledger](guides/ledger.md)            | Findings, journals, verdicts, the stopped state, the recipe, evidence        |
+| [Planning and the GPU queue](guides/planning.md) | Hosts, GPUs and connectors, plans, the queue, projection, ideas, host agents |
+| [Scripting and agents](guides/scripting.md)      | The `randl` CLI, the tools API, and coding agents                            |
+| [The Assistant](guides/assistant.md)             | The built-in Assistant, providers and conversations                          |
+| [Custom panels](guides/custom-panels.md)         | Writing, installing and testing a panel plugin                               |
+| [Deployment and operation](guides/deployment.md) | Hosting, authentication, backups, upgrades and rollback                      |
+| [Performance](guides/performance.md)             | What keeps randl fast and what you can tune                                  |
 
 ## Reference
 

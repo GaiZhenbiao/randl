@@ -5,7 +5,7 @@ import { promises as fs, openAsBlob, createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { contained } from './plugins.js';
-const usage = `randl — rewards and losses\n\nrandl serve [--port 8742] [--data-dir .data] [--pi-agent-dir DIR] [--frontend-dir DIR] [--host 127.0.0.1] [--run-timeout 600] [--public-url https://randl.example.com] [--entity local]\n  --entity (or RANDL_ENTITY) is the W&B entity the SDK uses when wandb.init() names none.\nrandl status\nrandl runs [--project entity/project]\nrandl runs show --id entity/project/run\nrandl runs delete|restore|stop|add-tags|remove-tags --ids run1,run2 [--tags tag1,tag2]\nrandl runs update-meta --id entity/project/run [--config JSON | --config-file PATH|-] [--merge JSON | --merge-file PATH|-] [--tags a,b] [--add-tags a,b] [--remove-tags a,b] [--summary JSON] [--notes TEXT] [--by NAME]\n  --config replaces top-level config keys (null removes one); --merge deep-merges objects into them; --summary sets summary keys. State, history and files are untouched.\nrandl runs set-state --id entity/project/run --state stopped|finished|failed|crashed [--reason TEXT] [--by NAME] [--dry-run]\n  Marks a run that has ended as stopped on purpose (or back); a running run is refused.\nrandl runs rename-metrics --id entity/project/run --rename old=new[,old2=new2] [--combine] [--dry-run] [--by NAME]\nrandl runs rename-metrics --undo ID\n  Renames metric keys in history, summary and the metric index; --combine merges into existing keys. Prints undo IDs.\nrandl runs write-history --id entity/project/run --rows JSON | --rows-file PATH|- [--replace] [--dry-run] [--by NAME]\n  Rows are [{\"match\": {\"update\": 473000}, \"values\": {\"metric\": 0.7}}] or use \"step\"; each merges into one history record.\nrandl projects list|show|create|rename|describe|archive|restore|delete --id entity/project [--name Name] [--description TEXT | --description-file PATH|-] [--confirm Name]\nrandl views list|get|create|rename|delete [--id ID] [--name Name] [--project entity/project]\nrandl panels add|update|remove --view ID [--id PANEL_ID] [--plugin line] [--metric loss] [--metrics loss,reward] [--expressions JSON]\n  --expressions takes a JSON array of computed metrics, e.g. '[{"name":"Rate","expression":"\${hits} / \${total}"}]'; [] or null on update removes them.\nrandl select --view ID [--visible run1,run2 | --visible-file PATH] [--solo run1,run2 | --solo-file PATH]\n  Files contain a JSON array of run IDs; use - to read one array from standard input. Up to 100,000 unique IDs per selection.\nrandl plugins list|install|update|enable|disable|remove [--source PATH_OR_GITHUB_URL] [--id ID]\nrandl artifacts list|show|log|download|alias [--id ID] [--path PATH] [--name NAME] [--project entity/project] [--type dataset] [--alias latest] [--output DIR]\nrandl findings list|get|save|delete --project entity/project [--id ID] [--run RUN] [--topic T] [--title T] [--status finding|ruled_out] [--body TEXT | --body-file PATH|-] [--cite RUN[@UPDATE],…] [--by NAME]\nrandl recipe get|set --project entity/project [--run RUN --reason TEXT [--since DATE]] [--by NAME]\nrandl plans list|save|delete --project entity/project [--id ID] [--name NAME] [--json '{\"resources\":{\"gpus\":2,\"min_memory_gb\":48},\"queue\":1,\"resume_run\":\"…\"}'] [--config-yaml-file PATH|-] [--by NAME]\nrandl plans derive --project entity/project [--id ID] [--config-yaml-file PATH|-] [--json '{\"baseline\":\"RUN\",\"resources\":{\"gpus\":2}}']\n  derive prints what randl reads from a plan's config: starts_from, updates, the config changes against its baseline and an estimate at the measured pace.\nrandl plans queue --project entity/project\nrandl plans claim --project entity/project --host HOST --free-gpus 3,4,5 --by AGENT [--dry-run]\n  claim gives the first waiting plan whose GPU request fits the host's free GPUs those GPUs, and prints it with gpu_ids (config_yaml verbatim), or plan null.\nrandl plans move --project entity/project --id ID [--before ID | --after ID] [--by NAME]\nrandl gpus list|save|delete --project entity/project [--host HOST --gpus 0,1,2 [--model 'RTX 4090'] [--memory-gb 24] [--reserved | --allowed] [--note TEXT] [--replace]] [--by NAME]\n  The project's GPU inventory; --reserved lists GPUs that are never allocated.\nrandl ideas list|save|delete|promote|from-plan --project entity/project [--id ID] [--title T] [--priority high|medium|low] [--status open|dropped] [--plan PLAN] [--json '{\"hypothesis\":\"…\",\"evidence\":\"…\",\"waits_on\":[{\"kind\":\"run\",\"id\":\"…\"}]}'] [--by NAME] [--dry-run]\n  promote makes a plan from an idea (--plan names it, --json adds plan fields such as resources); from-plan turns a waiting plan into an idea and removes the plan.\nrandl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--time DATE] [--key KEY] [--by NAME]\nrandl tools\nrandl tool NAME --json '{"arguments":"value"}'\nrandl agent 'Manage my workspace' [--session ID] [--confirm-delete-project entity/project]\n\nGlobal: --url http://127.0.0.1:8742. Outputs JSON. Plugin enable runs trusted frontend code.\n`;
+const usage = `randl — rewards and losses\n\nrandl serve [--port 8742] [--data-dir .data] [--pi-agent-dir DIR] [--frontend-dir DIR] [--host 127.0.0.1] [--run-timeout 600] [--public-url https://randl.example.com] [--entity local] [--connectors]\n  --entity (or RANDL_ENTITY) is the W&B entity the SDK uses when wandb.init() names none.\n  --connectors keeps enabled connectors' SSH tunnels up; leave it off for a server on a copy of the data.\nrandl status\nrandl runs [--project entity/project]\nrandl runs show --id entity/project/run\nrandl runs delete|restore|stop|add-tags|remove-tags --ids run1,run2 [--tags tag1,tag2]\nrandl runs update-meta --id entity/project/run [--config JSON | --config-file PATH|-] [--merge JSON | --merge-file PATH|-] [--tags a,b] [--add-tags a,b] [--remove-tags a,b] [--summary JSON] [--notes TEXT] [--by NAME]\n  --config replaces top-level config keys (null removes one); --merge deep-merges objects into them; --summary sets summary keys. State, history and files are untouched.\nrandl runs set-state --id entity/project/run --state stopped|finished|failed|crashed [--reason TEXT] [--by NAME] [--dry-run]\n  Marks a run that has ended as stopped on purpose (or back); a running run is refused.\nrandl runs rename-metrics --id entity/project/run --rename old=new[,old2=new2] [--combine] [--dry-run] [--by NAME]\nrandl runs rename-metrics --undo ID\n  Renames metric keys in history, summary and the metric index; --combine merges into existing keys. Prints undo IDs.\nrandl runs write-history --id entity/project/run --rows JSON | --rows-file PATH|- [--replace] [--dry-run] [--by NAME]\n  Rows are [{\"match\": {\"update\": 473000}, \"values\": {\"metric\": 0.7}}] or use \"step\"; each merges into one history record.\nrandl projects list|show|create|rename|describe|archive|restore|delete --id entity/project [--name Name] [--description TEXT | --description-file PATH|-] [--confirm Name]\nrandl views list|get|create|rename|delete [--id ID] [--name Name] [--project entity/project]\nrandl panels add|update|remove --view ID [--id PANEL_ID] [--plugin line] [--metric loss] [--metrics loss,reward] [--expressions JSON]\n  --expressions takes a JSON array of computed metrics, e.g. '[{"name":"Rate","expression":"\${hits} / \${total}"}]'; [] or null on update removes them.\nrandl select --view ID [--visible run1,run2 | --visible-file PATH] [--solo run1,run2 | --solo-file PATH]\n  Files contain a JSON array of run IDs; use - to read one array from standard input. Up to 100,000 unique IDs per selection.\nrandl plugins list|install|update|enable|disable|remove [--source PATH_OR_GITHUB_URL] [--id ID]\nrandl artifacts list|show|log|download|alias [--id ID] [--path PATH] [--name NAME] [--project entity/project] [--type dataset] [--alias latest] [--output DIR]\nrandl findings list|get|save|delete --project entity/project [--id ID] [--run RUN] [--topic T] [--title T] [--status finding|ruled_out] [--body TEXT | --body-file PATH|-] [--cite RUN[@UPDATE],…] [--by NAME]\nrandl recipe get|set --project entity/project [--run RUN --reason TEXT [--since DATE]] [--by NAME]\nrandl plans list|save|delete --project entity/project [--id ID] [--name NAME] [--json '{\"resources\":{\"gpus\":2,\"min_memory_gb\":48},\"queue\":1,\"resume_run\":\"…\"}'] [--config-yaml-file PATH|-] [--by NAME]\nrandl plans derive --project entity/project [--id ID] [--config-yaml-file PATH|-] [--json '{\"baseline\":\"RUN\",\"resources\":{\"gpus\":2}}']\n  derive prints what randl reads from a plan's config: starts_from, updates, the config changes against its baseline and an estimate at the measured pace.\nrandl plans queue --project entity/project\nrandl plans claim --project entity/project --host HOST --free-gpus 3,4,5 --by AGENT [--dry-run]\n  claim gives the first waiting plan whose GPU request fits the host's free GPUs those GPUs, and prints it with gpu_ids (config_yaml verbatim), or plan null.\nrandl plans move --project entity/project --id ID [--before ID | --after ID] [--by NAME]\nrandl gpus list|save|delete --project entity/project [--host HOST --gpus 0,1,2 [--model 'RTX 4090'] [--memory-gb 24] [--reserved | --allowed] [--note TEXT] [--replace]] [--by NAME]\n  The project's GPU inventory; --reserved lists GPUs that are never allocated.\nrandl hosts list|save|delete|heartbeat [--host HOST] [--rename-to NAME] [--hostname NAME] [--note TEXT] [--json '{\"settings\":{\"python\":\"/opt/venv/bin/python\"}}'] [--version V --free-gpus 0,1] [--by NAME] [--dry-run]\n  The server's hosts: the name the machine reports, settings for its agent; --rename-to keeps the old name as an alias.\nrandl connectors list|save|delete|restart [--host HOST] [--destination ALIAS|user@host] [--enable | --disable] [--note TEXT] [--json '{\"remote_port\":8742,\"check_seconds\":40,\"failures\":3}'] [--by NAME]\n  A host's SSH reverse tunnel to this server, kept up by a server started with --connectors.\nrandl ideas list|save|delete|promote|from-plan --project entity/project [--id ID] [--title T] [--priority high|medium|low] [--status open|dropped] [--plan PLAN] [--json '{\"hypothesis\":\"…\",\"evidence\":\"…\",\"waits_on\":[{\"kind\":\"run\",\"id\":\"…\"}]}'] [--by NAME] [--dry-run]\n  promote makes a plan from an idea (--plan names it, --json adds plan fields such as resources); from-plan turns a waiting plan into an idea and removes the plan.\nrandl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--time DATE] [--key KEY] [--by NAME]\nrandl tools\nrandl tool NAME --json '{"arguments":"value"}'\nrandl agent 'Manage my workspace' [--session ID] [--confirm-delete-project entity/project]\n\nGlobal: --url http://127.0.0.1:8742. Outputs JSON. Plugin enable runs trusted frontend code.\n`;
 export async function main(argv = process.argv.slice(2)) {
   const { values: v, positionals: p } = parseArgs({
     args: argv,
@@ -89,6 +89,13 @@ export async function main(argv = process.argv.slice(2)) {
       type: { type: 'string' },
       alias: { type: 'string' },
       output: { type: 'string' },
+      connectors: { type: 'boolean' },
+      'rename-to': { type: 'string' },
+      hostname: { type: 'string' },
+      destination: { type: 'string' },
+      version: { type: 'string' },
+      enable: { type: 'boolean' },
+      disable: { type: 'boolean' },
     },
   });
   if (v.help || !p.length) {
@@ -146,6 +153,7 @@ export async function main(argv = process.argv.slice(2)) {
       host: v.host || '127.0.0.1',
       publicUrl: v['public-url'] || process.env.RANDL_PUBLIC_URL,
       apiKey: process.env.RANDL_API_KEY,
+      connectors: !!v.connectors,
     });
     try {
       await app.listen({ host: v.host || '127.0.0.1', port });
@@ -386,6 +394,52 @@ export async function main(argv = process.argv.slice(2)) {
         }),
       );
     return output(await tool('gpus_list', { project }));
+  }
+  if (command === 'hosts') {
+    if (action === 'save')
+      return output(
+        await tool('host_save', {
+          ...extra(),
+          ...defined({
+            host: required('host'),
+            rename_to: v['rename-to'],
+            hostname: v.hostname,
+            note: v.note,
+          }),
+          ...by,
+          ...(v['dry-run'] ? { dryRun: true } : {}),
+        }),
+      );
+    if (action === 'delete') return output(await tool('host_delete', { host: required('host'), ...by }));
+    if (action === 'heartbeat')
+      return output(
+        await tool('host_heartbeat', {
+          ...defined({ host: required('host'), version: v.version, note: v.note }),
+          ...(v['free-gpus'] !== undefined ? { free_gpus: gpuIds(v['free-gpus']) } : {}),
+          ...by,
+        }),
+      );
+    return output(await tool('hosts_list', {}));
+  }
+  if (command === 'connectors') {
+    if (action === 'save')
+      return output(
+        await tool('connector_save', {
+          ...extra(),
+          ...defined({ host: required('host'), destination: v.destination, note: v.note }),
+          ...(v.enable ? { enabled: true } : v.disable ? { enabled: false } : {}),
+          ...by,
+          ...(v['dry-run'] ? { dryRun: true } : {}),
+        }),
+      );
+    if (action === 'delete' || action === 'restart')
+      return output(
+        await tool(action === 'delete' ? 'connector_delete' : 'connector_restart', {
+          host: required('host'),
+          ...by,
+        }),
+      );
+    return output(await tool('connector_list', {}));
   }
   if (command === 'ideas') {
     const project = required('project'),

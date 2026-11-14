@@ -7566,6 +7566,222 @@ th.findings-col-citations .findings-sort {
     transparent 3px 6px
   );
 }
+/* Hosts and GPUs (HostsSettings.svelte): one card per host, opened to edit it, its GPUs in a
+   project and its connector. */
+.hosts-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 960px;
+}
+.hosts-help {
+  font-size: 14px;
+  color: var(--cds-text-02);
+}
+.host-muted {
+  font-size: 12px;
+  color: var(--cds-text-02);
+}
+.host-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.host-card {
+  border: 1px solid var(--cds-ui-03);
+  background: var(--cds-ui-01);
+}
+.host-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  color: var(--cds-text-01);
+  background: none;
+  cursor: pointer;
+}
+.host-card-head:hover {
+  background: var(--cds-hover-ui);
+}
+.host-card-head:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.host-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.host-card-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-inline-start: auto;
+}
+.host-card-facts .bx--tag {
+  margin: 0;
+}
+.host-card-head > svg {
+  flex: none;
+  transition: transform 110ms;
+}
+.host-card.open .host-card-head > svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .host-card-head > svg {
+    transition: none;
+  }
+}
+.host-card-gpus {
+  margin: 0;
+  padding: 0 12px 10px;
+}
+.host-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 12px 12px 16px;
+  border-top: 1px solid var(--cds-ui-03);
+}
+.host-card-body section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.host-card-body h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.host-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 16px;
+  align-items: start;
+}
+.host-settings,
+.host-gpu-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.host-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.host-delete {
+  padding-top: 12px;
+  border-top: 1px solid var(--cds-ui-03);
+}
+.host-problem {
+  font-size: 12px;
+  color: var(--cds-text-error);
+}
+.host-gpu-list {
+  display: flex;
+  flex-direction: column;
+}
+.host-gpu-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 4.5rem 4.5rem 2rem;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--cds-ui-03);
+}
+.host-gpu-heads {
+  padding: 0 0 4px;
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cds-text-02);
+}
+.host-gpu-row .bx--form-item,
+.host-gpu-row .bx--checkbox-wrapper {
+  margin: 0;
+}
+.host-gpu-index {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 14px;
+}
+.host-gpu-holder,
+.host-gpu-note {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+.host-gpu-holder {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+}
+.host-gpu-holder > .host-muted {
+  flex: none;
+  white-space: nowrap;
+}
+.host-gpu-holder:empty {
+  display: none;
+}
+.connector-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+.connector-state .bx--tag {
+  margin: 0;
+}
+.connector-log summary,
+.connector-advanced summary {
+  font-size: 14px;
+  cursor: pointer;
+}
+.connector-advanced > .host-grid {
+  margin-top: 12px;
+}
+.connector-log ol {
+  max-height: 240px;
+  margin-top: 8px;
+  padding: 8px;
+  overflow-y: auto;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  background: var(--cds-ui-background);
+}
+.connector-log time {
+  color: var(--cds-text-02);
+}
+.host-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px 16px;
+}
+.host-add .bx--form-item {
+  flex: 1 1 220px;
+}
+.host-add .bx--btn {
+  margin-top: 24px;
+}
 .queue-group-head > th {
   padding: 12px 12px 6px 16px;
   border-top: 1px solid var(--cds-ui-03);
