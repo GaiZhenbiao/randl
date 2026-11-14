@@ -539,3 +539,69 @@ test("a pause in a run's history (over 30 minutes without a record) splits its b
     ],
   );
 });
+
+test('the timeline hides GPUs not for plans unless a run occupies them in the time in view', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const ts = (await import('typescript')).default;
+  const source = (
+    await readFile(new URL('../frontend/src/plugins/occupancy.ts', import.meta.url), 'utf8')
+  ).replace(/^import .*$/gm, '');
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const { visibleHosts } = await import(
+    'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
+  );
+  const now = 1_000_000,
+    day = 86400;
+  const rows = (host, gpus) => gpus.map((gpu) => ({ key: host + '/' + gpu, gpu }));
+  const bar = (host, gpu, kind, end) => ({
+    kind,
+    start: end - day / 2,
+    end,
+    rows: [host + '/' + gpu],
+  });
+  const data = {
+    now,
+    hosts: [
+      // gpu-a: GPUs 2 and 3 kept for others; an audit runs on GPU 2.
+      { host: 'gpu-a', rows: rows('gpu-a', [0, 1, 2, 3]), reserved: [2, 3] },
+      // gpu-b: every GPU kept for others, one ran there a day ago; its row of runs that
+      // logged no GPUs is hidden with them while it is empty.
+      {
+        host: 'gpu-b',
+        rows: [...rows('gpu-b', [0, 1]), { key: 'gpu-b/?', gpu: null }],
+        reserved: [0, 1],
+      },
+      { host: 'gpu-c', rows: rows('gpu-c', [0, 1]), reserved: [0, 1] },
+    ],
+    bars: [
+      bar('gpu-a', 2, 'running', now),
+      bar('gpu-b', 0, 'past', now - day),
+      bar('gpu-c', 0, 'past', now - 7 * day),
+    ],
+  };
+  // In view: the last two days and the next day.
+  const shown = visibleHosts(data, false, [now - 2 * day, now + day]);
+  assert.deepEqual(
+    shown.hosts.map((host) => [host.host, host.rows.map((row) => row.key)]),
+    [
+      ['gpu-a', ['gpu-a/0', 'gpu-a/1', 'gpu-a/2']],
+      ['gpu-b', ['gpu-b/0']],
+    ],
+  );
+  assert.equal(shown.hidden, 4);
+  const all = visibleHosts(data, true, [now - 2 * day, now + day]);
+  assert.deepEqual([all.hosts.length, all.hidden], [3, 0]);
+  // Scrolled back a week: the run on gpu-c comes into view, the recent ones leave it.
+  assert.deepEqual(
+    visibleHosts(data, false, [now - 8 * day, now - 6 * day]).hosts.map((host) => [
+      host.host,
+      host.rows.map((row) => row.key),
+    ]),
+    [
+      ['gpu-a', ['gpu-a/0', 'gpu-a/1']],
+      ['gpu-c', ['gpu-c/0']],
+    ],
+  );
+});

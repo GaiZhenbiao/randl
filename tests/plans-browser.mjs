@@ -180,6 +180,12 @@ try {
   // The timeline: each host's GPUs from the inventory, reserved ones marked, a bar of each
   // kind, the now line, and a line from the run to the plan that takes its GPUs next.
   const timeline = page.locator('.occupancy');
+  // GPUs not for plans are hidden until shown; this browser remembers the choice.
+  await expect(timeline.locator('.occupancy-host')).toHaveText([/hostA/, /hostB/]);
+  await timeline.getByRole('button', { name: 'Show 1 GPU not for plans' }).click();
+  await expect(timeline.locator('.occupancy-host')).toHaveText([/hostA/, /hostB/, /hostR/]);
+  await page.reload();
+  await expect(timeline.getByRole('button', { name: 'Hide GPUs not for plans' })).toBeVisible();
   await expect(timeline.locator('.occupancy-host')).toHaveText([/hostA/, /hostB/, /hostR/]);
   await expect(timeline.locator('.occupancy-row-label')).toHaveText([
     'GPU 0',
@@ -225,7 +231,11 @@ try {
     );
   });
   assert.deepEqual(insets, [9, 9]);
-  checks.push('The timeline shows GPU rows by host, bars by kind, and the projected order');
+  await timeline.getByRole('button', { name: 'Hide GPUs not for plans' }).click();
+  await expect(timeline.locator('.occupancy-host')).toHaveText([/hostA/, /hostB/]);
+  checks.push(
+    'The timeline shows GPU rows by host, bars by kind, the projected order, and GPUs not for plans on request',
+  );
 
   // It scrolls sideways; the buttons and Ctrl+wheel zoom in time.
   const scroller = timeline.locator('.occupancy-scroll');

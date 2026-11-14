@@ -41,6 +41,8 @@ type Host = {
   rows: { key: string; gpu: number | null }[];
   /** GPUs the inventory keeps out of allocation. */
   reserved?: number[];
+  /** Its GPU rows before GPUs not for plans were hidden (visibleHosts). */
+  listed?: number;
 };
 export type OccupancyData = {
   now: number;
@@ -112,6 +114,52 @@ export function pieces(bar: Bar, rows: Map<string, number>) {
     previous = top;
   }
   return blocks;
+}
+/**
+ * The hosts and rows to draw. Rows of GPUs not for plans (`reserved`) are hidden unless `all`,
+ * except a row a bar (a run, its estimate, a claim or a plan) occupies within `view`, the time
+ * range in view, so history on such a GPU never silently disappears. A host left with no rows
+ * is hidden. `hidden` counts the GPU rows left out.
+ */
+export function visibleHosts(data: OccupancyData, all: boolean, view: [number, number]) {
+  if (all) return { hosts: data.hosts, hidden: 0 };
+  const held = new Set<string>();
+  for (const bar of data.bars)
+    if (bar.start < view[1] && bar.end > view[0]) for (const row of bar.rows) held.add(row);
+  let hidden = 0;
+  const hosts = data.hosts
+    .map((host) => {
+      const reserved = (row: Host['rows'][number]) =>
+          row.gpu !== null && !!host.reserved?.includes(row.gpu),
+        // A host none of whose GPUs are for plans: its row of runs that logged no GPUs too.
+        closed =
+          host.rows.some((row) => row.gpu !== null) &&
+          host.rows.every((row) => row.gpu === null || reserved(row));
+      const rows = host.rows.filter(
+        (row) => !(reserved(row) || (closed && row.gpu === null)) || held.has(row.key),
+      );
+      hidden += host.rows.filter((row) => !rows.includes(row) && row.gpu !== null).length;
+      return { ...host, rows, listed: host.rows.filter((row) => row.gpu !== null).length };
+    })
+    .filter((host) => host.rows.length);
+  return { hosts, hidden };
+}
+/** Whether this browser shows GPUs not for plans (the timeline's toggle). */
+const reservedKey = 'randl.occupancy.showReserved';
+function loadShowReserved() {
+  try {
+    return localStorage.getItem(reservedKey) === '1';
+  } catch {
+    return false;
+  }
+}
+function saveShowReserved(value: boolean) {
+  try {
+    if (value) localStorage.setItem(reservedKey, '1');
+    else localStorage.removeItem(reservedKey);
+  } catch {
+    // Without storage the choice lasts until the page reloads.
+  }
 }
 /** The time span shown: from the first bar (or a day before now) to a day past the last. */
 export function span(data: OccupancyData) {
@@ -185,7 +233,8 @@ export function create({
     from = 0,
     to = 0,
     placed = false,
-    frame = 0;
+    frame = 0,
+    showReserved = loadShowReserved();
   const t = (key: string, values?: Record<string, unknown>) =>
     ctx ? ctx.translate(key as any, values as any) : key;
   const x = (time: number) => ((time - from) / hour) * scale;
@@ -201,8 +250,15 @@ export function create({
   };
   const zoomOut = button('−', '', () => zoom(1 / 1.5)),
     zoomIn = button('+', '', () => zoom(1.5)),
-    toNow = button('', '', () => showNow());
-  controls.append(zoomOut, zoomIn, toNow);
+    toNow = button('', '', () => showNow()),
+    // GPUs not for plans: hidden unless shown here, remembered in this browser.
+    reservedToggle = button('', '', () => {
+      showReserved = !showReserved;
+      saveShowReserved(showReserved);
+      draw();
+    });
+  reservedToggle.classList.add('occupancy-reserved-toggle');
+  controls.append(reservedToggle, zoomOut, zoomIn, toNow);
 
   /** Changes the scale around a point of the view (its middle by default). */
   function zoom(factor: number, at = scroller.clientWidth / 2) {
@@ -407,7 +463,18 @@ export function create({
   function draw() {
     if (!data || !ctx) return;
     hideTip();
-    const { rows, headers, height } = layout(data.hosts),
+    const range = inView(),
+      shown = visibleHosts(data, showReserved, range),
+      // GPU rows the toggle hides; none: no toggle.
+      hideable = showReserved ? visibleHosts(data, false, range).hidden : shown.hidden;
+    shownRows = rowKeys(shown.hosts);
+    reservedToggle.hidden = !hideable;
+    reservedToggle.textContent = showReserved
+      ? t('occupancy.reservedHide')
+      : t('occupancy.reservedShow', { count: hideable });
+    reservedToggle.setAttribute('aria-label', reservedToggle.textContent);
+    reservedToggle.title = t('occupancy.reservedHelp');
+    const { rows, headers, height } = layout(shown.hosts),
       width = Math.max(0, x(to));
     content.style.width = labelWidth + width + 'px';
     axis.style.width = track.style.width = width + 'px';
@@ -422,7 +489,7 @@ export function create({
       const name = document.createElement('strong');
       name.textContent = host.host;
       const detail = document.createElement('span');
-      const known = host.rows.filter((row) => row.gpu !== null).length;
+      const known = host.listed ?? host.rows.filter((row) => row.gpu !== null).length;
       detail.textContent = [host.model, known ? t('occupancy.gpus', { count: known }) : '']
         .filter(Boolean)
         .join(' · ');
@@ -439,7 +506,9 @@ export function create({
           item = document.createElement('div'),
           reserved = row.gpu !== null && !!host.reserved?.includes(row.gpu);
         item.className =
-          'occupancy-row-label' + (row.gpu === null ? ' unlogged' : '') + (reserved ? ' reserved' : '');
+          'occupancy-row-label' +
+          (row.gpu === null ? ' unlogged' : '') +
+          (reserved ? ' reserved' : '');
         if (reserved) item.title = t('occupancy.reserved');
         item.style.top = rowTop + 'px';
         item.textContent =
@@ -576,9 +645,33 @@ export function create({
       .join('\n');
   }
 
+  /** The time range in view: the scrolled part, or before the first layout the default window. */
+  function inView(): [number, number] {
+    if (!data) return [0, 0];
+    const visible = Math.max(0, scroller.clientWidth - labelWidth);
+    if (!placed || !scale || !visible) return [data.now - 48 * hour, data.now + 7 * 24 * hour];
+    const left = from + (scroller.scrollLeft / scale) * hour;
+    return [left, left + (visible / scale) * hour];
+  }
+  const rowKeys = (hosts: Host[]) =>
+    hosts.flatMap((host) => host.rows.map((row) => row.key)).join('\n');
+  let shownRows = '',
+    settle = 0;
+  /** After scrolling settles: draws again when another hidden row's runs came into view. */
+  function checkRows() {
+    settle = 0;
+    if (!data || showReserved) return;
+    if (rowKeys(visibleHosts(data, false, inView()).hosts) !== shownRows) {
+      const left = scroller.scrollLeft;
+      draw();
+      scroller.scrollLeft = left;
+    }
+  }
   const onScroll = () => {
     hideTip();
     if (!frame) frame = requestAnimationFrame(drawAxis);
+    clearTimeout(settle);
+    settle = window.setTimeout(checkRows, 200);
   };
   // Ctrl+wheel (and touchpad pinches, which arrive as Ctrl+wheel) zoom around the pointer.
   const onWheel = (event: WheelEvent) => {
@@ -605,6 +698,7 @@ export function create({
       if (!placed && scroller.clientWidth) {
         placed = true;
         showNow();
+        checkRows();
       }
     },
     resize() {
@@ -614,10 +708,12 @@ export function create({
         draw();
         placed = true;
         showNow();
+        checkRows();
       } else drawAxis();
     },
     destroy() {
       cancelAnimationFrame(frame);
+      clearTimeout(settle);
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('wheel', onWheel);
       element.replaceChildren();

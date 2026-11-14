@@ -211,7 +211,13 @@ Claims are atomic: two agents never get the same plan or GPU.
 
 The **GPU occupancy** timeline has a row per GPU, grouped by host. It shows past runs, running
 runs up to now and on to their estimated end, claimed plans, and waiting plans where the
-allocator would start them (hatched). Reserved GPUs are struck through.
+allocator would start them (hatched).
+
+GPUs not for plans are hidden, and so is a host whose GPUs all are. A hidden GPU's row still
+shows while a run occupies it anywhere in the part of the timeline in view, such as an audit or
+a run started before the GPU was reserved, so history never silently disappears: scroll back
+and the rows of runs from then appear. **Show N GPUs not for plans** in the timeline's toolbar
+shows them all, struck through; the browser remembers the choice.
 
 A run is drawn on the GPUs its `lineage.compute` block names, for the time it logged. A run
 paused and later resumed under the same run ID (no history record for over 30 minutes) draws as
