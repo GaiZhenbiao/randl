@@ -584,3 +584,108 @@ test('pick chooses among records that logged the same update, by step', async (t
   );
   assert.equal(records().find((row) => row._step === 30)[audit], undefined);
 });
+
+test('a history write that fails leaves no metric name or point behind', async (t) => {
+  const rows = history(600, (step) => ({ _step: step, loss: step }));
+  const { store, id, series } = await historyFixture(t, rows);
+  const job = store.historyWrite({
+    id,
+    rows: [
+      { step: 3, values: { audit: 42 } },
+      { step: 1000, values: { audit: 7 } },
+    ],
+  });
+  // While the job rewrites records, a resumed SDK streams line 600 and finishes: the line
+  // the write meant to add is taken, so the write fails and rolls back.
+  job.next();
+  store.ingest(id, {
+    files: { 'wandb-history.jsonl': { offset: 600, content: [JSON.stringify({ _step: 600, loss: 600 })] } },
+    complete: true,
+  });
+  assert.throws(() => drain(job), /Conflicting history replay/);
+  assert.deepEqual(series('audit'), []);
+  // A key the next rows bring must not take the rolled-back key's points or name.
+  store.ingest(id, {
+    files: { 'wandb-history.jsonl': { offset: 601, content: [JSON.stringify({ _step: 601, fresh: 1 })] } },
+    complete: true,
+  });
+  assert.deepEqual(series('fresh'), [[601, 1]]);
+  assert.deepEqual(series('audit'), []);
+});
+
+test('several keys renamed to one new key merge only when asked, without overlapping blocks', async (t) => {
+  // `a` at even steps, `b` at odd ones: both become `t`.
+  const rows = history(3000, (step) => (step % 2 ? { _step: step, b: step } : { _step: step, a: -step - 1 }));
+  const { store, id, key, records, series } = await historyFixture(t, rows);
+  const renames = [
+    { from: 'a', to: 't' },
+    { from: 'b', to: 't' },
+  ];
+  // The second rename's target is the first one's: an existing key, refused without merge.
+  assert.throws(
+    () => drain(store.metricsRename({ id, renames })),
+    /b → t \(the new key exists; merge to combine\)/,
+  );
+  assert.deepEqual(series('t'), []);
+  const { renames: done } = drain(store.metricsRename({ id, renames, merge: true }));
+  assert.deepEqual(
+    done.map((item) => item.status),
+    ['renamed', 'merged'],
+  );
+  assert.deepEqual(
+    series('t'),
+    rows.map((row) => [row._step, row.a ?? row.b]),
+  );
+  const blocks = store.db
+    .prepare('SELECT first,last FROM point_blocks WHERE run=? AND metric=? ORDER BY first')
+    .all(key, store.history.metricId('t'));
+  assert.ok(blocks.every((block, index) => !index || block.first > blocks[index - 1].last));
+  assert.ok(records().every((row) => !('a' in row) && !('b' in row)));
+  // Both undo, newest first.
+  for (const item of [...done].reverse()) drain(store.metricsRenameUndo({ undo: item.undo }));
+  assert.deepEqual(
+    series('a'),
+    rows.filter((row) => 'a' in row).map((row) => [row._step, row.a]),
+  );
+  assert.deepEqual(
+    series('b'),
+    rows.filter((row) => 'b' in row).map((row) => [row._step, row.b]),
+  );
+});
+
+test('history writes on a running run merge into its records and add none, so its SDK keeps streaming', async (t) => {
+  const rows = history(10, (step) => ({ _step: step, loss: step }));
+  const { store, id, records, series, run } = await historyFixture(t, rows);
+  // The run resumes: its SDK streams the next line.
+  store.ingest(id, {
+    files: { 'wandb-history.jsonl': { offset: 10, content: [JSON.stringify({ _step: 10, loss: 10 })] } },
+  });
+  assert.equal(run().state, 'running');
+  // An added record would take line 11, the SDK's next line.
+  assert.throws(
+    () => drain(store.historyWrite({ id, rows: [{ step: 50, values: { audit: 1 } }] })),
+    /row 0: running/,
+  );
+  const merged = drain(
+    store.historyWrite({ id, rows: [{ step: 4, values: { audit: 2 } }], by: 'audit' }),
+  );
+  assert.deepEqual(
+    merged.rows.map((row) => row.status),
+    ['merged'],
+  );
+  assert.deepEqual(series('audit'), [[4, 2]]);
+  store.ingest(id, {
+    files: {
+      'wandb-history.jsonl': { offset: 11, content: [JSON.stringify({ _step: 11, loss: 11 })] },
+      'wandb-summary.json': { offset: 0, content: [JSON.stringify({ _step: 11, loss: 11 })] },
+    },
+  });
+  assert.equal(records().length, 12);
+  assert.deepEqual(series('loss').at(-1), [11, 11]);
+  // A value backfilled at an older step leaves the newer summary as it is; the latest step's
+  // value enters it.
+  drain(store.historyWrite({ id, rows: [{ step: 5, values: { loss: 50 } }], replace: true }));
+  assert.equal(JSON.parse(run().summary).loss, 11);
+  drain(store.historyWrite({ id, rows: [{ step: 11, values: { audit: 3 } }] }));
+  assert.equal(JSON.parse(run().summary).audit, 3);
+});

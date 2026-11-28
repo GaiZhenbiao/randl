@@ -121,7 +121,10 @@ each change is audited with its `by`.
   returns an undo ID.
 - `write-history`: each row names its record by a logged field (`{"match": {"update": 10000},
 "values": {...}}`) or by `step`. A conflicting stored value is refused unless `--replace`;
-  one refused row refuses the whole request. `--dry-run` reports what each row would do.
+  one refused row refuses the whole request. `--dry-run` reports what each row would do. While
+  the run is running, rows merge into its records but add none, because its SDK streams the next
+  history lines; add records once it has stopped. A value at a metric's latest step also becomes
+  its summary value.
 
 ```sh
 randl runs write-history --id team/navigation/wide02 \
