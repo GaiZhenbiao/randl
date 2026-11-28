@@ -44,6 +44,91 @@ test('history retries, persistence, conflict rollback, finish and resume', async
     { _step: 30, loss: 0.01 },
   ]);
 });
+// A run that resumed after an outage, with its earlier session's unsent rows uploaded late
+// (as `wandb sync` replays a run directory from line 0).
+async function resumedAfterOutage(t) {
+  const s = await storeTest(t),
+    id = 'e/p/r',
+    line = (step) => JSON.stringify({ _step: step, loss: step });
+  s.upsert({ entity: 'e', project: 'p', name: 'r', config: { total_updates: { value: 100 } }, tags: ['a'] });
+  s.ingest(id, {
+    files: {
+      'wandb-history.jsonl': { offset: 0, content: [0, 1, 2, 3, 4].map(line) },
+      'wandb-summary.json': { offset: 0, content: [JSON.stringify({ _step: 4, loss: 4 })] },
+    },
+  });
+  // The resumed session continues at the stored line count, at steps 10 to 14.
+  s.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { total_updates: { value: 200 }, extra: { value: 1 } },
+    tags: ['a', 'b'],
+    state: 'running',
+  });
+  s.ingest(id, {
+    files: {
+      'wandb-history.jsonl': { offset: 5, content: [10, 11, 12, 13, 14].map(line) },
+      'wandb-summary.json': { offset: 0, content: [JSON.stringify({ _step: 14, loss: 14 })] },
+    },
+  });
+  const steps = () => Array.from(s.history.series(s.history.runKey(id), 'loss').steps);
+  return { s, id, line, steps };
+}
+test('a late upload of an earlier session keeps the newer config, tags, summary and state', async (t) => {
+  const { s, id, line, steps } = await resumedAfterOutage(t);
+  s.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { total_updates: { value: 100 } },
+    tags: ['a'],
+    summaryMetrics: { _step: 9, loss: 9 },
+    state: 'finished',
+  });
+  // Its lines 5 to 9 hold other rows than the stored ones: the whole batch is refused.
+  assert.throws(
+    () =>
+      s.ingest(id, {
+        files: { 'wandb-history.jsonl': { offset: 0, content: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(line) } },
+      }),
+    /Conflicting history replay/,
+  );
+  const run = s.run(id);
+  assert.deepEqual(
+    [run.state, JSON.parse(run.tags), JSON.parse(run.config).total_updates.value, JSON.parse(run.summary)._step],
+    ['running', ['a', 'b'], 200, 14],
+  );
+  assert.deepEqual(steps(), [0, 1, 2, 3, 4, 10, 11, 12, 13, 14]);
+  // Rows sent after the stored lines are history like any other, at their own steps.
+  s.ingest(id, {
+    files: { 'wandb-history.jsonl': { offset: 10, content: [5, 6, 7, 8, 9].map(line) } },
+  });
+  assert.deepEqual(steps(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  assert.equal(JSON.parse(s.run(id).summary)._step, 14);
+});
+// Defects of the stale-upload rules, kept as todo until the rules are settled (see the
+// branch's review notes): each passes before those rules.
+test(
+  'a resume that lowers total_updates or drops a tag replaces config and tags',
+  { todo: 'the stale-config and tag-union rules drop this resume' },
+  async (t) => {
+    const { s, id } = await resumedAfterOutage(t);
+    s.upsert({
+      entity: 'e',
+      project: 'p',
+      name: 'r',
+      config: { total_updates: { value: 50 }, lr: { value: 2 } },
+      tags: ['c'],
+      state: 'running',
+    });
+    const run = s.run(id);
+    assert.deepEqual(
+      [JSON.parse(run.config), JSON.parse(run.tags)],
+      [{ total_updates: { value: 50 }, lr: { value: 2 } }, ['c']],
+    );
+  },
+);
 test('bounded decimation preserves spikes, endpoints and order', async (t) => {
   const s = await storeTest(t),
     r = s.upsert({ name: 'r' });
