@@ -171,9 +171,8 @@ export function base(ctx: PanelContext): any {
     ],
   };
 }
-// Settings arrive resolved through the workspace, section and panel cascade. Each series
-// computes its own point spacing for the X-aware methods so one run's length never distorts
-// another's smoothing window.
+// Settings arrive resolved through the workspace, section and panel cascade. `smooth` takes
+// each series' own point spacing for the X-aware methods.
 export function smoothingFor(ctx: PanelContext) {
   const settings = ctx.panel.settings || {},
     method = (settings.smoothingMethod || 'none') as Smoothing,
@@ -226,7 +225,7 @@ export function lines(ctx: PanelContext, area = false): any[] {
   for (const series of ctx.data.series)
     for (const [metric, index] of metrics.map((m, i) => [m, i] as const)) {
       // The faint original trace keeps the sampled extrema, so spikes stay visible; the
-      // smoothed line and its hover background values come from the bucket means when downsampled.
+      // smoothed line and its hover unsmoothed values come from the bucket means when downsampled.
       const raw = series.values[metric] || [],
         source = smoothingSource(series, metric, method, amount),
         fromMeans = method !== 'none' && amount > 0 && Boolean(series.means?.[metric]),

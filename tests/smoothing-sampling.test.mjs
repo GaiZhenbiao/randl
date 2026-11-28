@@ -123,6 +123,64 @@ for (const [label, request] of [
     }
   });
 
+// Aligned stacks sample every component at the same records, so their means are each run of
+// consecutive records' means, shared by every component.
+for (const normalization of ['none', 'percent'])
+  test(`EMA of a downsampled skewed ${normalization === 'none' ? 'stack' : 'percent stack'} follows the data at any panel width`, async (t) => {
+    const s = await storeTest(t),
+      r = s.upsert({ name: 'r' });
+    s.ingest(r.id, history(rows));
+    const metrics = ['collection', 'update'],
+      request = { runs: [r.id], metrics, recordTransform: { kind: 'align', normalization } },
+      share = (row, metric) =>
+        normalization === 'none' ? row[metric] : (100 * row[metric]) / row.total,
+      expected = mean(rows.slice(30_000).map((row) => share(row, 'collection')));
+    const full = s.chart({ ...request, settings: { resolution: 'full' } });
+    assert.equal(full.series[0].means, undefined, 'unsampled stacks send no means');
+    for (const pixels of [200, 400, 800]) {
+      const data = s.chart({ ...request, pixels }),
+        series = data.series[0];
+      assert.ok(data.sampled, `${pixels} px is downsampled`);
+      const xs = series.means.collection.map(([x]) => x);
+      assert.deepEqual(
+        series.means.update.map(([x]) => x),
+        xs,
+        'components share mean positions',
+      );
+      // High resolution draws two buckets per pixel.
+      assert.ok(xs.length > pixels && xs.length <= 2 * pixels, `${pixels} px: ${xs.length} means`);
+      // Each mean is exactly the mean of the records after the previous one, up to its X.
+      let start = 0;
+      xs.forEach((x, i) => {
+        const bucket = rows.slice(start, x + 1);
+        start = x + 1;
+        for (const metric of metrics)
+          assert.ok(
+            Math.abs(series.means[metric][i][1] - mean(bucket.map((row) => share(row, metric)))) <
+              1e-9,
+            `${pixels} px ${metric} mean ${i}`,
+          );
+        if (normalization === 'percent')
+          assert.ok(
+            Math.abs(series.means.collection[i][1] + series.means.update[i][1] - 100) < 1e-9,
+          );
+      });
+      assert.equal(start, rows.length, 'the means cover every record');
+      const smoothed = smooth(smoothingSource(series, 'collection', 'ema', 0.95), 'ema', 0.95),
+        samples = smooth(series.values.collection, 'ema', 0.95);
+      assert.ok(
+        Math.abs(level(smoothed) / expected - 1) < 0.03,
+        `${pixels} px: smoothed ${level(smoothed)} vs mean ${expected}`,
+      );
+      // Shares of the total are bounded, so their extrema bias the level by points, not a factor.
+      assert.ok(
+        level(samples) > (normalization === 'none' ? 1.25 * expected : expected + 1),
+        `${pixels} px samples are biased upward`,
+      );
+      assert.equal(smoothingSource(series, 'collection', 'none', 0), series.values.collection);
+    }
+  });
+
 test('bucket means are diffed and clipped like sampled points', async (t) => {
   const s = await storeTest(t),
     r = s.upsert({ name: 'r' });
@@ -146,4 +204,26 @@ test('bucket means are diffed and clipped like sampled points', async (t) => {
   const clipped = clipChart(after, { xMin: 5000, xMax: 6000 });
   assert.ok(clipped.series[0].means.total.every(([x]) => x >= 5000 && x <= 6000));
   assert.ok(clipped.series[0].means.total.length > 0);
+  // Aligned stacks' means follow the same diffs and clips.
+  const stack = {
+      runs: [r.id],
+      metrics: ['collection', 'update'],
+      recordTransform: { kind: 'align', normalization: 'none' },
+      pixels: 400,
+    },
+    stacked = s.chart(stack);
+  s.ingest(r.id, history(rows.slice(20_100, 20_200), 20_100));
+  const grown = s.chart(stack);
+  assert.ok(grown.series[0].means.update.length > 0);
+  for (const [a, b] of [
+    [stacked, grown],
+    [grown, s.chart({ ...stack, pixels: 1600 })],
+    [grown, s.chart({ ...stack, settings: { resolution: 'full' } })],
+  ])
+    assert.deepEqual(applyChartDiff(a, chartDiff(a, b)), b);
+  const clippedStack = clipChart(grown, { xMin: 5000, xMax: 6000 });
+  for (const metric of stack.metrics) {
+    assert.ok(clippedStack.series[0].means[metric].every(([x]) => x >= 5000 && x <= 6000));
+    assert.ok(clippedStack.series[0].means[metric].length > 0);
+  }
 });

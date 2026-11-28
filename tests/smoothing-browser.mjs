@@ -229,6 +229,127 @@ try {
     `a downsampled skewed metric smooths to its mean (${level.toFixed(3)} vs ${truth.toFixed(3)})`,
   );
 
+  // Hover names the unsmoothed column by what it holds: downsampled, the bucket means the line
+  // is smoothed from. A run too short to fill a bucket keeps its points, which are its means.
+  async function seriesOf(chart) {
+    await expect(chart.locator('canvas').first()).toBeVisible();
+    return chart.evaluate(async (host) => {
+      const url = performance
+        .getEntriesByType('resource')
+        .map((e) => e.name)
+        .find((n) => /\/assets\/engine-[^/]+\.js/.test(n));
+      const mod = await import(url);
+      return Object.values(mod)
+        .find((v) => v?.getInstanceByDom)
+        .getInstanceByDom(host)
+        .getOption()
+        .series.filter((s) => s.randlKey)
+        .map((s) => ({ key: s.randlKey, data: s.data }));
+    });
+  }
+  const popupColumns = page.locator(
+    '.plot-inspector[data-local="true"]:not([hidden]) .plot-inspector-columns',
+  );
+  await skewedChart.focus();
+  await skewedChart.press('End');
+  await expect(popupColumns).toHaveText(/Smoothed\s*Bucket mean/);
+  await skewedChart.press('Escape');
+  checks.push("hover labels a downsampled run's unsmoothed values as bucket means");
+  const short = await server.db.call('upsert', {
+    entity: 'test',
+    project: 'skewed',
+    name: 'short',
+    displayName: 'Short run',
+  });
+  await server.db.call('ingest', short.id, {
+    files: {
+      'wandb-history.jsonl': {
+        offset: 0,
+        content: Array.from({ length: 50 }, (_, i) =>
+          JSON.stringify({ _step: i * 408, seconds: 0.6 + (i % 2) * 0.1 }),
+        ),
+      },
+    },
+    complete: true,
+  });
+  const mixedView = await server.tools.execute('view_create', {
+    project: 'test/skewed',
+    name: 'Mixed',
+    body: { ...skewedView.body, visible: [skewed.id, short.id] },
+  });
+  await page.goto(base + '/test/skewed/workspace?view=' + mixedView.id);
+  const mixedChart = page.locator('[data-panel-id="skewed-ema"] [_echarts_instance_]');
+  await expect.poll(async () => (await seriesOf(mixedChart)).length).toBe(2);
+  await mixedChart.focus();
+  await mixedChart.press('End');
+  await expect(
+    page.locator('.plot-inspector[data-local="true"]:not([hidden]) .plot-inspector-row'),
+  ).toHaveCount(2);
+  await expect(popupColumns).toHaveText(/Smoothed\s*Bucket mean/);
+  await mixedChart.press('Escape');
+  checks.push('a run too short to have means keeps the bucket mean label');
+
+  // Each run is smoothed over its own point spacing: a run logged ten times less often over a
+  // ten times longer X range leaves another run's X-aware smoothing unchanged.
+  const pair = [];
+  for (const [name, every] of [
+    ['dense', 1],
+    ['sparse', 10],
+  ]) {
+    const item = await server.db.call('upsert', {
+      entity: 'test',
+      project: 'pair',
+      name,
+      displayName: name,
+    });
+    await server.db.call('ingest', item.id, {
+      files: {
+        'wandb-history.jsonl': {
+          offset: 0,
+          content: Array.from({ length: 300 }, (_, i) =>
+            JSON.stringify({ _step: i * every, loss: Math.sin(i / 15) + (i % 2 ? 1 : -1) }),
+          ),
+        },
+      },
+      complete: true,
+    });
+    pair.push(item.id);
+  }
+  const pairBody = (visible) => ({
+    generation: 'manual',
+    panels: ['twema', 'gaussian'].map((method) => ({
+      id: 'pair-' + method,
+      plugin: 'line',
+      metric: 'loss',
+      metrics: ['loss'],
+      title: method,
+      section: 'pair',
+      settings: { smoothingMethod: method, resolution: 'full' },
+    })),
+    sections: [{ id: 'pair', name: 'pair' }],
+    sectionLayouts: { pair: { width: 340, height: 240, rows: 1 } },
+    visible,
+    solo: [],
+  });
+  const denseLines = {};
+  for (const visible of [[pair[0]], pair]) {
+    const pairView = await server.tools.execute('view_create', {
+      project: 'test/pair',
+      name: 'Pair ' + visible.length,
+      body: pairBody(visible),
+    });
+    await page.goto(base + '/test/pair/workspace?view=' + pairView.id);
+    for (const method of ['twema', 'gaussian']) {
+      const chart = page.locator(`[data-panel-id="pair-${method}"] [_echarts_instance_]`);
+      await expect.poll(async () => (await seriesOf(chart)).length).toBe(visible.length);
+      const dense = (await seriesOf(chart)).find((s) => s.key === pair[0] + ':loss').data;
+      assert.equal(dense.length, 300, `${method}: the dense run is not downsampled`);
+      if (visible.length === 1) denseLines[method] = dense;
+      else assert.deepEqual(dense, denseLines[method], `${method}: another run changed it`);
+    }
+  }
+  checks.push('twema and Gaussian smooth each run over its own point spacing');
+
   // With many runs the original traces recede beneath every smoothed line, and a highlighted
   // run's original trace comes back.
   const crowd = [];

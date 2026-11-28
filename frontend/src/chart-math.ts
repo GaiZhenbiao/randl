@@ -20,24 +20,17 @@ export function smoothingAmount(method: Smoothing, value?: number) {
     ? Math.min(max, Math.max(min, value))
     : fallback;
 }
-// One point spacing in X units for the X-aware methods: each series' X extent divided by
-// its own interval count (and the median across series when several are passed), so one
-// series' length or time offset never distorts another's smoothing window.
-export function smoothingSpacing(series: Point[][]) {
-  const spacings: number[] = [];
-  for (const points of series) {
-    if (points.length < 2) continue;
-    let lo = Infinity,
-      hi = -Infinity;
-    for (const [x] of points) {
-      if (x < lo) lo = x;
-      if (x > hi) hi = x;
-    }
-    if (hi > lo) spacings.push((hi - lo) / (points.length - 1));
+// One point spacing in X units for the X-aware methods: a series' X extent divided by its
+// interval count. Each series is smoothed over its own spacing, so another run in the panel
+// never changes a run's smoothing.
+export function smoothingSpacing(points: Point[]) {
+  let lo = Infinity,
+    hi = -Infinity;
+  for (const [x] of points) {
+    if (x < lo) lo = x;
+    if (x > hi) hi = x;
   }
-  if (!spacings.length) return 1;
-  spacings.sort((a, b) => a - b);
-  return spacings[Math.floor(spacings.length / 2)];
+  return hi > lo ? (hi - lo) / (points.length - 1) : 1;
 }
 // The points a series' metric is smoothed from: its bucket means when the response was
 // downsampled, otherwise its points. Downsampled points are each bucket's minimum and
@@ -60,7 +53,7 @@ function calculateSmooth(
   points: Point[],
   method: Smoothing,
   amount: number,
-  spacing = smoothingSpacing([points]),
+  spacing = smoothingSpacing(points),
 ): Point[] {
   if (method === 'none' || !points.length || amount <= 0) return points;
   if (method === 'ema' || method === 'twema') {
@@ -121,7 +114,7 @@ export function smooth(
   points: Point[],
   method: Smoothing,
   amount: number,
-  spacing = smoothingSpacing([points]),
+  spacing = smoothingSpacing(points),
 ): Point[] {
   if (method === 'none' || !points.length || amount <= 0) return points;
   const key = `${method}|${amount}|${spacing}`;

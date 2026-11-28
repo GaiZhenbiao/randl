@@ -32,7 +32,7 @@ test('the running average counts points and the X-aware methods weigh X gaps', (
     )[1][1],
     3,
   );
-  // One spacing is the panel X extent over the most intervals in one series: here 50.
+  // One spacing is the series' X extent over its intervals: here 50.
   const uneven = [
       [0, 0],
       [1, 10],
@@ -43,7 +43,7 @@ test('the running average counts points and the X-aware methods weigh X gaps', (
       [1, 10],
       [2, 0],
     ];
-  assert.equal(smoothingSpacing([uneven]), 50);
+  assert.equal(smoothingSpacing(uneven), 50);
   // After a long gap the history of a time-weighted EMA has decayed more than an EMA's.
   assert.ok(smooth(uneven, 'twema', 0.6, 1)[2][1] < 1e-6);
   assert.ok(smooth(uneven, 'ema', 0.6)[2][1] > 1);
@@ -87,7 +87,7 @@ test('the Gaussian handles non-monotonic X and parameters are clamped to their r
   const points = series(1),
     shuffled = points.map((p, i) => points[(i * 7) % points.length]);
   const sorted = smooth(points, 'gaussian', 3),
-    result = smooth(shuffled, 'gaussian', 3, smoothingSpacing([points]));
+    result = smooth(shuffled, 'gaussian', 3, smoothingSpacing(points));
   shuffled.forEach((p, i) => {
     const j = points.indexOf(p);
     assert.ok(Math.abs(result[i][1] - sorted[j][1]) < 1e-9);

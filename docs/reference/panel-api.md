@@ -275,7 +275,7 @@ Each entry of `series`:
 | `id`      | string                                      | The run ID, or a group's key.                                                                                                                    |
 | `name`    | string                                      | The run's display name, or the group's.                                                                                                          |
 | `values`  | `Record<metric, [x, value][]>`              | Points in X order. Missing observations are omitted, never filled.                                                                               |
-| `means`   | `Record<metric, [x, mean][]>`               | Downsampled ungrouped series: each bucket's mean at the last X logged in it, for buckets holding several points. Smooth from these when present. |
+| `means`   | `Record<metric, [x, mean][]>`               | Downsampled ungrouped series, when a bucket holds several points: each bucket's mean at the last X logged in it. Smooth from these when present. |
 | `pending` | `true`                                      | While streaming: this run has not arrived and its `values` are empty. Keep its legend entry so the layout does not move.                         |
 | `group`   | `{field, value}`                            | Grouped series: the grouping field and this group's value (`field` is `all` for one group of every run).                                         |
 | `runIds`  | `string[]`                                  | Grouped series: every member run.                                                                                                                |
@@ -480,6 +480,15 @@ renderer's to apply; the built-in charts smooth in the browser.
 | `gaussian`        | Kernel standard deviation in point spacings                | 0.5–50, 3      |
 | `running`         | Centered window, in points                                 | 1–500, 10      |
 
+A point is one smoothed input of a series: a logged point, or one bucket mean when the
+response is downsampled. A point spacing is the series' X extent divided by its intervals,
+computed for each series, so another run in the panel never changes a run's smoothing while
+the panel is not downsampled. Downsampled, the X span a setting covers grows with the bucket
+width, which depends on the panel width, the resolution, the zoom range and the other runs in
+the panel. A zoomed response holds only the zoomed range, so smoothing near its edges uses no
+points outside it. Hover shows the unsmoothed values under **Original**, or under **Bucket
+mean** when the line is smoothed from bucket means.
+
 `settings.defaults` may give `itemSize` (an integer, 80–960) a default for this plugin,
 used when no settings layer sets it. It is its only key.
 
@@ -667,6 +676,9 @@ them aligned within each history record:
 - `percent` divides each component by the record's sum of components and multiplies by 100. Records with a negative input are refused (`CHART_TRANSFORM_NEGATIVE`); records whose
   total is zero are omitted.
 - With computed metrics, the computed and plain series are aligned together.
+- A downsampled series keeps the same records for every component, and its `means` give
+  every component at the same X positions: each is the mean of the records after the previous
+  position up to its own.
 
 A panel with one series gets ordinary history. A plugin with a `recordTransform` also
 supports **Runs shown → Focused run** (`maxRuns: "focused"`) when it has two or more

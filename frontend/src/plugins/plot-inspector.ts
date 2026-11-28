@@ -627,12 +627,13 @@ export function plotInspector(
     const heading = document.createElement('div');
     heading.className = 'plot-inspector-heading';
     heading.textContent = axisText(x);
+    // In a downsampled response the unsmoothed values are bucket means: a series without
+    // `means` kept every point, as none of its buckets holds more than one.
     const raw = shown.some((row) => row.originalValue !== undefined),
-      allMeans = raw && shown.every((row) => row.originalValue === undefined || row.originalMean);
-    const { table, columns, body } = valueTable(
-      raw,
-      allMeans ? 'charts.tooltip.bucketMean' : 'charts.tooltip.original',
-    );
+      originalKey: MessageKey = shown.some((row) => row.originalMean)
+        ? 'charts.tooltip.bucketMean'
+        : 'charts.tooltip.original';
+    const { table, columns, body } = valueTable(raw, originalKey);
     node.append(heading, table);
     for (const row of shown) {
       const line = document.createElement('div');
@@ -665,9 +666,7 @@ export function plotInspector(
       values.append(value);
       if (raw) {
         const original = document.createElement('span');
-        original.dataset.label = context.translate(
-          row.originalMean ? 'charts.tooltip.bucketMean' : 'charts.tooltip.original',
-        );
+        original.dataset.label = context.translate(originalKey);
         original.textContent =
           row.originalValue === undefined ? '—' : formatValue(row.originalValue, row);
         values.append(original);
@@ -719,7 +718,9 @@ export function plotInspector(
       ...[...body.children].filter((row) => row !== nearestElement).slice(0, minimumRows - 1),
     ];
     more.hidden = rows.length <= minimumRows;
-    more.textContent = context.translate('charts.tooltip.more', { count: rows.length - minimumRows });
+    more.textContent = context.translate('charts.tooltip.more', {
+      count: rows.length - minimumRows,
+    });
     const chromeHeight = node.getBoundingClientRect().height - body.getBoundingClientRect().height;
     const minimumHeight =
       chromeHeight + minimum.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
@@ -937,9 +938,7 @@ export function plotInspector(
         ctx.translate('charts.inspector.label', { name: ctx.panel.title || ctx.panel.metric }),
       );
       canvas.setAttribute('aria-describedby', hint.id);
-      hint.textContent = ctx.translate(
-        'charts.inspector.instructions',
-      );
+      hint.textContent = ctx.translate('charts.inspector.instructions');
       canvas.style.touchAction = active ? 'pan-y' : '';
       steps = undefined;
       if (active) {
