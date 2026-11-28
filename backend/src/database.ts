@@ -1302,27 +1302,16 @@ export class Store {
       };
       let previous = this.run(id)!;
       const prevSummary = JSON.parse(previous.summary || '{}') as Row,
-        prevConfig = JSON.parse(previous.config || '{}') as Row,
-        prevTags = JSON.parse(previous.tags || '[]') as string[],
         prevHistory = Math.max(
           previous.history_count ?? 0,
           this.history.lineCount(runKey, 'wandb-history.jsonl'),
         ),
         prevStep = this.latestStoredStep(runKey, prevSummary);
       const inSummary = v.summaryMetrics != null ? parseJsonField(v.summaryMetrics) : undefined,
-        inConfig = v.config != null ? parseJsonField(v.config) : undefined,
-        inTags = v.tags != null ? parseJsonField(v.tags) : undefined,
         inStep = summaryStep(inSummary);
       // An older offline sync must not clobber a run that already has newer history/steps.
       const staleSummary = !inserted && inStep !== null && prevStep !== null && inStep < prevStep;
-      const staleConfig =
-        !inserted &&
-        prevHistory > 0 &&
-        inConfig != null &&
-        typeof inConfig === 'object' &&
-        !Array.isArray(inConfig) &&
-        isStaleConfig(prevConfig, inConfig as Row);
-      if (staleSummary || staleConfig) {
+      if (staleSummary) {
         this.db
           .prepare('INSERT OR IGNORE INTO projects(id,name,created) VALUES(?,?,?)')
           .run(`${entity}/${project}`, project, now);
@@ -1365,15 +1354,7 @@ export class Store {
         if (v[key] != null && !(key === 'state' && skipState)) {
           let value = v[key];
           if (key === 'config') {
-            const parsed =
-              !inserted &&
-              prevHistory > 0 &&
-              inConfig &&
-              typeof inConfig === 'object' &&
-              !Array.isArray(inConfig)
-                ? mergeExistingConfig(prevConfig, inConfig as Row)
-                : inConfig;
-            value = JSON.stringify(parsed);
+            value = JSON.stringify(parseJsonField(value));
             wroteConfig = true;
           } else if (key === 'summaryMetrics') {
             if (
@@ -1387,13 +1368,7 @@ export class Store {
               continue;
             value = JSON.stringify(inSummary);
             wroteSummary = true;
-          } else if (key === 'tags') {
-            const nextTags =
-              !inserted && prevHistory > 0 && prevTags.length && Array.isArray(inTags)
-                ? [...new Set([...prevTags, ...inTags])]
-                : inTags;
-            value = JSON.stringify(nextTags);
-          }
+          } else if (key === 'tags') value = JSON.stringify(parseJsonField(value));
           this.db.prepare(`UPDATE runs SET ${column}=? WHERE id=?`).run(value, id);
         }
       if (wroteConfig) {
@@ -4641,71 +4616,4 @@ function summaryStep(summary: unknown): number | null {
   if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return null;
   const step = (summary as Row)._step;
   return typeof step === 'number' && Number.isFinite(step) ? step : null;
-}
-function unwrapConfig(entry: unknown): unknown {
-  return entry && typeof entry === 'object' && 'value' in (entry as Row)
-    ? (entry as Row).value
-    : entry;
-}
-function findNumericKey(value: unknown, key: string): number | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const obj = value as Row;
-  if (Object.hasOwn(obj, key)) {
-    const raw = unwrapConfig(obj[key]);
-    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-  }
-  for (const [k, v] of Object.entries(obj)) {
-    if (k.startsWith('_')) continue;
-    const found = findNumericKey(unwrapConfig(v), key);
-    if (found !== null) return found;
-  }
-  return null;
-}
-function lineageSegments(config: Row): number {
-  const lineage = unwrapConfig(config.lineage),
-    segments =
-      lineage && typeof lineage === 'object' ? (lineage as Row).compute?.segments : undefined;
-  return Array.isArray(segments) ? segments.length : 0;
-}
-function isStaleConfig(prev: Row, incoming: Row): boolean {
-  const prevUpdates = findNumericKey(prev, 'total_updates'),
-    inUpdates = findNumericKey(incoming, 'total_updates');
-  if (prevUpdates !== null && inUpdates !== null && inUpdates < prevUpdates) return true;
-  const prevSegs = lineageSegments(prev),
-    inSegs = lineageSegments(incoming);
-  if (prevSegs > inSegs && inSegs > 0) return true;
-  return false;
-}
-function mergeExistingConfig(prev: Row, incoming: Row): Row {
-  const merged: Row = { ...prev };
-  for (const [key, entry] of Object.entries(incoming)) {
-    if (key === 'lineage' && prev.lineage) {
-      const prevVal = unwrapConfig(prev.lineage),
-        inVal = unwrapConfig(entry);
-      if (
-        prevVal &&
-        typeof prevVal === 'object' &&
-        !Array.isArray(prevVal) &&
-        inVal &&
-        typeof inVal === 'object' &&
-        !Array.isArray(inVal)
-      ) {
-        const nextLineage: Row = { ...prevVal, ...inVal },
-          prevSegs = (prevVal as Row).compute?.segments,
-          inSegs = (inVal as Row).compute?.segments;
-        if (
-          Array.isArray(prevSegs) &&
-          (!Array.isArray(inSegs) || inSegs.length < prevSegs.length)
-        )
-          nextLineage.compute = (prevVal as Row).compute;
-        merged.lineage =
-          entry && typeof entry === 'object' && 'value' in (entry as Row)
-            ? { ...(prev.lineage as Row), ...(entry as Row), value: nextLineage }
-            : nextLineage;
-        continue;
-      }
-    }
-    merged[key] = entry;
-  }
-  return merged;
 }

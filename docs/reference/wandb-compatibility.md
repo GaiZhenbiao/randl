@@ -48,12 +48,12 @@ operations are not implied by `wandb.init()` and `wandb.log()` working.
   still runs, the appended rows take the lines it streams next and its next request fails as a
   conflicting replay, so sync only after it has stopped. A request that sends lines the run
   already holds with other content is refused as a whole. Once a run has history, an upsert
-  whose summary `_step` is below the run's latest step changes nothing, and so does an upsert
-  whose config has a lower `total_updates` or fewer `lineage.compute` segments than the stored
-  one. Otherwise an upsert merges its config keys into the stored config and adds its tags to
-  the stored ones, removing neither, and ends a running run only with a summary `_step`. Single
-  values are written by step with [`run_history_write`](tools.md#run_history_write), which adds
-  records only once the run has stopped.
+  whose summary `_step` is below the run's latest step changes nothing, and an upsert ends a
+  running run only with a summary `_step`. Other upserts replace config and tags as the SDK
+  sends them, so the late session's upserts, which carry no step, replace the newer session's
+  config and tags. Single values are written by step with
+  [`run_history_write`](tools.md#run_history_write), which adds records only once the run has
+  stopped.
 
 ## Runtime
 

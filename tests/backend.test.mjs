@@ -50,7 +50,13 @@ async function resumedAfterOutage(t) {
   const s = await storeTest(t),
     id = 'e/p/r',
     line = (step) => JSON.stringify({ _step: step, loss: step });
-  s.upsert({ entity: 'e', project: 'p', name: 'r', config: { total_updates: { value: 100 } }, tags: ['a'] });
+  s.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { total_updates: { value: 100 } },
+    tags: ['a'],
+  });
   s.ingest(id, {
     files: {
       'wandb-history.jsonl': { offset: 0, content: [0, 1, 2, 3, 4].map(line) },
@@ -90,13 +96,20 @@ test('a late upload of an earlier session keeps the newer config, tags, summary 
   assert.throws(
     () =>
       s.ingest(id, {
-        files: { 'wandb-history.jsonl': { offset: 0, content: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(line) } },
+        files: {
+          'wandb-history.jsonl': { offset: 0, content: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(line) },
+        },
       }),
     /Conflicting history replay/,
   );
   const run = s.run(id);
   assert.deepEqual(
-    [run.state, JSON.parse(run.tags), JSON.parse(run.config).total_updates.value, JSON.parse(run.summary)._step],
+    [
+      run.state,
+      JSON.parse(run.tags),
+      JSON.parse(run.config).total_updates.value,
+      JSON.parse(run.summary)._step,
+    ],
     ['running', ['a', 'b'], 200, 14],
   );
   assert.deepEqual(steps(), [0, 1, 2, 3, 4, 10, 11, 12, 13, 14]);
@@ -112,14 +125,20 @@ test('a late upload of an earlier session keeps the newer config, tags, summary 
     /Conflicting history replay/,
   );
 });
-test('wandb sync of an earlier offline session appends its rows and leaves the finished run as it was', async (t) => {
+test('wandb sync of an earlier offline session appends its rows and leaves the finished run finished with its summary', async (t) => {
   // The requests SDK 0.30.0 sends: the online session first, then `wandb sync` of the offline
   // directory, which resumes at the stored line count.
   const s = await storeTest(t),
     id = 'e/p/r',
     line = (step) => JSON.stringify({ _step: step, loss: step }),
     summary = (value) => ({ offset: 0, content: [JSON.stringify(value)] });
-  s.upsert({ entity: 'e', project: 'p', name: 'r', config: { total_updates: { value: 15 } }, tags: ['online'] });
+  s.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { total_updates: { value: 15 } },
+    tags: ['online'],
+  });
   s.ingest(id, {
     files: {
       'wandb-history.jsonl': { offset: 0, content: [10, 11, 12, 13, 14].map(line) },
@@ -127,7 +146,13 @@ test('wandb sync of an earlier offline session appends its rows and leaves the f
     },
     complete: true,
   });
-  s.upsert({ entity: 'e', project: 'p', name: 'r', config: { total_updates: { value: 5 } }, tags: ['offline'] });
+  s.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { total_updates: { value: 5 } },
+    tags: ['offline'],
+  });
   s.ingest(id, { files: { 'wandb-summary.json': summary({ _runtime: 0 }) } });
   s.ingest(id, {
     files: {
@@ -136,38 +161,39 @@ test('wandb sync of an earlier offline session appends its rows and leaves the f
     },
     complete: true,
   });
+  // Its upserts carry no step, so like any upsert they replace config and tags.
   const run = s.run(id);
   assert.deepEqual(
-    [run.state, run.history_count, JSON.parse(run.summary), JSON.parse(run.tags)],
-    ['finished', 10, { _step: 14, loss: 14 }, ['online']],
+    [
+      run.state,
+      run.history_count,
+      JSON.parse(run.summary),
+      JSON.parse(run.tags),
+      JSON.parse(run.config),
+    ],
+    ['finished', 10, { _step: 14, loss: 14 }, ['offline'], { total_updates: { value: 5 } }],
   );
   assert.deepEqual(
     Array.from(s.history.series(s.history.runKey(id), 'loss').steps),
     [0, 1, 2, 3, 4, 10, 11, 12, 13, 14],
   );
 });
-// A defect of the stale-upload rules in Store.upsert, kept as todo until those rules are
-// settled: it passes without them.
-test(
-  'a resume that lowers total_updates or drops a tag replaces config and tags',
-  { todo: 'the stale-config and tag-union rules drop this resume' },
-  async (t) => {
-    const { s, id } = await resumedAfterOutage(t);
-    s.upsert({
-      entity: 'e',
-      project: 'p',
-      name: 'r',
-      config: { total_updates: { value: 50 }, lr: { value: 2 } },
-      tags: ['c'],
-      state: 'running',
-    });
-    const run = s.run(id);
-    assert.deepEqual(
-      [JSON.parse(run.config), JSON.parse(run.tags)],
-      [{ total_updates: { value: 50 }, lr: { value: 2 } }, ['c']],
-    );
-  },
-);
+test('a resume that lowers total_updates or drops a tag replaces config and tags', async (t) => {
+  const { s, id } = await resumedAfterOutage(t);
+  s.upsert({
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { total_updates: { value: 50 }, lr: { value: 2 } },
+    tags: ['c'],
+    state: 'running',
+  });
+  const run = s.run(id);
+  assert.deepEqual(
+    [JSON.parse(run.config), JSON.parse(run.tags)],
+    [{ total_updates: { value: 50 }, lr: { value: 2 } }, ['c']],
+  );
+});
 test('bounded decimation preserves spikes, endpoints and order', async (t) => {
   const s = await storeTest(t),
     r = s.upsert({ name: 'r' });
