@@ -290,7 +290,7 @@
   "charts.tooltip.aggregate.min.one": "Minimum de {count} exécution",
   "charts.tooltip.aggregate.min.other": "Minimum de {count} exécutions",
   "charts.tooltip.axisValue": "{axis} {value}",
-  "charts.tooltip.bucketMean": "Moyenne de l'intervalle",
+  "charts.tooltip.bucketMean": "Moyenne du bac",
   "charts.tooltip.more": "+{count} de plus",
   "charts.tooltip.original": "Original",
   "charts.tooltip.smoothed": "Lissé",

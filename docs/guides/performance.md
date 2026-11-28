@@ -37,7 +37,8 @@ downsampling that reaches its limit shows the points drawn and the total.
 
 Each bucket keeps its first minimum and first maximum, and each series keeps its first
 and last point, so a single spike survives at every level. The server also sends each
-bucket's mean, which the browser uses for smoothing. Bucket widths are powers of two
+bucket's mean, which the browser uses for smoothing; how that affects the smoothed line is
+under [Host settings](../reference/panel-api.md#host-settings). Bucket widths are powers of two
 aligned to X = 0, so a finer level contains every point of a coarser one and a growing
 run changes only its last buckets.
 

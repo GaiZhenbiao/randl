@@ -141,6 +141,20 @@ for (const normalization of ['none', 'percent'])
       const data = s.chart({ ...request, pixels }),
         series = data.series[0];
       assert.ok(data.sampled, `${pixels} px is downsampled`);
+      const smoothed = smooth(smoothingSource(series, 'collection', 'ema', 0.95), 'ema', 0.95),
+        samples = smooth(series.values.collection, 'ema', 0.95);
+      // Shares of the total are bounded, so errors in them are measured in points.
+      const error = (value) =>
+        normalization === 'none' ? Math.abs(value / expected - 1) : Math.abs(value - expected);
+      assert.ok(
+        error(level(smoothed)) < (normalization === 'none' ? 0.03 : 0.5),
+        `${pixels} px: smoothed ${level(smoothed)} vs mean ${expected}`,
+      );
+      assert.ok(
+        level(samples) > (normalization === 'none' ? 1.25 * expected : expected + 1),
+        `${pixels} px samples are biased upward`,
+      );
+      assert.equal(smoothingSource(series, 'collection', 'none', 0), series.values.collection);
       const xs = series.means.collection.map(([x]) => x);
       assert.deepEqual(
         series.means.update.map(([x]) => x),
@@ -166,18 +180,6 @@ for (const normalization of ['none', 'percent'])
           );
       });
       assert.equal(start, rows.length, 'the means cover every record');
-      const smoothed = smooth(smoothingSource(series, 'collection', 'ema', 0.95), 'ema', 0.95),
-        samples = smooth(series.values.collection, 'ema', 0.95);
-      assert.ok(
-        Math.abs(level(smoothed) / expected - 1) < 0.03,
-        `${pixels} px: smoothed ${level(smoothed)} vs mean ${expected}`,
-      );
-      // Shares of the total are bounded, so their extrema bias the level by points, not a factor.
-      assert.ok(
-        level(samples) > (normalization === 'none' ? 1.25 * expected : expected + 1),
-        `${pixels} px samples are biased upward`,
-      );
-      assert.equal(smoothingSource(series, 'collection', 'none', 0), series.values.collection);
     }
   });
 

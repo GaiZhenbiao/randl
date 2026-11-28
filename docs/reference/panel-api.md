@@ -481,13 +481,18 @@ renderer's to apply; the built-in charts smooth in the browser.
 | `running`         | Centered window, in points                                 | 1–500, 10      |
 
 A point is one smoothed input of a series: a logged point, or one bucket mean when the
-response is downsampled. A point spacing is the series' X extent divided by its intervals,
-computed for each series, so another run in the panel never changes a run's smoothing while
-the panel is not downsampled. Downsampled, the X span a setting covers grows with the bucket
-width, which depends on the panel width, the resolution, the zoom range and the other runs in
-the panel. A zoomed response holds only the zoomed range, so smoothing near its edges uses no
-points outside it. Hover shows the unsmoothed values under **Original**, or under **Bucket
-mean** when the line is smoothed from bucket means.
+response is downsampled. A point spacing is the series' X extent in the response divided by
+its intervals, computed for each series, so another run in the panel never changes a run's
+smoothing while the panel is not downsampled. The smoothed line still depends on the view:
+
+- Downsampled, the X span a setting covers grows with the bucket width, which depends on the
+  panel width, the resolution, the zoom range and the other runs in the panel.
+- A zoomed response holds only the zoomed range. Smoothing near its edges uses no points
+  outside it, and zooming into a part logged more densely than the rest narrows the X span of
+  `twema` and `gaussian`.
+
+Hover shows the unsmoothed values under **Original**, or under **Bucket mean** when the line
+is smoothed from bucket means.
 
 `settings.defaults` may give `itemSize` (an integer, 80–960) a default for this plugin,
 used when no settings layer sets it. It is its only key.
@@ -677,8 +682,8 @@ them aligned within each history record:
   total is zero are omitted.
 - With computed metrics, the computed and plain series are aligned together.
 - A downsampled series keeps the same records for every component, and its `means` give
-  every component at the same X positions: each is the mean of the records after the previous
-  position up to its own.
+  every component at the same X positions. When X grows from record to record, each mean
+  covers the records after the previous position up to its own.
 
 A panel with one series gets ordinary history. A plugin with a `recordTransform` also
 supports **Runs shown → Focused run** (`maxRuns: "focused"`) when it has two or more
