@@ -3204,11 +3204,13 @@ export class Store {
               canonical(plan.allocation.host) === a.host,
           ),
         ),
+        // Only runs runningGpus can count: running ones, and stopped or crashed ones that
+        // reported within its five minutes, so the scan does not grow with every run ever ended.
         allRuns = this.db
           .prepare(
-            "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE deleted_at IS NULL AND state IN ('running','killed','crashed') AND json_extract(config,'$.lineage.value.compute') IS NOT NULL",
+            "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE deleted_at IS NULL AND (state='running' OR (state IN ('killed','crashed') AND heartbeat>?)) AND json_extract(config,'$.lineage.value.compute') IS NOT NULL",
           )
-          .all() as Row[],
+          .all(now - 300) as Row[],
         held = Store.runningGpus(allRuns, aliases, now),
         taken = new Set([
           ...[...active, ...otherActive]
