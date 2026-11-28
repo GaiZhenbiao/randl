@@ -290,6 +290,7 @@
   "charts.tooltip.aggregate.min.one": "{count} 個執行的最小值",
   "charts.tooltip.aggregate.min.other": "{count} 個執行的最小值",
   "charts.tooltip.axisValue": "{axis} {value}",
+  "charts.tooltip.bucketMean": "區間均值",
   "charts.tooltip.more": "還有 {count} 個項目",
   "charts.tooltip.original": "原始值",
   "charts.tooltip.smoothed": "平滑值",

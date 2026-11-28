@@ -365,18 +365,30 @@ export class Ledger {
       ...optional('allocation', previous?.allocation ?? null),
       ...optional('events', previous?.events?.length ? previous.events : null),
     };
-    // A caller may set planned or cancelled; setting planned releases a pending claim.
+    // A caller may set planned or cancelled; both release any active allocation, and cancelling
+    // (or returning an unstarted plan to planned) clears any pending claim.
+    const releaseAllocation = () => {
+      if ((record as Row).allocation && !(record as Row).allocation.released)
+        (record as Row).allocation = { ...(record as Row).allocation, released: now };
+    };
     if (args.status === 'planned' && previous?.claim && !previous.run) {
       delete (record as Row).claim;
+      releaseAllocation();
       (record as Row).events = [
         ...(previous.events ?? []),
         { at: now, status: 'planned', by: args.by ?? '', note: 'claim released' },
       ];
-    } else if (args.status !== undefined && args.status !== previous?.status)
-      (record as Row).events = [
-        ...(previous?.events ?? []),
-        { at: now, status: args.status, by: args.by ?? '' },
-      ];
+    } else {
+      if (args.status === 'cancelled') {
+        delete (record as Row).claim;
+        releaseAllocation();
+      } else if (args.status === 'planned') releaseAllocation();
+      if (args.status !== undefined && args.status !== previous?.status)
+        (record as Row).events = [
+          ...(previous?.events ?? []),
+          { at: now, status: args.status, by: args.by ?? '' },
+        ];
+    }
     if (old && JSON.stringify(record) === old.record)
       return { status: 'unchanged', plan: this.plan(old) };
     if (args.dryRun) return { status: old ? 'updated' : 'created', dryRun: true };

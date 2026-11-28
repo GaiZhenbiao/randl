@@ -290,6 +290,7 @@
   "charts.tooltip.aggregate.min.one": "Mínimo de {count} ejecución",
   "charts.tooltip.aggregate.min.other": "Mínimo de {count} ejecuciones",
   "charts.tooltip.axisValue": "{axis} {value}",
+  "charts.tooltip.bucketMean": "Media del intervalo",
   "charts.tooltip.more": "+{count} más",
   "charts.tooltip.original": "Original",
   "charts.tooltip.smoothed": "Suavizado",

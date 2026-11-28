@@ -290,6 +290,7 @@
   "charts.tooltip.aggregate.min.one": "Minimum of {count} run",
   "charts.tooltip.aggregate.min.other": "Minimum of {count} runs",
   "charts.tooltip.axisValue": "{axis} {value}",
+  "charts.tooltip.bucketMean": "Bucket mean",
   "charts.tooltip.more": "+{count} more",
   "charts.tooltip.original": "Original",
   "charts.tooltip.smoothed": "Smoothed",

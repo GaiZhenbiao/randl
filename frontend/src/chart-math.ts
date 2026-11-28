@@ -20,21 +20,24 @@ export function smoothingAmount(method: Smoothing, value?: number) {
     ? Math.min(max, Math.max(min, value))
     : fallback;
 }
-// One point spacing in X units for the X-aware methods: the X extent of a panel's series
-// divided by the most intervals any one series has. The densest series then has about one
-// spacing between points, and every series in the panel is smoothed over the same X span.
+// One point spacing in X units for the X-aware methods: each series' X extent divided by
+// its own interval count (and the median across series when several are passed), so one
+// series' length or time offset never distorts another's smoothing window.
 export function smoothingSpacing(series: Point[][]) {
-  let lo = Infinity,
-    hi = -Infinity,
-    count = 0;
+  const spacings: number[] = [];
   for (const points of series) {
+    if (points.length < 2) continue;
+    let lo = Infinity,
+      hi = -Infinity;
     for (const [x] of points) {
       if (x < lo) lo = x;
       if (x > hi) hi = x;
     }
-    count = Math.max(count, points.length);
+    if (hi > lo) spacings.push((hi - lo) / (points.length - 1));
   }
-  return hi > lo && count > 1 ? (hi - lo) / (count - 1) : 1;
+  if (!spacings.length) return 1;
+  spacings.sort((a, b) => a - b);
+  return spacings[Math.floor(spacings.length / 2)];
 }
 // The points a series' metric is smoothed from: its bucket means when the response was
 // downsampled, otherwise its points. Downsampled points are each bucket's minimum and

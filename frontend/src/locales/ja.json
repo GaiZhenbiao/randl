@@ -290,6 +290,7 @@
   "charts.tooltip.aggregate.min.one": "{count} 件の実行の最小値",
   "charts.tooltip.aggregate.min.other": "{count} 件の実行の最小値",
   "charts.tooltip.axisValue": "{axis} {value}",
+  "charts.tooltip.bucketMean": "区間平均",
   "charts.tooltip.more": "他 {count} 件",
   "charts.tooltip.original": "元の値",
   "charts.tooltip.smoothed": "スムージング後",

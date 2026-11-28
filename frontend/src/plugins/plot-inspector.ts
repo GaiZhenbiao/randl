@@ -18,6 +18,8 @@ export type InspectSeries = {
   runIds: string[];
   points: number[][];
   original?: number[][];
+  /** True when `original` holds downsampled bucket means rather than raw samples. */
+  originalMean?: boolean;
   /** Grouped series: bands rows [x, lower, upper, runs], giving the runs aggregated per X. */
   members?: number[][];
 };
@@ -342,7 +344,7 @@ export function plotInspector(
     dot.style.top = pixel[1] + 'px';
     dot.style.background = row.color;
   }
-  function valueTable(raw: boolean) {
+  function valueTable(raw: boolean, originalKey: MessageKey = 'charts.tooltip.original') {
     const table = document.createElement('div');
     table.className = 'plot-inspector-table';
     table.dataset.original = String(raw);
@@ -353,7 +355,7 @@ export function plotInspector(
       const smooth = document.createElement('span'),
         original = document.createElement('span');
       smooth.textContent = context!.translate('charts.tooltip.smoothed');
-      original.textContent = context!.translate('charts.tooltip.original');
+      original.textContent = context!.translate(originalKey);
       columns.append(smooth, original);
     }
     const body = document.createElement('div');
@@ -625,8 +627,12 @@ export function plotInspector(
     const heading = document.createElement('div');
     heading.className = 'plot-inspector-heading';
     heading.textContent = axisText(x);
-    const raw = shown.some((row) => row.originalValue !== undefined);
-    const { table, columns, body } = valueTable(raw);
+    const raw = shown.some((row) => row.originalValue !== undefined),
+      allMeans = raw && shown.every((row) => row.originalValue === undefined || row.originalMean);
+    const { table, columns, body } = valueTable(
+      raw,
+      allMeans ? 'charts.tooltip.bucketMean' : 'charts.tooltip.original',
+    );
     node.append(heading, table);
     for (const row of shown) {
       const line = document.createElement('div');
@@ -659,7 +665,9 @@ export function plotInspector(
       values.append(value);
       if (raw) {
         const original = document.createElement('span');
-        original.dataset.label = context.translate('charts.tooltip.original');
+        original.dataset.label = context.translate(
+          row.originalMean ? 'charts.tooltip.bucketMean' : 'charts.tooltip.original',
+        );
         original.textContent =
           row.originalValue === undefined ? '—' : formatValue(row.originalValue, row);
         values.append(original);

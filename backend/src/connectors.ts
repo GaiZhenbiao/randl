@@ -187,6 +187,7 @@ class Tunnel {
     this.set('connecting', null, null);
     this.remember();
     const output = (data: Buffer) => {
+      if (this.child !== child) return;
       const text = data.toString();
       this.note(text);
       if (/remote port forwarding failed|address already in use|cannot listen to port/i.test(text))
@@ -197,6 +198,7 @@ class Tunnel {
     child.stdout?.on('data', output);
     child.stderr?.on('data', output);
     child.on('error', (error) => {
+      if (this.child !== child) return;
       this.note(String(error));
       this.state.error = error.message;
       this.state.problem = 'ssh_exited';
@@ -236,9 +238,10 @@ class Tunnel {
   /** Asks the host whether the forward answers; restarts the tunnel after `failures` misses. */
   async check() {
     this.checkTimer = null;
-    if (!this.child || this.stopped) return;
+    const expectedChild = this.child;
+    if (!expectedChild || this.stopped) return;
     const result = await this.remoteCheck();
-    if (!this.child || this.stopped) return;
+    if (this.child !== expectedChild || this.stopped) return;
     this.state.last_check = now();
     if (result.ok) {
       this.state.last_ok = this.state.last_check;
@@ -249,22 +252,27 @@ class Tunnel {
       // The check could not run there (no curl): it says nothing about the tunnel.
       this.note(`The check could not run on the host: ${result.error}`);
       this.set(this.state.status === 'up' ? 'up' : 'connecting', 'check_unavailable', result.error);
-    } else if (!(await this.options.localCheck())) {
-      this.note('Check failed while this server did not answer locally; not counted.');
     } else {
-      this.state.failures++;
-      this.note(
-        `Check failed (${this.state.failures} of ${this.config.failures}): ${result.error}`,
-      );
-      this.set('failing', 'check_failed', result.error);
-      if (this.state.failures >= this.config.failures) {
-        this.note('Restarting the tunnel.');
-        this.state.restarts++;
-        await this.kill();
-        if (!this.stopped) this.start();
-        return;
+      const localOk = await this.options.localCheck();
+      if (this.child !== expectedChild || this.stopped) return;
+      if (!localOk) {
+        this.note('Check failed while this server did not answer locally; not counted.');
+      } else {
+        this.state.failures++;
+        this.note(
+          `Check failed (${this.state.failures} of ${this.config.failures}): ${result.error}`,
+        );
+        this.set('failing', 'check_failed', result.error);
+        if (this.state.failures >= this.config.failures) {
+          this.note('Restarting the tunnel.');
+          this.state.restarts++;
+          await this.kill();
+          if (!this.stopped) this.start();
+          return;
+        }
       }
     }
+    if (this.child !== expectedChild || this.stopped) return;
     this.schedule(this.options.checkInterval || this.config.check_seconds * 1000);
   }
   private remoteCheck(): Promise<{ ok: boolean; unavailable?: boolean; error: string }> {
@@ -279,7 +287,7 @@ class Tunnel {
       child.on('error', (failure) => (error += failure.message));
       child.on('close', (code, signal) => {
         clearTimeout(timer);
-        this.checking = null;
+        if (this.checking === child) this.checking = null;
         resolve({
           ok: code === 0,
           // The remote shell's codes for a command it cannot find or run.
@@ -295,13 +303,15 @@ class Tunnel {
     this.state.started = null;
     if (this.checkTimer) clearTimeout(this.checkTimer);
     this.checkTimer = null;
+    const checking = this.checking;
+    this.checking = null;
+    checking?.kill('SIGKILL');
     this.remember();
   }
   /** Stops the running ssh: SIGTERM, then SIGKILL after three seconds. */
   kill() {
     const child = this.child;
     this.detach();
-    this.checking?.kill('SIGKILL');
     if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
     return new Promise<void>((resolve) => {
       const force = setTimeout(() => child.kill('SIGKILL'), 3000);

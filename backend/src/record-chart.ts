@@ -195,20 +195,57 @@ export function alignedSample(points: number[][], budget: number) {
   }
   return indices.map((index) => points[index]);
 }
+type MeanBin = { x: number; ys: number[]; count: number };
+function compactMeanBins(bins: MeanBin[], buckets: number): MeanBin[] {
+  if (bins.length <= buckets) return bins;
+  const lo = bins[0].x,
+    hi = bins.at(-1)!.x,
+    scale = Math.max(Math.abs(lo), Math.abs(hi));
+  const position = (index: number) =>
+    lo === hi
+      ? index / (bins.length - 1)
+      : (bins[index].x / scale - lo / scale) / (hi / scale - lo / scale);
+  const out: MeanBin[] = [];
+  let current = -1;
+  for (let i = 0; i < bins.length; i++) {
+    const bin = bins[i],
+      bucket = Math.min(buckets - 1, Math.floor(position(i) * buckets));
+    if (bucket !== current) {
+      current = bucket;
+      out.push({ x: bin.x, ys: bin.ys.slice(), count: bin.count });
+      continue;
+    }
+    const acc = out[out.length - 1],
+      total = acc.count + bin.count,
+      weight = bin.count / total;
+    acc.x = bin.x;
+    for (let d = 0; d < acc.ys.length; d++) acc.ys[d] += weight * (bin.ys[d] - acc.ys[d]);
+    acc.count = total;
+  }
+  return out;
+}
 // Compact transformed records while scanning, keeping shared indices for every
 // component. At most twice the output-row budget is retained, even for custom X
 // that goes backwards or repeats. Validation/evaluation still visits every record.
+// Weighted bucket means are compacted alongside extrema so smoothed stacked/aligned
+// charts smooth bucket means rather than min/max spikes.
 export function alignedCollector(budget: number) {
   let points: number[][] = [],
+    bins: MeanBin[] = [],
     sampled = false,
     count = 0;
   return {
     add(point: number[]) {
       count++;
       points.push(point);
+      bins.push({ x: point[0], ys: point.slice(1), count: 1 });
       if (points.length >= 2 * budget) {
         points = alignedSample(
           points.sort((a, b) => a[0] - b[0]),
+          budget,
+        );
+        bins = compactMeanBins(
+          bins.sort((a, b) => a.x - b.x),
           budget,
         );
         sampled = true;
@@ -219,7 +256,20 @@ export function alignedCollector(budget: number) {
         points.sort((a, b) => a[0] - b[0]),
         budget,
       );
-      return { points: selected, count, sampled: sampled || selected.length < points.length };
+      const isSampled = sampled || selected.length < points.length;
+      if (!isSampled || !bins.length) return { points: selected, count, sampled: isSampled };
+      const dimensions = Math.max(1, bins[0].ys.length),
+        meanBuckets = Math.min(budget, Math.max(1, Math.floor((budget - 2) / (2 * dimensions)))),
+        compacted = compactMeanBins(
+          bins.sort((a, b) => a.x - b.x),
+          meanBuckets,
+        );
+      return {
+        points: selected,
+        means: compacted.map((bin) => [bin.x, ...bin.ys]),
+        count,
+        sampled: true,
+      };
     },
   };
 }
@@ -467,7 +517,8 @@ export function* recordChartJob(
   }
   const series = [];
   for (const id of ids) {
-    const values: Record<string, number[][] | Columns> = {};
+    const values: Record<string, number[][] | Columns> = {},
+      means: Record<string, number[][]> = {};
     for (const pass of passes) {
       const outputs = pass.outputs;
       // With `raw`, every point is kept, as columns; otherwise points are reduced to the
@@ -491,9 +542,16 @@ export function* recordChartJob(
       totalPoints += collected.count * outputs.length;
       outputs.forEach((metric, index) => {
         values[metric] = points.map((point) => [point[0], point[1 + index]]);
+        if (collected.means)
+          means[metric] = collected.means.map((point) => [point[0], point[1 + index]]);
       });
     }
-    series.push({ id, name: store.run(id)?.display_name || id, values });
+    series.push({
+      id,
+      name: store.run(id)?.display_name || id,
+      values,
+      ...(Object.keys(means).length ? { means } : {}),
+    });
     yield;
   }
   return {

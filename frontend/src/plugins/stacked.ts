@@ -13,7 +13,7 @@ import type { PanelContext } from '../types';
 export function stackedOption(ctx: PanelContext, percent: boolean) {
   const option = base(ctx),
     settings = ctx.panel.settings || {},
-    { method, amount, spacing } = smoothingFor(ctx);
+    { method, amount } = smoothingFor(ctx);
   const areaStyle = { opacity: 0.85 };
   const transform = ctx.data.recordTransform;
   if (
@@ -38,12 +38,14 @@ export function stackedOption(ctx: PanelContext, percent: boolean) {
     option.series = ctx.data.series.flatMap((series) =>
       metrics.map((metric, index) => {
         const raw = smoothingSource(series, metric, method, amount),
-          points = smooth(raw, method, amount, spacing),
+          fromMeans = method !== 'none' && amount > 0 && Boolean(series.means?.[metric]),
+          points = smooth(raw, method, amount),
           name = legendName(ctx, series, metric, true);
         return {
           name,
           randlLabel: single ? component(metric) : name,
           randlOriginal: method !== 'none' ? raw : undefined,
+          randlOriginalMean: fromMeans || undefined,
           randlMembers: series.bands?.[metric],
           randlPercent: percent,
           randlKey: series.id + ':' + metric,
@@ -66,7 +68,7 @@ export function stackedOption(ctx: PanelContext, percent: boolean) {
       series = ctx.data.series
         .map((item) => ({
           ...item,
-          points: smooth(smoothingSource(item, metric, method, amount), method, amount, spacing),
+          points: smooth(smoothingSource(item, metric, method, amount), method, amount),
         }))
         .filter((item) => item.points.length);
     if (percent && series.some((item) => item.points.some((point) => point[1] < 0)))
@@ -113,6 +115,8 @@ export function stackedOption(ctx: PanelContext, percent: boolean) {
       randlOriginal:
         originals &&
         steps.map((x, i) => [x, percent ? share(originals, index, i) : originals[index][i]]),
+      randlOriginalMean:
+        (method !== 'none' && amount > 0 && Boolean(item.means?.[metric])) || undefined,
       randlPercent: percent,
       randlKey: item.id + ':' + metric,
       randlMetric: metric,

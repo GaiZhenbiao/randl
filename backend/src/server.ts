@@ -1186,8 +1186,16 @@ export async function createServer(
       if (result !== undefined && /\bmutation\b/.test(body.query || '')) live.changedWorkspace();
       return { data };
     } catch (error) {
-      const details=errorFields(error as Error);
-      return {errors:[{message:details.message,...(details.code?{extensions:{code:details.code,params:details.params}}:{})}]};
+      const details = errorFields(error as Error);
+      if (details.statusCode === 503) throw error;
+      return {
+        errors: [
+          {
+            message: details.message,
+            ...(details.code ? { extensions: { code: details.code, params: details.params } } : {}),
+          },
+        ],
+      };
     }
   });
   app.post('/files/:entity/:project/:run/file_stream', async (req) => {

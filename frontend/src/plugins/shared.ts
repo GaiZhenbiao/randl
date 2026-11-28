@@ -9,7 +9,6 @@ import {
   type OutlierOptions,
   smooth,
   smoothingAmount,
-  smoothingSpacing,
   smoothingSource,
   type Point,
   type Smoothing,
@@ -172,26 +171,14 @@ export function base(ctx: PanelContext): any {
     ],
   };
 }
-// Settings arrive resolved through the workspace, section and panel cascade. The point
-// spacing for the X-aware methods comes from every series the panel plots.
+// Settings arrive resolved through the workspace, section and panel cascade. Each series
+// computes its own point spacing for the X-aware methods so one run's length never distorts
+// another's smoothing window.
 export function smoothingFor(ctx: PanelContext) {
   const settings = ctx.panel.settings || {},
     method = (settings.smoothingMethod || 'none') as Smoothing,
-    metrics = ctx.data.metrics?.length
-      ? ctx.data.metrics
-      : ctx.panel.metrics?.length
-        ? ctx.panel.metrics
-        : [ctx.panel.metric];
-  const amount = smoothingAmount(method, settings.smoothingValue);
-  return {
-    method,
-    amount,
-    spacing: smoothingSpacing(
-      ctx.data.series.flatMap((series) =>
-        metrics.map((metric) => smoothingSource(series, metric, method, amount)),
-      ),
-    ),
-  };
+    amount = smoothingAmount(method, settings.smoothingValue);
+  return { method, amount };
 }
 /** A hex colour moved toward another by `amount` (0 keeps it); other colours stay as they are. */
 export function mixColor(from: string, to: string, amount: number) {
@@ -231,7 +218,7 @@ export function originalStyle(count: number) {
 }
 export function lines(ctx: PanelContext, area = false): any[] {
   const settings = ctx.panel.settings || {},
-    { method, amount, spacing } = smoothingFor(ctx),
+    { method, amount } = smoothingFor(ctx),
     metrics = ctx.panel.metrics?.length ? ctx.panel.metrics : [ctx.panel.metric],
     original = originalStyle(ctx.data.series.length * metrics.length),
     background = ctx.dark ? '#161616' : '#ffffff';
@@ -239,10 +226,11 @@ export function lines(ctx: PanelContext, area = false): any[] {
   for (const series of ctx.data.series)
     for (const [metric, index] of metrics.map((m, i) => [m, i] as const)) {
       // The faint original trace keeps the sampled extrema, so spikes stay visible; the
-      // smoothed line and its hover "original" values come from the bucket means.
+      // smoothed line and its hover background values come from the bucket means when downsampled.
       const raw = series.values[metric] || [],
         source = smoothingSource(series, metric, method, amount),
-        points = smooth(source, method, amount, spacing),
+        fromMeans = method !== 'none' && amount > 0 && Boolean(series.means?.[metric]),
+        points = smooth(source, method, amount),
         name = legendName(ctx, series, metric, metrics.length > 1);
       // Original traces sit beneath every smoothed line (z) and recede as runs are added; a
       // hovered or focused run brings its own back.
@@ -307,6 +295,7 @@ export function lines(ctx: PanelContext, area = false): any[] {
       result.push({
         name,
         randlOriginal: method !== 'none' ? source : undefined,
+        randlOriginalMean: fromMeans || undefined,
         randlMembers: band,
         randlKey: series.id + ':' + metric,
         randlMetric: metric,
@@ -884,6 +873,11 @@ export function renderer(
           delete series.randlOriginal;
           return original;
         }),
+        originalMeans = (option.series || []).map((series: any) => {
+          const mean = series.randlOriginalMean;
+          delete series.randlOriginalMean;
+          return mean;
+        }),
         members = (option.series || []).map((series: any) => {
           const rows = series.randlMembers;
           delete series.randlMembers;
@@ -948,6 +942,7 @@ export function renderer(
           runIds: seriesRuns[index],
           points: series.data,
           original: originals[index],
+          originalMean: originalMeans[index],
           members: members[index],
         })),
         selectedLegend,

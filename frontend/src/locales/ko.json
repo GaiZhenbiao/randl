@@ -290,6 +290,7 @@
   "charts.tooltip.aggregate.min.one": "실행 {count}개의 최솟값",
   "charts.tooltip.aggregate.min.other": "실행 {count}개의 최솟값",
   "charts.tooltip.axisValue": "{axis} {value}",
+  "charts.tooltip.bucketMean": "구간 평균",
   "charts.tooltip.more": "외 {count}개",
   "charts.tooltip.original": "원본 값",
   "charts.tooltip.smoothed": "스무딩 값",

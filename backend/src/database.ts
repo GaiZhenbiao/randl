@@ -393,7 +393,7 @@ export class Store {
   /** The stored run for an edit of its history, or a not-found error. */
   private editableRun(id: string) {
     const row = this.db
-      .prepare('SELECT id,summary,metric_definitions FROM runs WHERE id=? AND deleted_at IS NULL')
+      .prepare('SELECT id,state,summary,metric_definitions FROM runs WHERE id=? AND deleted_at IS NULL')
       .get(id) as Row | undefined;
     const key = this.history.runKey(id);
     if (!row || key === undefined)
@@ -444,35 +444,55 @@ export class Store {
       const due = slicer();
       for (const line of this.history.lines(key, file)) {
         let record: Row | undefined;
+        let seenTarget: Map<string, string> | undefined;
         renames.forEach(({ from, to }, index) => {
           if (!line.content.includes(JSON.stringify(from))) return;
           record ??= JSON.parse(line.content) as Row;
           if (!Object.hasOwn(record, from)) return;
           records[index]++;
           if (Object.hasOwn(record, to)) both[index]++;
+          else if (from !== to) {
+            seenTarget ??= new Map();
+            const first = seenTarget.get(to);
+            if (first !== undefined && first !== from) both[index]++;
+            else seenTarget.set(to, from);
+          }
         });
         if (due()) yield;
       }
     }
+    const claimedTargets = new Set<string>(),
+      claimedSources = new Set<string>(),
+      targetSteps = new Map<string, Set<number>>();
     const plan = renames.map(({ from, to }, index): Row => {
       const fromId = this.history.metricId(from),
         toId = this.history.metricId(to),
-        points = fromId === undefined ? 0 : this.history.series(key, fromId).steps.length,
+        fromSteps = fromId === undefined ? null : this.history.series(key, fromId).steps,
+        points = fromSteps ? fromSteps.length : 0,
         counts = { records: records[index], points };
       if (from === to) return { from, to, status: 'refused', reason: 'same', ...counts };
-      const source = this.hasMetric(key, summary, from),
-        target = this.hasMetric(key, summary, to);
+      const source = !claimedSources.has(from) && this.hasMetric(key, summary, from),
+        target = this.hasMetric(key, summary, to) || claimedTargets.has(to);
       if (!source) return { from, to, status: target ? 'unchanged' : 'missing', ...counts };
-      if (!target) return { from, to, status: 'renamed', ...counts };
+      if (!target) {
+        claimedSources.add(from);
+        claimedTargets.add(to);
+        targetSteps.set(to, new Set(fromSteps ?? []));
+        return { from, to, status: 'renamed', ...counts };
+      }
       if (!args.merge) return { from, to, status: 'refused', reason: 'exists', ...counts };
-      const steps = toId === undefined ? new Set() : new Set(this.history.series(key, toId).steps);
+      let steps = targetSteps.get(to);
+      if (!steps) {
+        steps = toId === undefined ? new Set() : new Set(this.history.series(key, toId).steps);
+        targetSteps.set(to, steps);
+      }
       const overlap =
-        both[index] ||
-        (fromId !== undefined &&
-          this.history.series(key, fromId).steps.some((step) => steps.has(step)));
-      return overlap
-        ? { from, to, status: 'refused', reason: 'both', ...counts }
-        : { from, to, status: 'merged', ...counts };
+        both[index] || (fromSteps !== null && fromSteps.some((step) => steps.has(step)));
+      if (overlap) return { from, to, status: 'refused', reason: 'both', ...counts };
+      claimedSources.add(from);
+      claimedTargets.add(to);
+      if (fromSteps) for (const step of fromSteps) steps.add(step);
+      return { from, to, status: 'merged', ...counts };
     });
     if (args.dryRun) return { id: args.id, dryRun: true, renames: plan };
     const refused = plan.filter((item) => item.status === 'refused');
@@ -530,29 +550,54 @@ export class Store {
     offsets: number[],
     by: string,
   ): Row {
-    const { key } = this.editableRun(id),
-      fromId = this.history.metricId(from);
-    return this.db.transaction(() => {
+    const { key } = this.editableRun(id);
+    return this.history.transaction(() => {
       const fresh = this.editableRun(id).row,
         summary = JSON.parse(fresh.summary),
-        before = { [from]: summary[from], [to]: summary[to] };
+        before = { [from]: summary[from], [to]: summary[to] },
+        fromId = this.history.metricId(from),
+        existingToId = this.history.metricId(to);
+      const latestStep = (metricId: number | undefined): number | null => {
+        if (metricId === undefined) return null;
+        const pointHi = this.history.stats(key, metricId).hi,
+          mediaHi = (
+            this.db
+              .prepare('SELECT max(step) hi FROM media WHERE run=? AND metric=?')
+              .get(key, metricId) as Row
+          ).hi as number | null;
+        if (pointHi === null) return mediaHi;
+        if (mediaHi === null) return pointHi;
+        return Math.max(pointHi, mediaHi);
+      };
       if (Object.hasOwn(summary, from)) {
         const value = summary[from];
         delete summary[from];
         if (!Object.hasOwn(summary, to)) summary[to] = value;
+        else if (target) {
+          const fromHi = latestStep(fromId),
+            toHi = latestStep(existingToId);
+          if (fromHi !== null && (toHi === null || fromHi > toHi)) summary[to] = value;
+        }
       }
-      let moved: { points: number[]; media: number[] } | null = null;
+      let moved: { points: number[]; media: number[] } | null = target
+        ? { points: [], media: [] }
+        : null;
       const toId = this.history.ensureMetricId(to);
       if (fromId !== undefined) {
         if (target) {
           const points = this.history.takePoints(key, fromId);
           for (const point of points) this.history.pointPut(key, toId, point.step, point.value);
           const media = (
-            this.db.prepare('SELECT step FROM media WHERE run=? AND metric=?').all(key, fromId) as Row[]
+            this.db
+              .prepare(
+                'SELECT step FROM media WHERE run=? AND metric=? AND NOT EXISTS (SELECT 1 FROM media t WHERE t.run=media.run AND t.metric=? AND t.step=media.step)',
+              )
+              .all(key, fromId, toId) as Row[]
           ).map((item) => item.step as number);
           this.db
             .prepare('UPDATE OR IGNORE media SET metric=? WHERE run=? AND metric=?')
             .run(toId, key, fromId);
+          this.db.prepare('DELETE FROM media WHERE run=? AND metric=?').run(key, fromId);
           this.db.prepare('DELETE FROM run_metrics WHERE run=? AND metric=?').run(key, fromId);
           this.history.catalogAdd(key, toId);
           this.history.finishWrites(key);
@@ -586,7 +631,7 @@ export class Store {
         ).lastInsertRowid;
       this.historyEdited(id, true);
       return { undo: Number(undo) };
-    })();
+    });
   }
   /** Reverses one logged rename (`run_metrics_rename_undo`); repeating it changes nothing. */
   *metricsRenameUndo(args: Row): Generator<void, Row> {
@@ -611,7 +656,7 @@ export class Store {
       yield* this.history.rewriteLines(key, file, (content, offset) =>
         renamed(offset) ? renameKey(content, record.target, record.source) : undefined,
       );
-    return this.db.transaction(() => {
+    return this.history.transaction(() => {
       const fresh = this.editableRun(record.run).row,
         summary = JSON.parse(fresh.summary),
         before = JSON.parse(record.summary);
@@ -623,7 +668,10 @@ export class Store {
       if (targetId !== undefined) {
         if (!record.merged) this.history.relabelPoints(key, targetId, sourceId);
         else {
-          const moved = JSON.parse(record.steps) as { points: number[]; media: number[] },
+          const moved = (JSON.parse(record.steps) ?? { points: [], media: [] }) as {
+              points: number[];
+              media: number[];
+            },
             points = new Set(moved.points);
           for (const point of this.history.takePoints(key, targetId))
             this.history.pointPut(key, points.has(point.step) ? sourceId : targetId, point.step, point.value);
@@ -655,7 +703,7 @@ export class Store {
         from: record.target,
         to: record.source,
       };
-    })();
+    });
   }
   /**
    * Writes numeric values into a stored run's history (`run_history_write`), such as audit
@@ -677,7 +725,7 @@ export class Store {
       pick?: 'first' | 'last';
       values: Record<string, number>;
     };
-    const { key } = this.editableRun(args.id),
+    const { row: runRow, key } = this.editableRun(args.id),
       file = this.history.ensureFileId('wandb-history.jsonl'),
       rows = args.rows as Wanted[];
     const byStep = new Map<number, number[]>(),
@@ -708,8 +756,9 @@ export class Store {
       last = line.offset;
       let record: Row | undefined;
       const parse = () => (record ??= JSON.parse(line.content) as Row);
-      const stepText = /"_step":(-?[\d.eE+]+)/.exec(line.content);
-      if (stepText) steps.add(Number(stepText[1]));
+      const stepText = /"_step":(-?[\d.eE+-]+)/.exec(line.content);
+      const stepNum = stepText ? Number(stepText[1]) : undefined;
+      if (stepNum !== undefined) steps.add(stepNum);
       single.forEach((field, index) => {
         if (!field || !line.content.includes(field.probe)) return;
         const value = parse()[field.name],
@@ -721,9 +770,8 @@ export class Store {
         if (value > field.value && (!side.above || value < side.above.value))
           side.above = { value, step };
       });
-      const step = /"_step":(-?[\d.eE+]+)/.exec(line.content);
-      for (const index of step ? (byStep.get(Number(step[1])) ?? []) : [])
-        if (parse()._step === Number(step![1]) && !hits[index].length)
+      for (const index of stepNum !== undefined ? (byStep.get(stepNum) ?? []) : [])
+        if (parse()._step === stepNum && !hits[index].length)
           hits[index].push({ offset: line.offset, record: parse() });
       rows.forEach((row, index) => {
         if (
@@ -759,7 +807,17 @@ export class Store {
       }
       if (!found.length) {
         const step = row.step ?? inferStep(single[index]?.value, near[index]);
-        if (step === undefined || (row.match && taken.has(step))) {
+        if (runRow.state === 'running') {
+          results.push({
+            row: index,
+            status: 'refused',
+            reason: 'running',
+            matches: 0,
+            ...(step === undefined ? {} : { step }),
+          });
+          continue;
+        }
+        if (step === undefined || taken.has(step)) {
           results.push({
             row: index,
             status: 'refused',
@@ -811,8 +869,18 @@ export class Store {
       );
     const edits = new Map([...edited].map(([offset, record]) => [offset, JSON.stringify(record)]));
     if (edits.size) yield* this.history.rewriteLines(key, file, (_, offset) => edits.get(offset));
-    return this.db.transaction(() => {
+    return this.history.transaction(() => {
+      const fresh = this.editableRun(args.id).row;
+      const addedCount = results.filter((result) => result.status === 'added').length;
+      if (fresh.state === 'running' && addedCount)
+        throw managementError(
+          'HISTORY_ROWS_REFUSED',
+          'Cannot append history rows while the run is running.',
+          { refused: addedCount },
+          409,
+        );
       let newKeys = false;
+      const writtenLatest = new Map<string, { metric: number; step: number; value: number }>();
       const write = (step: number, values: Record<string, number>, stored?: Row) => {
         for (const [name, value] of Object.entries(values)) {
           if (stored?.[name] === value) continue;
@@ -820,6 +888,8 @@ export class Store {
           if (!this.hasMetric(key, {}, name)) newKeys = true;
           this.history.pointPut(key, metric, step, value);
           this.history.catalogAdd(key, metric);
+          const prev = writtenLatest.get(name);
+          if (!prev || step >= prev.step) writtenLatest.set(name, { metric, step, value });
         }
       };
       for (const [index, row] of rows.entries()) {
@@ -838,13 +908,27 @@ export class Store {
       this.history.finishWrites(key);
       const changed = results.some((result) => result.status !== 'unchanged');
       if (changed) {
-        this.db
-          .prepare('UPDATE runs SET history_count=max(history_count,?) WHERE id=?')
-          .run(last + 1, args.id);
+        const summary = JSON.parse(fresh.summary || '{}') as Row;
+        let summaryChanged = false;
+        for (const [name, { metric, step, value }] of writtenLatest) {
+          const hi = this.history.stats(key, metric).hi;
+          if ((hi === null || step >= hi) && (!Object.hasOwn(summary, name) || summary[name] !== value)) {
+            summary[name] = value;
+            summaryChanged = true;
+          }
+        }
+        if (summaryChanged)
+          this.db
+            .prepare('UPDATE runs SET summary=?,history_count=max(history_count,?) WHERE id=?')
+            .run(JSON.stringify(summary), last + 1, args.id);
+        else
+          this.db
+            .prepare('UPDATE runs SET history_count=max(history_count,?) WHERE id=?')
+            .run(last + 1, args.id);
         this.historyEdited(args.id, newKeys);
       } else this.history.resetCaches();
       return { id: args.id, changed, rows: results };
-    })();
+    });
   }
   private presentRun(row:Row|undefined,now=Date.now()/1000){
     if(row&&row.state==='running'&&row.snapshot_at==null){row.runtime+=Math.max(0,now-(row.runtime_at??now));row.runtime_at=now;}else if(row&&!row.runtime_reported&&row.runtime===0)row.runtime=null;
@@ -1140,6 +1224,13 @@ export class Store {
         : '');
     return (this.db.prepare(sql).all(...params) as Row[]).map((r) => r.id);
   }
+  private latestStoredStep(runKey: number, summary: Row): number | null {
+    const fromHistory = this.history.stats(runKey, '_step').hi,
+      fromSummary = summaryStep(summary);
+    if (fromHistory === null) return fromSummary;
+    if (fromSummary === null) return fromHistory;
+    return Math.max(fromHistory, fromSummary);
+  }
   upsert(v: Row) {
     const entity = v.entity || 'local',
       project = v.project || 'uncategorized',
@@ -1155,26 +1246,26 @@ export class Store {
     this.history.transaction(() => {
       // As in W&B, a run's color index comes from a per-project counter at creation, so
       // later, deleted and restored runs never recolor others.
-      this.db
-        .prepare(
-          "INSERT OR IGNORE INTO runs(id,entity,project,name,display_name,state,created,updated,started,heartbeat,runtime_at,color_index) SELECT ?,?,?,?,?,'running',?,?,?,?,?,coalesce(max(color_index)+1,0) FROM runs WHERE entity=? AND project=?",
-        )
-        .run(
-          id,
-          entity,
-          project,
-          name,
-          v.displayName || name,
-          now,
-          now,
-          now,
-          now,
-          now,
-          entity,
-          project,
-        );
-      this.db.prepare("UPDATE runs SET stop_requested=0 WHERE id=? AND state='killed'").run(id);
-      this.history.ensureRunKey(id);
+      const inserted =
+        this.db
+          .prepare(
+            "INSERT OR IGNORE INTO runs(id,entity,project,name,display_name,state,created,updated,started,heartbeat,runtime_at,color_index) SELECT ?,?,?,?,?,'running',?,?,?,?,?,coalesce(max(color_index)+1,0) FROM runs WHERE entity=? AND project=?",
+          )
+          .run(
+            id,
+            entity,
+            project,
+            name,
+            v.displayName || name,
+            now,
+            now,
+            now,
+            now,
+            now,
+            entity,
+            project,
+          ).changes === 1;
+      const runKey = this.history.ensureRunKey(id);
       const fields: Row = {
         displayName: 'display_name',
         config: 'config',
@@ -1191,8 +1282,50 @@ export class Store {
         username: 'username',
       };
       let previous = this.run(id)!;
+      const prevSummary = JSON.parse(previous.summary || '{}') as Row,
+        prevConfig = JSON.parse(previous.config || '{}') as Row,
+        prevTags = JSON.parse(previous.tags || '[]') as string[],
+        prevHistory = Math.max(
+          previous.history_count ?? 0,
+          this.history.lineCount(runKey, 'wandb-history.jsonl'),
+        ),
+        prevStep = this.latestStoredStep(runKey, prevSummary);
+      const inSummary = v.summaryMetrics != null ? parseJsonField(v.summaryMetrics) : undefined,
+        inConfig = v.config != null ? parseJsonField(v.config) : undefined,
+        inTags = v.tags != null ? parseJsonField(v.tags) : undefined,
+        inStep = summaryStep(inSummary);
+      // An older offline sync must not clobber a run that already has newer history/steps.
+      const staleSummary = !inserted && inStep !== null && prevStep !== null && inStep < prevStep;
+      const staleConfig =
+        !inserted &&
+        prevHistory > 0 &&
+        inConfig != null &&
+        typeof inConfig === 'object' &&
+        !Array.isArray(inConfig) &&
+        isStaleConfig(prevConfig, inConfig as Row);
+      if (staleSummary || staleConfig) {
+        this.db
+          .prepare('INSERT OR IGNORE INTO projects(id,name,created) VALUES(?,?,?)')
+          .run(`${entity}/${project}`, project, now);
+        return;
+      }
+      this.db.prepare("UPDATE runs SET stop_requested=0 WHERE id=? AND state='killed'").run(id);
       if (previous.snapshot_at != null) previous = this.resumeSnapshot(id, now);
+      // A run marked stopped (killed) keeps that state when its SDK, or a re-sync, later
+      // reports it finished, failed or crashed; resuming it still runs it again.
+      const keepStopped =
+        previous.state === 'killed' && ['finished', 'failed', 'crashed'].includes(v.state);
+      // A live run with stored history cannot be flipped to ended by an upsert that lacks a
+      // current/newer summary step (e.g. a stale offline sync closing out an earlier session).
+      const keepRunning =
+        !inserted &&
+        previous.state === 'running' &&
+        ['finished', 'failed', 'crashed'].includes(v.state) &&
+        prevHistory > 0 &&
+        inStep === null;
+      const skipState = keepStopped || keepRunning;
       if (
+        !skipState &&
         previous.state === 'running' &&
         ['finished', 'failed', 'killed', 'crashed'].includes(v.state)
       )
@@ -1207,21 +1340,44 @@ export class Store {
             'UPDATE runs SET runtime_at=?,finished=NULL,exit_code=NULL,stop_requested=0,state_reason=NULL,state_by=NULL,state_at=NULL WHERE id=?',
           )
           .run(now, id);
-      // A run marked stopped (killed) keeps that state when its SDK, or a re-sync, later
-      // reports it finished, failed or crashed; resuming it still runs it again.
-      const keepStopped =
-        previous.state === 'killed' && ['finished', 'failed', 'crashed'].includes(v.state);
+      let wroteConfig = false,
+        wroteSummary = false;
       for (const [key, column] of Object.entries(fields))
-        if (v[key] != null && !(key === 'state' && keepStopped)) {
+        if (v[key] != null && !(key === 'state' && skipState)) {
           let value = v[key];
-          if (['config', 'summaryMetrics', 'tags'].includes(key))
-            value =
-              typeof value === 'string'
-                ? JSON.stringify(parseLoggedJSON(value))
-                : JSON.stringify(value);
+          if (key === 'config') {
+            const parsed =
+              !inserted &&
+              prevHistory > 0 &&
+              inConfig &&
+              typeof inConfig === 'object' &&
+              !Array.isArray(inConfig)
+                ? mergeExistingConfig(prevConfig, inConfig as Row)
+                : inConfig;
+            value = JSON.stringify(parsed);
+            wroteConfig = true;
+          } else if (key === 'summaryMetrics') {
+            if (
+              !inserted &&
+              prevStep !== null &&
+              inStep === null &&
+              inSummary &&
+              typeof inSummary === 'object' &&
+              !Object.keys(inSummary).length
+            )
+              continue;
+            value = JSON.stringify(inSummary);
+            wroteSummary = true;
+          } else if (key === 'tags') {
+            const nextTags =
+              !inserted && prevHistory > 0 && prevTags.length && Array.isArray(inTags)
+                ? [...new Set([...prevTags, ...inTags])]
+                : inTags;
+            value = JSON.stringify(nextTags);
+          }
           this.db.prepare(`UPDATE runs SET ${column}=? WHERE id=?`).run(value, id);
         }
-      if (v.config !== undefined) {
+      if (wroteConfig) {
         const after = this.run(id)!,
           config = JSON.parse(after.config),
           internal = config._wandb?.value ?? config._wandb,
@@ -1240,7 +1396,7 @@ export class Store {
             )
             .run(definitions, id);
       }
-      if (v.summaryMetrics !== undefined) {
+      if (wroteSummary) {
         const summary = JSON.parse(this.run(id)!.summary),
           raw = summary._wandb?.runtime ?? summary._runtime;
         if (raw !== undefined) this.foldRuntime(id, [{ raw, at: now }], now);
@@ -1268,10 +1424,28 @@ export class Store {
       const marked = before.state === 'killed' && before.state_at != null;
       let revived = false;
       const runKey = this.history.ensureRunKey(id);
-      for (const [file, item] of Object.entries(payload.files || {}) as [string, Row][]) {
+      const prevHistory = Math.max(
+          before.history_count ?? 0,
+          this.history.lineCount(runKey, 'wandb-history.jsonl'),
+        ),
+        prevSummary = JSON.parse(before.summary || '{}') as Row,
+        beforeStep = this.latestStoredStep(runKey, prevSummary);
+      let hasHistoryFile = false,
+        maxHistoryEnd = -1,
+        wroteHistory = false,
+        staleSummary = false;
+      // Process wandb-summary.json after history rows in the same batch so offset checks see them.
+      const files = (Object.entries(payload.files || {}) as [string, Row][]).sort(([a], [b]) =>
+        a === 'wandb-summary.json' ? 1 : b === 'wandb-summary.json' ? -1 : 0,
+      );
+      for (const [file, item] of files) {
         const fileKey = this.history.ensureFileId(file);
         if (!Array.isArray(item.content) || !Number.isSafeInteger(item.offset) || item.offset < 0 || item.content.length > Number.MAX_SAFE_INTEGER-item.offset+1)
           throw Error('Invalid file stream offset or content');
+        if (file === 'wandb-history.jsonl') {
+          hasHistoryFile = true;
+          maxHistoryEnd = Math.max(maxHistoryEnd, item.offset + item.content.length);
+        }
         for (const [index, originalLine] of item.content.entries()) {
           const line =
             ['wandb-history.jsonl', 'wandb-events.jsonl', 'wandb-summary.json'].includes(file) &&
@@ -1280,6 +1454,18 @@ export class Store {
               : originalLine;
           if (typeof line !== 'string') throw Error('Stream rows must be strings');
           const position = item.offset + index;
+          if (file === 'wandb-summary.json') {
+            const summary = JSON.parse(line),
+              inStep = summaryStep(summary),
+              historyStale = hasHistoryFile && !wroteHistory && maxHistoryEnd < prevHistory;
+            if (
+              (inStep !== null && beforeStep !== null && inStep < beforeStep) ||
+              (inStep === null && historyStale)
+            ) {
+              staleSummary = true;
+              continue;
+            }
+          }
           const previous = this.history.lineGet(runKey, fileKey, position);
           if (previous === line) continue;
           if (previous !== undefined && file === 'wandb-history.jsonl')
@@ -1298,6 +1484,7 @@ export class Store {
             )
               revived = true;
             if (!system) {
+              wroteHistory = true;
               resumed = before.state !== 'running' && !marked;
               if (row._runtime !== undefined)
                 reports.push({
@@ -1334,7 +1521,9 @@ export class Store {
           }
         }
       }
-      if (before.state === 'crashed' && !payload.complete) {
+      const staleHistory = hasHistoryFile && !wroteHistory && maxHistoryEnd < prevHistory,
+        stale = staleSummary || staleHistory;
+      if (before.state === 'crashed' && !payload.complete && !stale) {
         resumed = true;
         changed = true;
         this.db.prepare("UPDATE runs SET state='running',revision=revision+1 WHERE id=?").run(id);
@@ -1351,7 +1540,7 @@ export class Store {
           )
           .run(before.runtime ?? 0, now, now, id);
       this.foldRuntime(id, reports, now);
-      if (payload.complete) {
+      if (payload.complete && !stale) {
         const current = this.run(id)!;
         this.db
           .prepare(
@@ -2535,7 +2724,7 @@ export class Store {
     const [entity, name] = String(project).split('/');
     const runs = this.db
       .prepare(
-        "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.plan') plan,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL",
+        "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.plan') plan,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL ORDER BY created ASC, id ASC",
       )
       .all(entity, name) as Row[];
     const byId = new Map(runs.map((run) => [run.id, run])),
@@ -2573,12 +2762,17 @@ export class Store {
       } else if (status === 'started' && !claim) status = 'planned';
       // Done or stopped through a run it no longer binds to: waiting again.
       else if (status === 'done' || status === 'stopped') status = 'planned';
-      // Its GPUs are released once its run has ended, or its claim lapsed or was released.
+      // Its GPUs are released once its run has ended, or its claim lapsed or was released;
+      // a revived run running its plan again holds its allocation again.
       let allocation = record.allocation ?? null;
       if (allocation && !allocation.released && (status !== 'started' || !claim) && !run)
         allocation = { ...allocation, released: now };
       else if (allocation && !allocation.released && run && ['done', 'stopped'].includes(status))
         allocation = { ...allocation, released: now };
+      else if (allocation && allocation.released && run && status === 'started') {
+        allocation = { ...allocation };
+        delete allocation.released;
+      }
       const changed =
         status !== plan.status ||
         (run?.id ?? null) !== (plan.run ?? null) ||
@@ -2990,12 +3184,35 @@ export class Store {
           allocation: mine.allocation,
           claim: mine.claim,
         };
-      // Busy whatever the agent reports: GPUs a running run logs in its compute block (runs
-      // started before allocations, or by hand) and those an active allocation holds.
-      const held = Store.runningGpus(runs, this.hosts.aliases()),
+      // Busy whatever the agent reports: GPUs a running run of any project logs in its compute
+      // block (runs started before allocations, or by hand) and those any project's active
+      // allocation holds on this host.
+      const aliases = this.hosts.aliases(),
+        canonical = (host: string) => aliases.get(host) ?? host,
+        otherProjects = this.db
+          .prepare(
+            "SELECT DISTINCT project FROM planned_runs WHERE project!=? AND json_extract(record,'$.allocation.host') IS NOT NULL AND json_extract(record,'$.allocation.released') IS NULL",
+          )
+          .pluck()
+          .all(a.project) as string[],
+        otherActive = otherProjects.flatMap((project) =>
+          this.syncPlans(project, now).plans.filter(
+            (plan) =>
+              plan.status === 'started' &&
+              plan.allocation &&
+              !plan.allocation.released &&
+              canonical(plan.allocation.host) === a.host,
+          ),
+        ),
+        allRuns = this.db
+          .prepare(
+            "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE deleted_at IS NULL AND state IN ('running','killed','crashed') AND json_extract(config,'$.lineage.value.compute') IS NOT NULL",
+          )
+          .all() as Row[],
+        held = Store.runningGpus(allRuns, aliases, now),
         taken = new Set([
-          ...active
-            .filter((plan) => plan.allocation.host === a.host)
+          ...[...active, ...otherActive]
+            .filter((plan) => canonical(plan.allocation.host) === a.host)
             .flatMap((plan) => plan.allocation.gpus as number[]),
           ...onHost.filter((gpu) => held.has(a.host + '/' + gpu.gpu)).map((gpu) => gpu.gpu),
         ]);
@@ -4381,4 +4598,79 @@ function sqliteCompare(a: any, b: any): number {
       ? a - b
       : Buffer.compare(Buffer.from(String(a)), Buffer.from(String(b))))
   );
+}
+function parseJsonField(value: unknown): any {
+  return typeof value === 'string' ? parseLoggedJSON(value) : value;
+}
+function summaryStep(summary: unknown): number | null {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return null;
+  const step = (summary as Row)._step;
+  return typeof step === 'number' && Number.isFinite(step) ? step : null;
+}
+function unwrapConfig(entry: unknown): unknown {
+  return entry && typeof entry === 'object' && 'value' in (entry as Row)
+    ? (entry as Row).value
+    : entry;
+}
+function findNumericKey(value: unknown, key: string): number | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const obj = value as Row;
+  if (Object.hasOwn(obj, key)) {
+    const raw = unwrapConfig(obj[key]);
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.startsWith('_')) continue;
+    const found = findNumericKey(unwrapConfig(v), key);
+    if (found !== null) return found;
+  }
+  return null;
+}
+function lineageSegments(config: Row): number {
+  const lineage = unwrapConfig(config.lineage),
+    segments =
+      lineage && typeof lineage === 'object' ? (lineage as Row).compute?.segments : undefined;
+  return Array.isArray(segments) ? segments.length : 0;
+}
+function isStaleConfig(prev: Row, incoming: Row): boolean {
+  const prevUpdates = findNumericKey(prev, 'total_updates'),
+    inUpdates = findNumericKey(incoming, 'total_updates');
+  if (prevUpdates !== null && inUpdates !== null && inUpdates < prevUpdates) return true;
+  const prevSegs = lineageSegments(prev),
+    inSegs = lineageSegments(incoming);
+  if (prevSegs > inSegs && inSegs > 0) return true;
+  return false;
+}
+function mergeExistingConfig(prev: Row, incoming: Row): Row {
+  const merged: Row = { ...prev };
+  for (const [key, entry] of Object.entries(incoming)) {
+    if (key === 'lineage' && prev.lineage) {
+      const prevVal = unwrapConfig(prev.lineage),
+        inVal = unwrapConfig(entry);
+      if (
+        prevVal &&
+        typeof prevVal === 'object' &&
+        !Array.isArray(prevVal) &&
+        inVal &&
+        typeof inVal === 'object' &&
+        !Array.isArray(inVal)
+      ) {
+        const nextLineage: Row = { ...prevVal, ...inVal },
+          prevSegs = (prevVal as Row).compute?.segments,
+          inSegs = (inVal as Row).compute?.segments;
+        if (
+          Array.isArray(prevSegs) &&
+          (!Array.isArray(inSegs) || inSegs.length < prevSegs.length)
+        )
+          nextLineage.compute = (prevVal as Row).compute;
+        merged.lineage =
+          entry && typeof entry === 'object' && 'value' in (entry as Row)
+            ? { ...(prev.lineage as Row), ...(entry as Row), value: nextLineage }
+            : nextLineage;
+        continue;
+      }
+    }
+    merged[key] = entry;
+  }
+  return merged;
 }
