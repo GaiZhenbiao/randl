@@ -286,7 +286,8 @@ if (args.includes('-N')) {
   }
   process.on('SIGTERM', () => process.exit(0));
   setInterval(() => {}, 1000);
-} else process.exit({ ok: 0, nocurl: 127 }[mode.check] ?? 7);
+} else if (mode.check === 'slow') setTimeout(() => process.exit(7), 1500);
+else process.exit({ ok: 0, nocurl: 127 }[mode.check] ?? 7);
 `,
   );
   await chmod(path, 0o755);
@@ -452,6 +453,45 @@ test('connectors: on a server with an API key, a 401 counts as an answer; a host
   // The local check reaches this server although it answers 401, so failures count.
   await ssh.mode({ tunnel: 'run', check: 'fail' });
   await until(async () => (await state()).restarts > 0, 'a counted restart');
+});
+
+test('connectors: a check still running when its ssh exits says nothing about the next ssh', async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'randl-fake-ssh-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const ssh = await fakeSsh(scratch);
+  const { server, call } = await fixture(t, {
+    connectors: {
+      ssh: ssh.path,
+      firstCheck: 50,
+      checkInterval: 100,
+      backoffMin: 100,
+      localCheck: async () => true,
+    },
+  });
+  await listen(server);
+  await call('host_save', { host: 'gpu-a' });
+  await call('connector_save', { host: 'gpu-a', destination: 'node-a', failures: 1 });
+  const state = async () => (await call('connector_list')).connectors[0].state;
+  const checks = async () => (await ssh.calls()).filter((item) => !item.args.includes('-N'));
+  const first = await until(async () => {
+    const value = await state();
+    return value.status === 'up' && value;
+  }, 'up');
+  // A slow check is under way when the ssh dies (as in an outage).
+  await ssh.mode({ tunnel: 'run', check: 'slow' });
+  const before = (await checks()).length;
+  await until(async () => (await checks()).length > before, 'a slow check to start');
+  process.kill(first.pid, 'SIGKILL');
+  await ssh.mode({ tunnel: 'run', check: 'ok' });
+  const second = await until(async () => {
+    const value = await state();
+    return value.status === 'up' && value.pid && value.pid !== first.pid && value;
+  }, 'the next ssh to come up');
+  // The slow check has ended by now; its failure was the first ssh's, so the next one stays.
+  await new Promise((resolve) => setTimeout(resolve, 1800));
+  const after = await state();
+  assert.deepEqual([after.status, after.pid, after.restarts], ['up', second.pid, second.restarts]);
+  assert.ok(!after.log.some((line) => /Check failed/.test(line.text)), JSON.stringify(after.log));
 });
 
 test(
