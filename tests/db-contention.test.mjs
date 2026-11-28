@@ -109,5 +109,21 @@ test('database contention is a retryable 503 with Retry-After, never a 4xx', asy
     assert.equal(response.statusCode, 503);
     assert.equal(response.headers['retry-after'], '1');
   }
+  // The SDK's GraphQL requests too, including the worker queue's own limit: an errors body
+  // with HTTP 200 is not retried.
+  for (const error of [busy, Object.assign(Error('Database busy; retry shortly'), { statusCode: 503 })]) {
+    server.db.call = (method, ...args) =>
+      method === 'upsert' ? Promise.reject(error) : call(method, ...args);
+    const upsert = await server.app.inject({
+      method: 'POST',
+      url: '/graphql',
+      payload: {
+        query: 'mutation UpsertBucket { upsertBucket(input: $input) { bucket { id } } }',
+        variables: { entity: 'e', project: 'p', name: 'r' },
+      },
+    });
+    assert.equal(upsert.statusCode, 503, upsert.body);
+    assert.equal(upsert.headers['retry-after'], '1');
+  }
   server.db.call = call;
 });

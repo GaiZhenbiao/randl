@@ -706,6 +706,74 @@ test('a run marked stopped keeps the mark when a finished upload or an old row a
   assert.deepEqual([after.state, after.state_reason], ['killed', 'Superseded']);
 });
 
+test('a plan whose run was taken as crashed and then reports again holds its GPUs again', async (t) => {
+  const { server, call, launch, plan } = await fixture(t);
+  await call('plan_save', { project: 'e/p', id: 'long', queue: 1, resources: { gpus: 2, hosts: ['k'] } });
+  await call('plan_save', { project: 'e/p', id: 'next', queue: 2, resources: { gpus: 2, hosts: ['k'] } });
+  const claimed = await call('plan_claim', { project: 'e/p', host: 'k', free_gpus: [4, 5, 6, 7], by: 'agent' });
+  assert.deepEqual([claimed.plan.id, claimed.gpu_ids], ['long', [4, 5]]);
+  // Its run logs the plan but no compute block, so only the allocation holds 4 and 5.
+  const run = await launch('r-long', 'long');
+  const row = (step) => JSON.stringify({ _step: step, _timestamp: Date.now() / 1000, x: step });
+  await server.db.call('ingest', run.id, {
+    files: { 'wandb-history.jsonl': { offset: 0, content: [row(0)] } },
+  });
+  // The server stops hearing from it (an outage) and takes it as crashed: the GPUs are let go.
+  await server.db.call('staleRuns', Date.now() / 1000 + 3600, 60);
+  const crashed = await plan('long');
+  assert.equal(crashed.status, 'stopped');
+  assert.ok(crashed.allocation.released > 0);
+  // It reports again: running its plan, it holds its allocation again.
+  await server.db.call('ingest', run.id, {
+    files: { 'wandb-history.jsonl': { offset: 1, content: [row(1)] } },
+  });
+  const revived = await plan('long');
+  assert.deepEqual([revived.status, revived.allocation.released], ['started', undefined]);
+  const next = await call('plan_claim', {
+    project: 'e/p',
+    host: 'k',
+    free_gpus: [4, 5, 6, 7],
+    by: 'agent',
+    dryRun: true,
+  });
+  assert.deepEqual([next.plan.id, next.gpu_ids], ['next', [6, 7]]);
+});
+
+test("a claim leaves the GPUs other projects' plans and running runs hold on the host", async (t) => {
+  const { server, call } = await fixture(t);
+  // Project q registers the same host's GPUs.
+  await server.db.call('upsert', { entity: 'e', project: 'q', name: 'seed', state: 'finished' });
+  await call('gpus_save', { project: 'e/q', host: 'k', gpus: [4, 5, 6, 7], memory_gb: 48 });
+  await call('plan_save', { project: 'e/q', id: 'theirs', resources: { gpus: 2, hosts: ['k'] } });
+  const theirs = await call('plan_claim', { project: 'e/q', host: 'k', free_gpus: [4, 5, 6, 7], by: 'q-agent' });
+  assert.deepEqual(theirs.gpu_ids, [4, 5]);
+  // And a run of q started by hand logs GPU 6.
+  await server.db.call('upsert', {
+    entity: 'e',
+    project: 'q',
+    name: 'by-hand',
+    config: {
+      lineage: {
+        value: {
+          compute: {
+            host: 'k',
+            segments: [{ host: 'k', gpu_ids: [6], gpu_count: 1, from_update: 0, to_update: null }],
+          },
+        },
+      },
+    },
+  });
+  await call('plan_save', { project: 'e/p', id: 'ours', resources: { gpus: 1, hosts: ['k'] } });
+  const ours = await call('plan_claim', {
+    project: 'e/p',
+    host: 'k',
+    free_gpus: [4, 5, 6, 7],
+    by: 'p-agent',
+    dryRun: true,
+  });
+  assert.deepEqual([ours.plan.id, ours.gpu_ids], ['ours', [7]]);
+});
+
 test('a plan queued after a plan on another host starts once that plan starts, in the claims and the timeline', async (t) => {
   const { call } = await fixture(t);
   await call('plan_save', {
