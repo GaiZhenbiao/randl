@@ -847,13 +847,25 @@ export class Store {
         results.push({ row: index, status: 'refused', reason: 'conflict', step, conflicts });
         continue;
       }
-      const added = Object.keys(row.values).filter((name) => !Object.hasOwn(record, name)).length;
-      if (!added && !conflicts.length) {
+      const added = Object.keys(row.values).filter((name) => !Object.hasOwn(record, name)).length,
+        // Values the record holds without their point, as a write that failed after rewriting
+        // its records leaves them: the points are written again, so a repeat repairs it.
+        repaired = Object.entries(row.values).filter(
+          ([name, value]) => record[name] === value && !this.pointHolds(key, name, step, value),
+        ).length;
+      if (!added && !conflicts.length && !repaired) {
         results.push({ row: index, status: 'unchanged', step });
         continue;
       }
       edited.set(offset, { ...record, ...row.values });
-      results.push({ row: index, status: 'merged', step, keys: added, replaced: conflicts.length });
+      results.push({
+        row: index,
+        status: 'merged',
+        step,
+        keys: added,
+        replaced: conflicts.length,
+        ...(repaired ? { repaired } : {}),
+      });
     }
     const refused = results.filter((result) => result.status === 'refused');
     if (args.dryRun) return { id: args.id, dryRun: true, changed: false, rows: results };
@@ -883,7 +895,7 @@ export class Store {
       const writtenLatest = new Map<string, { metric: number; step: number; value: number }>();
       const write = (step: number, values: Record<string, number>, stored?: Row) => {
         for (const [name, value] of Object.entries(values)) {
-          if (stored?.[name] === value) continue;
+          if (stored?.[name] === value && this.pointHolds(key, name, step, value)) continue;
           const metric = this.history.ensureMetricId(name);
           if (!this.hasMetric(key, {}, name)) newKeys = true;
           this.history.pointPut(key, metric, step, value);
@@ -929,6 +941,13 @@ export class Store {
       } else this.history.resetCaches();
       return { id: args.id, changed, rows: results };
     });
+  }
+  /** Whether a run's stored point of a metric at a step has this value. */
+  private pointHolds(key: number, name: string, step: number, value: number) {
+    const metric = this.history.metricId(name);
+    if (metric === undefined) return false;
+    const { steps, values } = this.history.series(key, metric, { lo: step, hi: step });
+    return Array.from(steps).some((at, index) => at === step && values[index] === value);
   }
   private presentRun(row:Row|undefined,now=Date.now()/1000){
     if(row&&row.state==='running'&&row.snapshot_at==null){row.runtime+=Math.max(0,now-(row.runtime_at??now));row.runtime_at=now;}else if(row&&!row.runtime_reported&&row.runtime===0)row.runtime=null;
@@ -1430,6 +1449,18 @@ export class Store {
         ),
         prevSummary = JSON.parse(before.summary || '{}') as Row,
         beforeStep = this.latestStoredStep(runKey, prevSummary);
+      // History rows of an earlier session uploaded late, as `wandb sync` of its directory
+      // appends them after a resumed session's: every row's _step is below the run's latest
+      // step. They are stored, but neither run the run again nor end it.
+      const historyRows = payload.files?.['wandb-history.jsonl']?.content,
+        late =
+          beforeStep !== null &&
+          Array.isArray(historyRows) &&
+          historyRows.length > 0 &&
+          historyRows.every((text: unknown) => {
+            const step = typeof text === 'string' ? /"_step":(-?[\d.eE+-]+)/.exec(text) : null;
+            return step !== null && Number(step[1]) < beforeStep;
+          });
       let hasHistoryFile = false,
         maxHistoryEnd = -1,
         wroteHistory = false,
@@ -1458,9 +1489,11 @@ export class Store {
             const summary = JSON.parse(line),
               inStep = summaryStep(summary),
               historyStale = hasHistoryFile && !wroteHistory && maxHistoryEnd < prevHistory;
+            // A summary without a step (a session's first, before it logs) would replace the
+            // summary of a run that has history; one with an earlier step is a late upload's.
             if (
               (inStep !== null && beforeStep !== null && inStep < beforeStep) ||
-              (inStep === null && historyStale)
+              (inStep === null && (historyStale || beforeStep !== null))
             ) {
               staleSummary = true;
               continue;
@@ -1485,7 +1518,7 @@ export class Store {
               revived = true;
             if (!system) {
               wroteHistory = true;
-              resumed = before.state !== 'running' && !marked;
+              resumed = before.state !== 'running' && !marked && !late;
               if (row._runtime !== undefined)
                 reports.push({
                   raw: row._runtime,
@@ -1510,7 +1543,7 @@ export class Store {
                 .prepare(
                   "UPDATE runs SET history_count=max(history_count,?),revision=revision+1,state=CASE WHEN ? THEN state ELSE 'running' END WHERE id=?",
                 )
-                .run(position + 1, marked ? 1 : 0, id);
+                .run(position + 1, marked || late ? 1 : 0, id);
           } else if (file === 'wandb-summary.json') {
             const summary = JSON.parse(line);
             if ((summary._wandb?.runtime ?? summary._runtime) !== undefined)
@@ -1522,7 +1555,7 @@ export class Store {
         }
       }
       const staleHistory = hasHistoryFile && !wroteHistory && maxHistoryEnd < prevHistory,
-        stale = staleSummary || staleHistory;
+        stale = staleSummary || staleHistory || late;
       if (before.state === 'crashed' && !payload.complete && !stale) {
         resumed = true;
         changed = true;

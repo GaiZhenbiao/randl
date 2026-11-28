@@ -706,6 +706,39 @@ test('a run marked stopped keeps the mark when a finished upload or an old row a
   assert.deepEqual([after.state, after.state_reason], ['killed', 'Superseded']);
 });
 
+// A defect of the stale-upload rules in Store.upsert, kept as todo until those rules are
+// settled: it passes without them.
+test(
+  'a resume plan binds to its run when the resumed config lowers total_updates',
+  { todo: 'the stale-config rule drops the resumed upsert, lineage.plan included' },
+  async (t) => {
+    const { server, call, plan } = await fixture(t);
+    const run = await server.db.call('upsert', {
+      entity: 'e',
+      project: 'p',
+      name: 'longer',
+      config: { rl: { value: { total_updates: 1000 } } },
+    });
+    await server.db.call('ingest', run.id, {
+      files: { 'wandb-history.jsonl': { offset: 0, content: [JSON.stringify({ _step: 0, x: 1 })] } },
+      complete: true,
+    });
+    await call('plan_save', { project: 'e/p', id: 'shorter', resources: { gpus: 1 }, resume_run: run.id });
+    await call('plan_claim', { project: 'e/p', host: 'k', free_gpus: [4], by: 'agent' });
+    // The trainer resumes the run with a shorter schedule and logs the plan's id.
+    await server.db.call('upsert', {
+      entity: 'e',
+      project: 'p',
+      name: 'longer',
+      config: { rl: { value: { total_updates: 500 } }, lineage: { value: { plan: 'shorter' } } },
+    });
+    await server.db.call('ingest', run.id, {
+      files: { 'wandb-history.jsonl': { offset: 1, content: [JSON.stringify({ _step: 1, x: 2 })] } },
+    });
+    assert.deepEqual([(await plan('shorter')).status, (await plan('shorter')).run], ['started', run.id]);
+  },
+);
+
 test('a plan whose run was taken as crashed and then reports again holds its GPUs again', async (t) => {
   const { server, call, launch, plan } = await fixture(t);
   await call('plan_save', { project: 'e/p', id: 'long', queue: 1, resources: { gpus: 2, hosts: ['k'] } });

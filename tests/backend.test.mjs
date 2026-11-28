@@ -45,7 +45,7 @@ test('history retries, persistence, conflict rollback, finish and resume', async
   ]);
 });
 // A run that resumed after an outage, with its earlier session's unsent rows uploaded late
-// (as `wandb sync` replays a run directory from line 0).
+// by a client that replays it from line 0 (`wandb sync` itself continues at the line count).
 async function resumedAfterOutage(t) {
   const s = await storeTest(t),
     id = 'e/p/r',
@@ -100,15 +100,54 @@ test('a late upload of an earlier session keeps the newer config, tags, summary 
     ['running', ['a', 'b'], 200, 14],
   );
   assert.deepEqual(steps(), [0, 1, 2, 3, 4, 10, 11, 12, 13, 14]);
-  // Rows sent after the stored lines are history like any other, at their own steps.
+  // Rows sent after the stored lines are stored at their own steps, on lines the resumed
+  // session would stream next: while it still runs, its next request then conflicts.
   s.ingest(id, {
     files: { 'wandb-history.jsonl': { offset: 10, content: [5, 6, 7, 8, 9].map(line) } },
   });
   assert.deepEqual(steps(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   assert.equal(JSON.parse(s.run(id).summary)._step, 14);
+  assert.throws(
+    () => s.ingest(id, { files: { 'wandb-history.jsonl': { offset: 10, content: [line(15)] } } }),
+    /Conflicting history replay/,
+  );
 });
-// Defects of the stale-upload rules, kept as todo until the rules are settled (see the
-// branch's review notes): each passes before those rules.
+test('wandb sync of an earlier offline session appends its rows and leaves the finished run as it was', async (t) => {
+  // The requests SDK 0.30.0 sends: the online session first, then `wandb sync` of the offline
+  // directory, which resumes at the stored line count.
+  const s = await storeTest(t),
+    id = 'e/p/r',
+    line = (step) => JSON.stringify({ _step: step, loss: step }),
+    summary = (value) => ({ offset: 0, content: [JSON.stringify(value)] });
+  s.upsert({ entity: 'e', project: 'p', name: 'r', config: { total_updates: { value: 15 } }, tags: ['online'] });
+  s.ingest(id, {
+    files: {
+      'wandb-history.jsonl': { offset: 0, content: [10, 11, 12, 13, 14].map(line) },
+      'wandb-summary.json': summary({ _step: 14, loss: 14 }),
+    },
+    complete: true,
+  });
+  s.upsert({ entity: 'e', project: 'p', name: 'r', config: { total_updates: { value: 5 } }, tags: ['offline'] });
+  s.ingest(id, { files: { 'wandb-summary.json': summary({ _runtime: 0 }) } });
+  s.ingest(id, {
+    files: {
+      'wandb-history.jsonl': { offset: 5, content: [0, 1, 2, 3, 4].map(line) },
+      'wandb-summary.json': summary({ _step: 4, loss: 4 }),
+    },
+    complete: true,
+  });
+  const run = s.run(id);
+  assert.deepEqual(
+    [run.state, run.history_count, JSON.parse(run.summary), JSON.parse(run.tags)],
+    ['finished', 10, { _step: 14, loss: 14 }, ['online']],
+  );
+  assert.deepEqual(
+    Array.from(s.history.series(s.history.runKey(id), 'loss').steps),
+    [0, 1, 2, 3, 4, 10, 11, 12, 13, 14],
+  );
+});
+// A defect of the stale-upload rules in Store.upsert, kept as todo until those rules are
+// settled: it passes without them.
 test(
   'a resume that lowers total_updates or drops a tag replaces config and tags',
   { todo: 'the stale-config and tag-union rules drop this resume' },

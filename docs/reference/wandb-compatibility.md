@@ -40,15 +40,20 @@ operations are not implied by `wandb.init()` and `wandb.log()` working.
   history offset. A run marked stopped that resumes and logs new history runs again.
 - **Duplicate uploads.** The file stream keeps offsets, so retried SDK requests do not add
   duplicate history; a conflicting replay fails instead of replacing data.
-- **Late uploads of an earlier session.** When a resumed run's earlier session uploads late
-  (`wandb sync` of its directory after an outage), its rows at lines the resumed session holds
-  are a conflicting replay, so that request is refused as a whole; rows at later lines are
-  stored at their own steps. Once a run has history, an upsert or summary whose `_step` is below
-  the run's latest step changes nothing, and so does an upsert whose config has a lower
-  `total_updates` or fewer `lineage.compute` segments than the stored one. Otherwise an upsert
-  merges its config keys into the stored config and adds its tags to the stored ones, removing
-  neither, and ends a running run only with a summary `_step`. Values such an upload could not
-  deliver are written by step with [`run_history_write`](tools.md#run_history_write).
+- **Late uploads of an earlier session.** `wandb sync` of a session's directory, after the run
+  resumed in another session (as after an outage), continues at the run's stored line count, so
+  the earlier session's rows are appended and stored at their own steps. A batch whose rows all
+  lie below the run's latest step neither runs the run again nor ends it, and once a run has
+  history a summary with an earlier `_step` or none changes nothing. While the newer session
+  still runs, the appended rows take the lines it streams next and its next request fails as a
+  conflicting replay, so sync only after it has stopped. A request that sends lines the run
+  already holds with other content is refused as a whole. Once a run has history, an upsert
+  whose summary `_step` is below the run's latest step changes nothing, and so does an upsert
+  whose config has a lower `total_updates` or fewer `lineage.compute` segments than the stored
+  one. Otherwise an upsert merges its config keys into the stored config and adds its tags to
+  the stored ones, removing neither, and ends a running run only with a summary `_step`. Single
+  values are written by step with [`run_history_write`](tools.md#run_history_write), which adds
+  records only once the run has stopped.
 
 ## Runtime
 

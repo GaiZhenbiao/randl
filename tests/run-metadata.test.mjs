@@ -585,9 +585,9 @@ test('pick chooses among records that logged the same update, by step', async (t
   assert.equal(records().find((row) => row._step === 30)[audit], undefined);
 });
 
-test('a history write that fails leaves no metric name or point behind', async (t) => {
+test('a history write that fails leaves no metric name or point behind, and a repeat repairs its records', async (t) => {
   const rows = history(600, (step) => ({ _step: step, loss: step }));
-  const { store, id, series } = await historyFixture(t, rows);
+  const { store, id, records, series } = await historyFixture(t, rows);
   const job = store.historyWrite({
     id,
     rows: [
@@ -611,6 +611,19 @@ test('a history write that fails leaves no metric name or point behind', async (
   });
   assert.deepEqual(series('fresh'), [[601, 1]]);
   assert.deepEqual(series('audit'), []);
+  // The records were rewritten block by block before the failure, so step 3's record holds
+  // the value without its point; the same write again repairs the point.
+  assert.equal(records().find((row) => row._step === 3).audit, 42);
+  const again = drain(store.historyWrite({ id, rows: [{ step: 3, values: { audit: 42 } }] }));
+  assert.deepEqual(
+    again.rows.map(({ status, repaired }) => [status, repaired]),
+    [['merged', 1]],
+  );
+  assert.deepEqual(series('audit'), [[3, 42]]);
+  assert.equal(
+    drain(store.historyWrite({ id, rows: [{ step: 3, values: { audit: 42 } }] })).rows[0].status,
+    'unchanged',
+  );
 });
 
 test('several keys renamed to one new key merge only when asked, without overlapping blocks', async (t) => {
