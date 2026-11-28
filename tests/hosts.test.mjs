@@ -492,6 +492,8 @@ test('connectors: a check still running when its ssh exits says nothing about th
   const after = await state();
   assert.deepEqual([after.status, after.pid, after.restarts], ['up', second.pid, second.restarts]);
   assert.ok(!after.log.some((line) => /Check failed/.test(line.text)), JSON.stringify(after.log));
+  // Its ssh and checks stop before the fake ssh's directory is removed.
+  await server.app.close();
 });
 
 test(
