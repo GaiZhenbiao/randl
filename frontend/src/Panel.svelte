@@ -20,6 +20,7 @@
   } from './chart-loader';
   import panelLimits from '../../backend/src/panel-limits.json';
   import { mountPlugin } from './plugins/registry';
+  import { ExtensionHost, installedPlugins, type Site } from './extensions/host';
   import { runFocus, settledFocus, setHoveredRuns, plotCursor, type RunFocus } from './hover';
   import { scheduleLinked, cancelLinked } from './linked-frame';
   import { schedulePanel, cancelPanel } from './panel-frame';
@@ -270,6 +271,32 @@
     draggedSize = undefined;
   });
   let gridState = $state({ count: 0, size: 0, mounted: 0, exportable: false });
+  // Panel extensions (docs/reference/panel-extensions.md): the renderer's host follows the
+  // panel's settings and data, and the `panel` point lays the plot area out with the slots and
+  // overlays of the extensions on for this panel.
+  let extensionHost = $state.raw<ExtensionHost | undefined>();
+  let plotArea: HTMLDivElement;
+  $effect(() => {
+    extensionHost?.update({
+      settings: plotSettings,
+      panel: { id: panel.id, plugin: panel.plugin, title: panel.title },
+      chart: displayedData ?? null,
+      dark,
+      locale: $locale,
+      translate: $t,
+    });
+  });
+  let panelPoint = $derived(
+    !!extensionHost && $installedPlugins && extensionHost.api.has('panel'),
+  );
+  $effect(() => {
+    const host = extensionHost;
+    if (!host || !panelPoint) return;
+    let site: Site | undefined = untrack(() =>
+      host.mount('panel', { container: plotArea, content: plot, use: 'panel' }),
+    );
+    return () => site?.destroy();
+  });
   // Export PNG applies when the plugin's renderers export images; a grid composes its cells'.
   let exportable = $derived(
     renderer instanceof CellGrid ? gridState.exportable : !!renderer?.exportImage,
@@ -640,11 +667,19 @@
       return;
     }
     renderError = '';
+    // Each mounted renderer has its panel's extension host (docs/reference/panel-extensions.md);
+    // choices made in the panel are saved at its layer, or kept in the page when read-only.
+    const host = new ExtensionHost(
+      current.id,
+      untrack(() => readonly) ? undefined : (settings) => onsettings?.(settings),
+    );
+    extensionHost = host;
     if (cellMode) {
       const grid = new CellGrid(
         plot,
         {
           plugin: current,
+          extensions: host.api,
           // Panels are keyed by ID; the panel object itself is new on every parent update.
           panelId: untrack(() => panel.id),
           onRange: (next) => (range = next),
@@ -668,6 +703,8 @@
       renderer = grid;
       return () => {
         grid.destroy();
+        host.destroy();
+        if (extensionHost === host) extensionHost = undefined;
         if (!readonly) setHoveredRuns(panel.id, []);
         if (renderer === grid) renderer = undefined;
       };
@@ -690,6 +727,7 @@
         else if ($plotCursor?.source === panel.id) plotCursor.set(null);
       },
       (target) => onopen?.(target),
+      host.api,
     )
       .then((value) => {
         owned = value;
@@ -702,6 +740,8 @@
     return () => {
       stopped = true;
       owned?.destroy();
+      host.destroy();
+      if (extensionHost === host) extensionHost = undefined;
       if (!readonly) setHoveredRuns(panel.id, []);
       if (renderer === owned) renderer = undefined;
     };
@@ -1258,7 +1298,7 @@
     onkeydown={plotKey}
     use:watchShownRun
   >
-    <div class="chart-canvas" bind:this={plot}></div>
+    <div class="chart-area" bind:this={plotArea}><div class="chart-canvas" bind:this={plot}></div></div>
     {#if cellToolbar || mediaToolbar}<div class="cell-toolbar">
         <span class="cell-count"
           >{cellToolbar

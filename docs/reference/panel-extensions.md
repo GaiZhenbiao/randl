@@ -1,0 +1,245 @@
+# Panel extensions
+
+A panel extension adds content to panels without changing them: it draws over a panel's
+content and fills slots beside it. Every panel can be extended, built-in and custom alike. A
+run's media can carry companion data that names the extension that displays it, so a producer
+reports only raw data, and the extension, which is installed and updated on its own, decides
+how it looks. Viewers turn each extension on or off per panel, move its slot, and set its
+options in the panel's settings.
+
+An extension is a [panel plugin](panel-api.md) of a second kind: the same folder layout,
+installation, revisions, updates, catalogs, option descriptors and trust rule. The
+[frame-marks example](../../examples/extensions/frame-marks/) uses every part of this page.
+
+## Manifest
+
+```json
+{
+  "id": "frame-marks",
+  "kind": "extension",
+  "name": "Frame marks",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "extension.js",
+  "extends": [
+    { "panels": ["image", "video"], "point": "media.item" },
+    { "panels": ["*"], "point": "panel" }
+  ],
+  "formats": [1],
+  "slot": { "edge": "bottom", "size": 0.25 },
+  "settings": { "options": [] },
+  "locales": { "en": "locales/en.json" }
+}
+```
+
+| Field      | Rule                                                                                                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`     | `extension`. Panels have `panel`, the default.                                                                                                                                                                   |
+| `extends`  | Required. 1–16 targets `{panels, point}`: `panels` lists panel plugin IDs, built-in or installed, or `"*"` for every panel; `point` names an [extension point](#extension-points).                               |
+| `formats`  | Optional. 1–32 distinct positive integers: the companion data formats the extension reads. Without it, the extension shows only where viewers turn it on.                                                        |
+| `slot`     | Optional. `{edge, size}`: the edge (`top`, `bottom`, `left`, `right`) of the slot the extension fills, and its size as a share of the content's height (top, bottom) or width (left, right), above 0, at most 4. |
+| `peek`     | Optional. `false` keeps the extension out of Coverflow's neighbouring items.                                                                                                                                     |
+| `settings` | `options` only, with the descriptors of [Option descriptors](panel-api.md#option-descriptors). An extension has no `common` capabilities.                                                                        |
+
+An extension has no `dataKind`, `metricTypes`, `metricSelection`, `renderer`,
+`recordTransform` or `extensionPoints`, and a panel has no `extends`, `formats`, `slot` or
+`peek`; the install refuses either. Extensions never appear in the panel type list or in
+automatic panels, and `panel_add` and `panel_update` refuse an extension as a panel's plugin
+with `PLUGIN_NOT_PANEL`. `plugins_list` reports each plugin's `kind`.
+
+## Module
+
+The entry module exports `extend`, called once for each place the extension shows: each item
+of a panel for an item point, and each panel for the `panel` point.
+
+```js
+export function extend({ point, element, slot, apiVersion }) {
+  return {
+    update(context) {}, // the item's data, options, geometry, theme and language
+    time(media) {}, // optional: {time, playing, rate} of a video item
+    resize() {},
+    destroy() {},
+  };
+}
+```
+
+| Argument     | Meaning                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `point`      | The extension point.                                                                                              |
+| `element`    | A layer over the content, `position: absolute` over its box. Pointer events pass through it to the content below. |
+| `slot`       | The element of the extension's slot beside the content, or `null` without a `slot` in the manifest.               |
+| `apiVersion` | `1`.                                                                                                              |
+
+`update(context)` is called when the extension mounts, and again when its data, options,
+the panel's settings, the theme, the language or the layout change:
+
+| Property                                  | Meaning                                                                                                                                                        |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `point`                                   | The extension point.                                                                                                                                           |
+| `use`                                     | `panel`, `tile` (a grid item), `stage` (Coverflow's current item and Quick Look) or `peek` (a Coverflow neighbour).                                            |
+| `item`                                    | For item points, the item: `run`, `runName`, `metric`, `step`, `path`, `sha256`, and the logged `width` and `height` when known. `null` at the `panel` point.  |
+| `data`                                    | The extension's `data` from the item's companion data, or `null` when the item has none for it.                                                                |
+| `chart`                                   | At the `panel` point, the panel's data response ([Data shapes](panel-api.md#data-shapes)); otherwise `null`.                                                   |
+| `panel`                                   | `{id, plugin, title}`.                                                                                                                                         |
+| `options`                                 | The extension's options, resolved through the workspace, section and panel layers and defaulted.                                                               |
+| `geometry`                                | `{width, height, picture, devicePixelRatio}`: the layer's size in CSS pixels, and `picture`, the box the content's picture fills inside it after letterboxing. |
+| `dark`, `locale`, `translate`, `localize` | As in a panel's [update context](panel-api.md#update-context); `localize` reads the extension's catalogs.                                                      |
+
+`time(media)` is called on every frame a video presents while it plays (its
+`requestVideoFrameCallback` media time), and after seeks, pauses and playback rate changes.
+`time` is in seconds of media time; the extension maps it to its own frames, usually
+`floor(time * fps)`. A video item that is not playing has time 0. Keep `time` cheap: it runs on
+every frame.
+
+`resize()` is called when the layer's size changes; `update` follows with the new `geometry`.
+`destroy()` releases what the extension made; the host then removes `element` and `slot`.
+An exception in any method is caught, and named in the item's extensions menu where the item has
+one; the content and other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
+`devicePixelRatio` keeps strokes sharp.
+
+## Extension points
+
+| Point                | Where                                       | Defined by                                         |
+| -------------------- | ------------------------------------------- | -------------------------------------------------- |
+| `panel`              | A panel's plot area, for every panel        | The host                                           |
+| `media.item`         | Each file of an image, video or audio panel | The built-in media panels, through the API below   |
+| `<plugin id>.<name>` | Whatever a custom panel mounts there        | A panel plugin listing `name` in `extensionPoints` |
+
+At the `panel` point the extension draws over the panel's plot area and its slot takes room
+from it; in a grid or Coverflow of chart cells it covers the whole cell area. The panel's
+renderer is resized to what the slots leave.
+
+`media.item` places each file in its tile, with the slots of the extensions on there around it,
+in every layout:
+
+- **Grid**: a tile's height includes its slots, so the grid sizes every tile before mounting it.
+  Extensions mount with their tiles and unmount when the grid releases them; a playing tile
+  that moves to another cell keeps them.
+- **Coverflow and Quick Look**: the current item's extensions are live (`use: 'stage'`). The
+  neighbours, under 3D transforms, get instances with `use: 'peek'` at time 0, unless the
+  manifest says `peek: false`.
+- **Videos**: the item's media time drives `time`. While extensions show over a video it has
+  no browser full-screen button (`controlsList="nofullscreen"`, which browsers without that
+  list ignore), because the browser's full screen shows the bare video element; the panel's
+  full screen and Quick Look show both.
+- **Images**: `geometry.picture` follows the image's own size, letterboxed or, with the image
+  panel's **Fill** option in the grid, covering the box and cropped; there is no `time`.
+
+### A custom panel's own points
+
+A panel lists its points in its manifest, `"extensionPoints": ["row"]`, and mounts them through
+the `extensions` argument of `create`:
+
+```js
+export function create({ element, extensions }) {
+  // For each item the panel shows: a container it lays out, and the panel's own content in it.
+  const site = extensions.mount('my-panel.row', { container, content, item: { run: id } });
+  // site.control: an extensions menu button, when asked for with controls: true
+  // site.setPicture(width, height, fit): the content's picture size and object-fit
+  // site.time({time, playing, rate}): a time-based item's media time
+  // site.destroy()
+  return {
+    update() {},
+    resize() {},
+    destroy() {
+      site.destroy();
+    },
+  };
+}
+```
+
+| `extensions.`                      | Meaning                                                                                                                                                                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `has(point)`                       | Whether any enabled extension targets this panel at the point.                                                                                                                                                                                                           |
+| `aspect(point, aspect, declared?)` | The aspect of content of `aspect` together with the slots of the extensions on at an item, for sizing items before mounting them. `declared` maps extension IDs to formats, as a companion announces them.                                                               |
+| `mount(point, options)`            | Mounts a site. `options`: `container` (laid out by the site), `content` (the panel's own element inside it), `item`, `companion` (an announced companion with its `url`), `use`, `controls`, and `onActive(active)`, called when extensions start or stop showing there. |
+| `onChange(callback)`               | Calls back when the panel's extension choices or placements change, as items' sizes may; returns the function that stops it.                                                                                                                                             |
+
+The site places `content` and the slots inside `container`, which should have a size of its own
+and `position: relative`. `mount` takes `media.item` and the panel's own points; the `panel`
+point belongs to the host. The built-in media panels use this same API for `media.item`.
+
+## Showing, hiding and placing
+
+Whether an extension shows at an item:
+
+| The item's data                                         | Panel setting `extensions[id]` | Shows                                                  |
+| ------------------------------------------------------- | ------------------------------ | ------------------------------------------------------ |
+| declares it, in a format it reads                       | absent or `true`               | yes, with its data                                     |
+| declares it                                             | `false`                        | no                                                     |
+| declares it; not installed, disabled, or another format | absent or `true`               | no; the item's menu names the extension and the format |
+| does not declare it                                     | `true`                         | yes, with `data: null`                                 |
+| does not declare it                                     | absent or `false`              | no                                                     |
+
+Two host settings hold the viewer's choices, in plot settings at the workspace, section and
+panel layers like every [host setting](panel-api.md#host-settings):
+
+```json
+"extensions": { "frame-marks": true },
+"extensionPlacement": { "frame-marks": "right" }
+```
+
+- `extensions`: extension ID to `true` (on, also without data) or `false` (off).
+- `extensionPlacement`: extension ID to the edge its slot takes instead of the manifest's.
+- Extension options: `options[<extension id>][<key>]`, checked against the extension's
+  descriptors on every view write like a panel's options.
+
+The panel editor's **Display** tab lists each extension that applies to the panel: **Show**
+(when the data asks for it, always, never), **Slot position**, and its options; section and
+workspace settings list the extensions of their panels. Each media item whose data asks for an
+extension, or that shows one, has an extensions button on its caption line, outside the file: a
+switch per extension, which sets the panel's choice for all its items, and the notices of the
+extensions it cannot show. In a read-only dashboard the switches last until the page is left.
+
+## Companion data
+
+A media file can have one companion data file: the media path with its extension replaced by
+`.randl.json` (`media/videos/clip_30_ab12.mp4` → `media/videos/clip_30_ab12.randl.json`).
+Each file of a logged list has its own.
+
+```json
+{
+  "schema": "randl.companion",
+  "version": 1,
+  "extensions": {
+    "frame-marks": { "format": 1, "data": { "fps": 30, "values": [0.1, 0.2] } }
+  }
+}
+```
+
+- `extensions` maps extension IDs (the plugin ID pattern) to `{format, data}`: `format` is a
+  positive integer naming the data's format, and `data` is anything the extension reads.
+  randl checks this envelope only, never `data`; each extension receives only its own.
+- The data does not pin an extension version. An extension lists the formats it reads, so
+  updating its code never breaks logged data, and data in a format it does not read shows a
+  notice instead.
+- At most 16 MiB. A larger file is announced with `error: "large"` and neither read nor served
+  for display.
+- A newer envelope `version` is announced with `error: "version"`, and one that does not follow
+  the envelope with `error: "invalid"`. The media still displays.
+
+`POST /api/media` announces each media file's companion in its entry's `companions`, by media
+path, so a panel lays items out and loads extensions without reading the data:
+
+```json
+"companions": {
+  "media/videos/clip_30_ab12.mp4": {
+    "path": "media/videos/clip_30_ab12.randl.json",
+    "bytes": 412,
+    "digest": "bg-mx8k2p1",
+    "extensions": { "frame-marks": 1 }
+  }
+}
+```
+
+`digest` changes with the file's size or time, and the response's revision changes when a
+companion arrives or changes. The server reads each file's envelope once per digest. The
+dashboard loads the data from `/api/run-file-preview?run=<run id>&path=<companion path>&digest=<digest>`,
+which serves it as JSON, or `413` with `COMPANION_TOO_LARGE` over 16 MiB, only when an extension
+that reads it is on.
+
+The companion file is an ordinary run file: it is listed in the run's Files, counted in the
+run's storage, and the [media limit](../contributing/storage.md#media-limit) counts it with its
+media file and removes the two together. A media file without a companion displays as before.
+Logging one with the W&B SDK is described in
+[W&B compatibility](wandb-compatibility.md#companion-data).

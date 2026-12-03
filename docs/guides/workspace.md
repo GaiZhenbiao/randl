@@ -95,7 +95,9 @@ evaluated per record, before grouping and smoothing.
 Image, video and audio panels show logged files as tiles: all runs at one step, or one run
 across its steps. A slider shared by the section steps through the logged media by step, time or
 any metric. Video autoplays muted while on screen (both can be turned off) and streams with
-seeking. Enter on a tile opens it full screen.
+seeking. Enter on a tile opens it full screen. [Panel extensions](../reference/panel-extensions.md)
+can draw over media and beside them, from companion data logged with the media; the
+extensions button under a file and the panel's **Display** settings turn them on or off.
 
 Each run keeps at most 500 MiB of media by default. Over the limit, media are thinned evenly
 over steps, keeping the first and the newest of each key; the limit is set in **App settings →

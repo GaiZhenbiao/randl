@@ -3,7 +3,7 @@ import selectionLimits from './selection-limits.json' with { type: 'json' };
 import { checkSelectionLimits } from './selection-limits.js';
 import panelLimits from './panel-limits.json' with {type:'json'};
 import {KeyedLocks} from './locks.js';
-import { invalidOption, optionKeyPattern, optionLimits, pluginIdPattern } from './plugin-options.js';
+import { invalidOption, optionKeyPattern, optionLimits, pluginIdPattern, slotEdges } from './plugin-options.js';
 import { randomUUID } from 'node:crypto';
 import type { DB } from './db.js';
 import {
@@ -157,6 +157,21 @@ export const settingsSchema = schema({
   // Media panels: runs at one step, or the steps of one run; files shown per step.
   mediaAcross: { type: 'string', enum: ['runs', 'steps'] },
   mediaFiles: { type: 'integer', minimum: 1, maximum: panelLimits.media.files.max },
+  // Panel extensions by plugin ID (docs/reference/panel-extensions.md): on (true) even without
+  // data, or off (false); an absent one shows where its data asks for it.
+  extensions: {
+    type: 'object',
+    maxProperties: optionLimits.plugins,
+    propertyNames: { pattern: pluginIdPattern.source },
+    additionalProperties: { type: 'boolean' },
+  },
+  // The edge each extension's slot takes, overriding the edge its manifest proposes.
+  extensionPlacement: {
+    type: 'object',
+    maxProperties: optionLimits.plugins,
+    propertyNames: { pattern: pluginIdPattern.source },
+    additionalProperties: { type: 'string', enum: [...slotEdges] },
+  },
   // Plugin option values by plugin ID; each installed plugin's descriptors check them in Tools.
   options: {
     type: 'object',
@@ -1074,6 +1089,19 @@ export class Tools {
   private async checkOptions(name: string, a: Args) {
     const panelWrite = name === 'panel_add' || name === 'panel_update';
     if (!panelWrite && name !== 'view_save' && name !== 'view_create') return;
+    // A panel's plugin is a panel, never an extension (docs/reference/panel-extensions.md).
+    if (!panelWrite && Array.isArray(a.body?.panels)) {
+      const extensions = new Set(
+        (await this.plugins.list()).filter((p) => p.kind === 'extension').map((p) => p.id),
+      );
+      const misused = a.body.panels.find((item: Args) => extensions.has(item.plugin));
+      if (misused)
+        throw managementError(
+          'PLUGIN_NOT_PANEL',
+          `${misused.plugin} is a panel extension; turn it on in a panel's settings.extensions`,
+          { plugin: misused.plugin },
+        );
+    }
     // Submitted layers by location: [kind, id, settings].
     const submitted: [string, string, Args | undefined][] = panelWrite
       ? [['panel', a.id, a.settings]]
@@ -1422,12 +1450,16 @@ export class Tools {
                 }
               : view.body.panels.find((p: any) => p.id === a.id);
           if (!p) throw Error('Panel not found');
-          if (
-            !(await this.plugins.list()).some(
-              (meta) => meta.id === (a.plugin || p.plugin) && meta.enabled,
-            )
-          )
-            throw Error('Panel plugin is not enabled');
+          const meta = (await this.plugins.list()).find(
+            (item) => item.id === (a.plugin || p.plugin),
+          );
+          if (meta?.kind === 'extension')
+            throw managementError(
+              'PLUGIN_NOT_PANEL',
+              `${meta.id} is a panel extension; turn it on in a panel's settings.extensions`,
+              { plugin: meta.id },
+            );
+          if (!meta?.enabled) throw Error('Panel plugin is not enabled');
           for (const key of ['plugin', 'metric', 'metrics', 'title', 'settings', 'expressions'])
             if (a[key] != null) p[key] = a[key];
           if (a.expressions === null || (Array.isArray(p.expressions) && !p.expressions.length))

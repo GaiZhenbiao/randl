@@ -158,6 +158,16 @@ randl's own plugin tests show two levels of checks:
 
 See [Testing](../contributing/testing.md) for the browser setup.
 
+## Extensions
+
+To add something to panels that already exist (a readout over every chart, symbols over logged
+videos, a strip beside images) write a [panel extension](../reference/panel-extensions.md)
+instead of a new panel: a plugin with `"kind": "extension"` whose module exports `extend`. It
+installs and updates like a panel, and viewers turn it on, move its slot and set its options in
+each panel's settings. A panel of your own can offer extension points too, by listing them in
+`extensionPoints` and mounting them through the `extensions` argument of `create`. The
+[frame-marks example](../../examples/extensions/frame-marks/) is a complete extension.
+
 ## Trust
 
 An enabled plugin runs in the dashboard's origin with access to all of its data, and the API key

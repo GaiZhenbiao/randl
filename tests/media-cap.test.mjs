@@ -501,3 +501,141 @@ test('a project uses the server media limit until it sets its own', async (t) =>
     400,
   );
 });
+test('companion data is announced with its declarations, served, and removed with its media', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'randl-cap-companion-'));
+  const { app, db, tools, mediaCap } = await createServer(dir);
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await tools.execute('settings_update', { mediaLimit: { enabled: true, megabytes: 1 } });
+  const megabyte = 1024 * 1024,
+    clip = Buffer.alloc(megabyte / 4, 7),
+    envelope = (extensions) =>
+      Buffer.from(JSON.stringify({ schema: 'randl.companion', version: 1, extensions })),
+    companion = envelope({ 'frame-marks': { format: 1, data: { marks: [1, 2] } } });
+  const run = await db.call('upsert', { entity: 'e', project: 'cap', name: 'companion' });
+  await db.call('ingest', run.id, {
+    files: {
+      'wandb-history.jsonl': {
+        offset: 0,
+        content: Array.from({ length: 8 }, (_, i) =>
+          JSON.stringify({
+            _step: i * 10,
+            clip: { _type: 'video-file', path: `media/videos/clip_${i * 10}.mp4` },
+            reel: {
+              _type: 'videos',
+              count: 1,
+              videos: [{ _type: 'video-file', path: `media/videos/reel_${i * 10}.webm` }],
+            },
+            picture: { _type: 'image-file', path: `media/images/picture_${i * 10}.png` },
+          }),
+        ),
+      },
+    },
+  });
+  const upload = async (path, payload) =>
+    assert.equal(
+      (await app.inject({ method: 'PUT', url: `/upload/e/cap/companion/${path}`, payload }))
+        .statusCode,
+      200,
+    );
+  const media = async (metric) =>
+    (
+      await app.inject({ url: '/api/media', method: 'POST', payload: { runs: [run.id], metric } })
+    ).json();
+  // A companion uploaded after its media is announced by the media path, with the
+  // extensions it declares, and changes the response's revision.
+  await upload('media/videos/clip_70.mp4', clip);
+  const before = await media('clip');
+  assert.equal(before.entries[0].companions, undefined);
+  await upload('media/videos/clip_70.randl.json', companion);
+  const after = await media('clip');
+  assert.notEqual(after.revision, before.revision);
+  const announced = after.entries[0].companions['media/videos/clip_70.mp4'];
+  assert.deepEqual(
+    { ...announced, digest: undefined },
+    {
+      path: 'media/videos/clip_70.randl.json',
+      bytes: companion.length,
+      digest: undefined,
+      extensions: { 'frame-marks': 1 },
+    },
+  );
+  assert.match(announced.digest, /^[0-9a-z]+-[0-9a-z]+$/);
+  // Every file of a list, and every media type, can have one. A newer envelope or one that
+  // does not follow the envelope is announced with why it is not read.
+  await upload('media/videos/reel_70.randl.json', envelope({ 'frame-marks': { format: 2, data: null } }));
+  assert.deepEqual(
+    (await media('reel')).entries[0].companions['media/videos/reel_70.webm'].extensions,
+    { 'frame-marks': 2 },
+  );
+  await upload(
+    'media/images/picture_70.randl.json',
+    Buffer.from(JSON.stringify({ schema: 'randl.companion', version: 2, extensions: {} })),
+  );
+  assert.equal((await media('picture')).entries[0].companions['media/images/picture_70.png'].error, 'version');
+  for (const broken of [
+    '{',
+    JSON.stringify({ schema: 'other', version: 1, extensions: {} }),
+    JSON.stringify({ schema: 'randl.companion', version: 1, extensions: { 'Bad ID': { format: 1, data: 1 } } }),
+    JSON.stringify({ schema: 'randl.companion', version: 1, extensions: { ok: { format: 0, data: 1 } } }),
+    JSON.stringify({ schema: 'randl.companion', version: 1, extensions: { ok: { format: 1 } } }),
+  ]) {
+    await upload('media/images/picture_70.randl.json', Buffer.from(broken));
+    assert.equal(
+      (await media('picture')).entries[0].companions['media/images/picture_70.png'].error,
+      'invalid',
+      broken,
+    );
+  }
+  // The dashboard reads it as JSON through the preview route; over 16 MiB it is neither read
+  // nor served.
+  const preview = (path) =>
+    app.inject({
+      url: '/api/run-file-preview?' + new URLSearchParams({ run: run.id, path }),
+    });
+  const served = await preview('media/videos/clip_70.randl.json');
+  assert.equal(served.statusCode, 200);
+  assert.match(served.headers['content-type'], /^application\/json/);
+  assert.deepEqual(served.json(), JSON.parse(companion));
+  await upload('media/videos/clip_60.randl.json', Buffer.alloc(16 * megabyte + 1, 32));
+  await upload('media/videos/clip_60.mp4', clip);
+  const large = await preview('media/videos/clip_60.randl.json');
+  assert.equal(large.statusCode, 413);
+  assert.equal(large.json().code, 'COMPANION_TOO_LARGE');
+  const at60 = await app.inject({
+    url: '/api/media',
+    method: 'POST',
+    payload: { runs: [run.id], metric: 'clip', x: 60 },
+  });
+  assert.deepEqual(at60.json().entries[0].companions['media/videos/clip_60.mp4'].error, 'large');
+  // The media limit removes a companion together with its media and counts its bytes.
+  await upload('media/videos/clip_60.randl.json', companion);
+  for (let i = 0; i < 6; i++) {
+    await upload(`media/videos/clip_${i * 10}.mp4`, clip);
+    await upload(`media/videos/clip_${i * 10}.randl.json`, companion);
+  }
+  await mediaCap.pass();
+  const kept = (await media('clip')).xValues;
+  assert.deepEqual(kept, [0, 40, 70]);
+  const exists = (path) =>
+    stat(join(runFolder(dir, run.id), path)).then(
+      () => true,
+      () => false,
+    );
+  for (let i = 0; i < 8; i++)
+    assert.equal(
+      await exists(`media/videos/clip_${i * 10}.randl.json`),
+      kept.includes(i * 10),
+      `companion of step ${i * 10}`,
+    );
+  // The run's files count the kept clips and their companions, plus the companions whose
+  // media have not arrived; a missing companion never holds an entry back.
+  const picture = (await stat(join(runFolder(dir, run.id), 'media/images/picture_70.randl.json'))).size,
+    reel = (await stat(join(runFolder(dir, run.id), 'media/videos/reel_70.randl.json'))).size;
+  assert.equal(
+    (await db.call('run', run.id)).file_bytes,
+    3 * clip.length + 3 * companion.length + picture + reel,
+  );
+});

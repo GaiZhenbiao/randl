@@ -7,6 +7,8 @@ import { color } from '../run-colors';
 import panelLimits from '../../../backend/src/panel-limits.json';
 import { mediaItems, type MediaItem } from '../../../backend/src/media-items';
 import type { MediaEntry, PanelContext, Renderer } from '../types';
+import type { ExtensionsAPI, Site, SiteUse } from '../extensions/host';
+import { mediaClock } from '../extensions/clock';
 
 // Image, audio and video panels: a virtualized grid of tiles, one per logged file, at the
 // host's item size; a logged list (W&B `images/separated`, `videos`, `audio`) is one tile per
@@ -25,6 +27,8 @@ type Tile = {
 type Flow = { key?: string; position: number; tab: number; tabs: boolean; items: Tile[] };
 const newFlow = (): Flow => ({ position: 0, tab: 0, tabs: false, items: [] });
 const captionHeight = 20,
+  /** A caption line that also holds an item's extensions button. */
+  controlCaptionHeight = 28,
   headerHeight = 28,
   tileCap = 200,
   /** Height below Coverflow's current file, for its caption. */
@@ -62,7 +66,13 @@ function ratio(tile: Tile) {
 const gridAspect = (aspect: number) => Math.max(1 / 2, Math.min(3, aspect));
 /** Nearest items searched for a known aspect. */
 const nearestItems = 50;
-export function create({ element }: { element: HTMLElement }): Renderer {
+export function create({
+  element,
+  extensions,
+}: {
+  element: HTMLElement;
+  extensions?: ExtensionsAPI;
+}): Renderer {
   let controller: AbortController | undefined,
     grid: TileGrid | undefined,
     carousel: Carousel | undefined,
@@ -77,6 +87,69 @@ export function create({ element }: { element: HTMLElement }): Renderer {
     /** What Coverflow shows, kept while the panel stays. */
     flow = newFlow();
   const kind = () => ctx!.panel.plugin;
+  // Panel extensions (docs/reference/panel-extensions.md): each item is a `media.item` site,
+  // which lays the file out with the slots of the extensions on there and lets them draw over
+  // it. A video's site follows the frame it shows.
+  const point = 'media.item',
+    sites = new Map<HTMLElement, Site>();
+  /** Whether items carry an extensions button on their caption line. */
+  let controlsShown = false;
+  const captionSize = () => (controlsShown ? controlCaptionHeight : captionHeight);
+  const companionOf = (tile: Tile) => (tile.item ? tile.entry.companions?.[tile.item.path] : undefined);
+  /** The box inside a frame that holds the file itself, beside the extensions' slots. */
+  const contentOf = (frame: HTMLElement) =>
+    frame.querySelector<HTMLElement>(':scope > .media-box') || frame;
+  function attachSite(tile: Tile, frame: HTMLElement, use: SiteUse) {
+    if (!extensions || !tile.item) return;
+    const announced = companionOf(tile);
+    if (!announced && !extensions.has(point)) return;
+    const { entry, item } = tile,
+      site = extensions.mount(point, {
+        container: frame,
+        content: contentOf(frame),
+        item: {
+          run: entry.run,
+          runName: entry.runName,
+          metric: entry.metric,
+          step: entry.step,
+          path: item.path,
+          ...(item.sha256 ? { sha256: item.sha256 } : {}),
+          ...(item.width ? { width: item.width, height: item.height } : {}),
+        },
+        ...(announced
+          ? { companion: { ...announced, url: preview(entry, announced.path, announced.digest) } }
+          : {}),
+        use,
+        controls: use !== 'peek',
+        // A video showing extensions has no browser full-screen button (noFullscreen).
+        onActive: (active) => {
+          const video = contentOf(frame).querySelector('video');
+          if (video) noFullscreen(video, active);
+        },
+      });
+    if (item.width && item.height) site.setPicture(item.width, item.height, pictureFit(use));
+    sites.set(frame, site);
+  }
+  /** How a tile's file fits its box: images may fill grid tiles, cropped (option `fit`). */
+  const pictureFit = (use: SiteUse) =>
+    kind() === 'image' && use === 'tile' && ctx!.options.fit === 'cover' ? 'cover' : 'contain';
+  /**
+   * The browser's own full screen shows the video element alone, without what extensions draw
+   * over it, so a video showing extensions has no full-screen button; the panel's full screen
+   * and Quick Look show both.
+   */
+  function noFullscreen(video: HTMLVideoElement, hidden: boolean) {
+    const list = (video as HTMLVideoElement & { controlsList?: DOMTokenList }).controlsList;
+    if (hidden) list?.add('nofullscreen');
+    else list?.remove('nofullscreen');
+  }
+  // Extensions turned on or off, or moved, change items' sizes; the sites follow the panel's
+  // choices themselves, so the items stay and only lay out again.
+  const stopWatching = extensions?.onChange(() => reflow());
+  function releaseSite(frame: HTMLElement) {
+    sites.get(frame)?.destroy();
+    sites.delete(frame);
+  }
   // Coverflow with run tabs shows one run alone. The host is told which, so its slider spans
   // that run's media (docs/reference/panel-api.md).
   let announced: string | undefined;
@@ -159,6 +232,7 @@ export function create({ element }: { element: HTMLElement }): Renderer {
           if (posterLoads.get(frame) === load) posterLoads.delete(frame);
           if (!poster || load.signal.aborted) return;
           showPoster(frame, poster.url);
+          sites.get(frame)?.setPicture(poster.width, poster.height);
           if (learned(tile, poster.width, poster.height)) reflow();
         });
       }
@@ -215,9 +289,15 @@ export function create({ element }: { element: HTMLElement }): Renderer {
       }
     return 16 / 9;
   }
+  /** The aspect of a file with the slots of the extensions on at its item. */
+  function itemAspect(items: Tile[], index: number) {
+    const aspect = shape(items, index),
+      declared = items[index] && companionOf(items[index])?.extensions;
+    return extensions ? extensions.aspect(point, aspect, declared) : aspect;
+  }
   /** A grid tile's file height: its own aspect, also in a row of taller tiles. */
   const frameHeight = (index: number, width: number) =>
-    Math.round(width / gridAspect(shape(tiles, index)));
+    Math.round(width / gridAspect(itemAspect(tiles, index)));
   function name(tile: Tile) {
     return tile.item?.caption ?? caption(tile);
   }
@@ -244,10 +324,11 @@ export function create({ element }: { element: HTMLElement }): Renderer {
     if (!tabbable) button.tabIndex = -1;
     icons.set(button, playIcon(button));
     button.onclick = () => startPlayer(tile, frame);
-    for (const old of frame.querySelectorAll('button')) releaseIcon(old);
-    frame.replaceChildren();
-    if (kind() === 'video') frame.append(posterImage(tile, frame));
-    frame.append(button);
+    const box = contentOf(frame);
+    for (const old of box.querySelectorAll('button')) releaseIcon(old);
+    box.replaceChildren();
+    if (kind() === 'video') box.append(posterImage(tile, frame));
+    box.append(button);
   }
   function posterImage(tile: Tile, frame: HTMLElement) {
     const image = document.createElement('img');
@@ -265,7 +346,10 @@ export function create({ element }: { element: HTMLElement }): Renderer {
   }
   // Players mount on activation and play within the gesture, or muted for autoplay.
   function startPlayer(tile: Tile, frame: HTMLElement, auto = false) {
-    const media = document.createElement(kind() === 'audio' ? 'audio' : 'video');
+    const media = document.createElement(kind() === 'audio' ? 'audio' : 'video'),
+      site = sites.get(frame);
+    // Set before the controls, which read it when they are built.
+    if (site?.active && media instanceof HTMLVideoElement) noFullscreen(media, true);
     media.controls = true;
     media.preload = 'metadata';
     media.muted = auto;
@@ -285,13 +369,23 @@ export function create({ element }: { element: HTMLElement }): Renderer {
     media.src = source(tile);
     const tabbable = !frame.closest('.tile-grid');
     if (!tabbable) media.tabIndex = -1;
-    for (const button of frame.querySelectorAll('button')) releaseIcon(button);
-    frame.replaceChildren(media);
-    if (auto) frame.append(unmuteButton(tile, media, tabbable));
+    const box = contentOf(frame);
+    for (const button of box.querySelectorAll('button')) releaseIcon(button);
+    box.replaceChildren(media);
+    let stopClock: (() => void) | undefined;
+    if (site && media instanceof HTMLVideoElement) {
+      stopClock = mediaClock(media, (time) => site.time(time));
+      media.addEventListener('loadedmetadata', () =>
+        site.setPicture(media.videoWidth, media.videoHeight),
+      );
+    }
+    if (auto) box.append(unmuteButton(tile, media, tabbable));
     attachPlayer(
       owner,
       media,
       () => {
+        stopClock?.();
+        site?.time({ time: 0, playing: false, rate: 1 });
         if (frame.isConnected) placeholder(tile, frame, tabbable);
       },
       auto,
@@ -334,6 +428,9 @@ export function create({ element }: { element: HTMLElement }): Renderer {
         : noEntry();
       return frame;
     }
+    const box = document.createElement('div');
+    box.className = 'media-box';
+    frame.append(box);
     if (kind() === 'image') {
       const image = document.createElement('img');
       image.alt = use === 'peek' ? '' : name(tile);
@@ -342,34 +439,44 @@ export function create({ element }: { element: HTMLElement }): Renderer {
       image.style.objectFit = use === 'tile' && ctx!.options.fit === 'cover' ? 'cover' : 'contain';
       image.style.imageRendering = ctx!.options.smooth === false ? 'pixelated' : 'auto';
       image.onload = () => {
+        sites
+          .get(frame)
+          ?.setPicture(
+            image.naturalWidth,
+            image.naturalHeight,
+            pictureFit(use === 'tile' ? 'tile' : 'stage'),
+          );
         if (learned(tile, image.naturalWidth, image.naturalHeight)) reflow();
       };
       image.src = source(tile);
       // A file that is missing or cannot be decoded says so instead of a broken image.
       image.onerror = () => {
         if (!image.getAttribute('src')) return;
-        frame.classList.replace('media-checker', 'media-missing');
+        releaseSite(frame);
+        frame.classList.add('media-missing');
         frame.textContent = ctx!.translate('media.tile.unavailable');
       };
-      frame.classList.add('media-checker');
-      frame.append(image);
+      box.classList.add('media-checker');
+      box.append(image);
+      attachSite(tile, frame, use === 'tile' ? 'tile' : use === 'peek' ? 'peek' : 'stage');
       return frame;
     }
     framed.set(frame, tile);
     // The frame joins its tile or slide before its play button decides whether it is a tab stop.
     host?.append(frame);
     if (use === 'peek') {
-      if (kind() === 'video') frame.append(posterImage(tile, frame));
+      if (kind() === 'video') box.append(posterImage(tile, frame));
       else {
         const icon = document.createElement('span');
         icon.className = 'media-icon';
         icons.set(icon, playIcon(icon));
-        frame.append(icon);
+        box.append(icon);
       }
     } else {
       placeholder(tile, frame);
       if (kind() === 'video') watched.observe(frame);
     }
+    attachSite(tile, frame, use === 'tile' ? 'tile' : use === 'peek' ? 'peek' : 'stage');
     return frame;
   }
   // Without the grid's run headers, Coverflow names each file's run with its caption.
@@ -387,6 +494,19 @@ export function create({ element }: { element: HTMLElement }): Renderer {
     caption.textContent = text;
     caption.title = text;
     return caption;
+  }
+  /** A tile's caption line: its caption, and its extensions button outside the file. */
+  function captionLine(tile: Tile, frame: HTMLElement, caption = label(tile)) {
+    if (!controlsShown) return caption;
+    const line = document.createElement('div'),
+      control = sites.get(frame)?.control;
+    line.className = 'media-caption-line';
+    line.append(caption);
+    if (control) {
+      if (frame.closest('.tile-grid')) control.tabIndex = -1;
+      line.append(control);
+    }
+    return line;
   }
   function tileName(tile: Tile, named = false) {
     return tile.item
@@ -423,7 +543,7 @@ export function create({ element }: { element: HTMLElement }): Renderer {
       if (!view.isConnected) cell.append(view);
     }
     view.style.height = frameHeight(index, width) + 'px';
-    cell.append(label(tile));
+    cell.append(captionLine(tile, view));
   }
   function unmountTile(cell: HTMLElement) {
     const view = cell.querySelector<HTMLElement>('.media-frame'),
@@ -452,6 +572,7 @@ export function create({ element }: { element: HTMLElement }): Renderer {
       ? [element]
       : element.querySelectorAll<HTMLElement>('.media-frame');
     for (const frame of frames) {
+      releaseSite(frame);
       watched.unobserve(frame);
       posterView.unobserve(frame);
       posterLoads.get(frame)?.abort();
@@ -508,14 +629,14 @@ export function create({ element }: { element: HTMLElement }): Renderer {
           // Without run tabs, the caption names the run.
           if (!view.tabs && tile.item) caption.textContent = caption.title = withRun(tile);
           footer.className = 'media-footer';
-          footer.append(caption);
+          footer.append(captionLine(tile, shown, caption));
           slide.append(footer);
         },
         release: (_, slide) => release(slide),
         peek: (index, peek) => peek.append(frame(view.items[index], 'peek')),
         unpeek: (_, peek) => release(peek),
         name: (index) => tileName(view.items[index], true),
-        aspect: (index) => shape(view.items, index),
+        aspect: (index) => itemAspect(view.items, index),
         change: (index) => {
           // Moving pauses the current media.
           pausePlayers(owner);
@@ -672,6 +793,13 @@ export function create({ element }: { element: HTMLElement }): Renderer {
         }));
       });
       tiles = groups.flat();
+      // Items have an extensions button where their data asks for an extension or the panel
+      // turns one on.
+      controlsShown =
+        !!extensions &&
+        (tiles.some((tile) => !!companionOf(tile)) ||
+          (extensions.has(point) &&
+            Object.values(next.panel.settings?.extensions || {}).some(Boolean)));
       // New content rebuilds the items in view (the browser cache serves their files); a new
       // size or panel width only lays them out again.
       const content = JSON.stringify([
@@ -682,9 +810,11 @@ export function create({ element }: { element: HTMLElement }): Renderer {
           next.panel.settings?.mediaAcross,
           next.data.xAxis,
           next.data.x,
+          controlsShown,
         ]),
         rebuild = content !== shown;
       shown = content;
+
       if (next.panel.settings?.layout === 'coverflow') {
         grid?.destroy();
         grid = undefined;
@@ -760,7 +890,7 @@ export function create({ element }: { element: HTMLElement }): Renderer {
         count: tiles.length,
         size: next.panel.settings?.itemSize ?? panelLimits.itemSize.media,
         cap: tileCap,
-        height: (index, width) => frameHeight(index, width) + captionHeight,
+        height: (index, width) => frameHeight(index, width) + captionSize(),
         ...(grouped ? { group: (index: number) => tiles[index].entry.run, headerHeight } : {}),
       };
       layoutGrid(rebuild);
@@ -768,6 +898,7 @@ export function create({ element }: { element: HTMLElement }): Renderer {
     resize() {},
     destroy() {
       controller?.abort();
+      stopWatching?.();
       cancelAnimationFrame(reflowFrame);
       visibility.disconnect();
       watched.disconnect();

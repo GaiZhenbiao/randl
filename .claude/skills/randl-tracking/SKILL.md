@@ -53,6 +53,12 @@ run.config.update({"lineage": {
 Log a progress field (such as `update`) in every history record; journals, findings and
 comparisons refer to it.
 
+Data that a panel extension should display with a logged image or video (per-frame telemetry,
+for example) goes in a companion file beside the media file, `<media path stem>.randl.json`,
+saved with `run.save(path, base_path=run.dir, policy="now")`; it names the extension and the
+data format, and carries no styling. See
+[W&B compatibility](../../../docs/reference/wandb-compatibility.md#companion-data).
+
 ## 2. Read back
 
 ```sh

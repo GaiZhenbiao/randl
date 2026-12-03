@@ -40,6 +40,10 @@ export type PlotSettings = {
   mediaAcross?: 'runs' | 'steps';
   /** Media panels: the most files each run shows at a step. */
   mediaFiles?: number;
+  /** Panel extensions on (true) or off (false) by ID; an absent one shows where its data asks. */
+  extensions?: Record<string, boolean>;
+  /** The edge each extension's slot takes, by ID, instead of its manifest's. */
+  extensionPlacement?: Record<string, 'top' | 'bottom' | 'left' | 'right'>;
   /** Plugin option values by plugin ID, checked against each plugin's descriptors. */
   options?: Record<string, Record<string, OptionValue>>;
 };
@@ -140,6 +144,18 @@ export type Plugin = {
   metricTypes?: string[];
   metricSelection?: 'single' | 'multiple' | 'xy' | 'axes' | 'none';
   recordTransform?: { kind: 'align'; normalization: 'none' | 'percent' };
+  /** A panel, or an extension of panels (docs/reference/panel-extensions.md). */
+  kind: 'panel' | 'extension';
+  /** Panels: extension points of their own, mounted as `<id>.<name>`. */
+  extensionPoints?: string[];
+  /** Extensions: the panels and points they extend. */
+  extends?: { panels: string[]; point: string }[];
+  /** Extensions: the companion data formats they read. */
+  formats?: number[];
+  /** Extensions: the slot they take beside the content. */
+  slot?: { edge: 'top' | 'bottom' | 'left' | 'right'; size: number };
+  /** Extensions: false when they draw nothing in Coverflow's neighbouring items. */
+  peek?: boolean;
 };
 export type ChartData = {
   xAxis?: string;
@@ -202,6 +218,17 @@ export type MediaEntry = {
   filesTruncated?: boolean;
   /** Paths of the value's files that have not been uploaded yet. */
   missing?: string[];
+  /** Companion data files by media path (docs/reference/panel-extensions.md). */
+  companions?: Record<
+    string,
+    {
+      path: string;
+      bytes: number;
+      digest: string;
+      extensions?: Record<string, number>;
+      error?: 'version' | 'invalid' | 'large';
+    }
+  >;
 };
 export type PanelContext = {
   locale: string;

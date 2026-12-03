@@ -31,6 +31,7 @@ to. These pages cover using it, running it, scripting it and working on it.
 | [The lineage block](reference/lineage-block.md)       | The `lineage` config block runs log                       |
 | [Configuration](reference/configuration.md)           | Server options and environment variables                  |
 | [Panel plugin API](reference/panel-api.md)            | Manifest, renderer lifecycle, data shapes and options     |
+| [Panel extensions](reference/panel-extensions.md)     | Extensions of panels, extension points, companion data    |
 | [W&B compatibility](reference/wandb-compatibility.md) | What the SDK can and cannot do against randl              |
 
 The tool and CLI references are generated from the code by `npm run docs`, and

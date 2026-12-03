@@ -111,6 +111,49 @@ const modules = new Map([
       'utf8',
     ),
   ],
+  // A custom panel with an extension point of its own: one site per row, laid out by the host
+  // with the slots of the extensions on there (docs/reference/panel-extensions.md).
+  [
+    'row-panel',
+    `export function create({ element, extensions }) {
+      const sites = [];
+      return {
+        update() {
+          if (sites.length) return;
+          element.style.cssText += ';display:flex;flex-direction:column;gap:4px';
+          for (const name of ['row-1', 'row-2']) {
+            const container = document.createElement('div'), content = document.createElement('div');
+            container.className = 'row';
+            container.style.cssText = 'position:relative;height:80px';
+            content.className = 'row-content';
+            content.textContent = name;
+            container.append(content);
+            element.append(container);
+            sites.push(extensions.mount('row-panel.row', { container, content, item: { run: name } }));
+          }
+          window.rowAspect = extensions.aspect('row-panel.row', 2);
+        },
+        resize() {},
+        destroy() { for (const site of sites) site.destroy(); element.replaceChildren(); },
+      };
+    }`,
+  ],
+  // An extension of that point, and of every panel's plot area.
+  [
+    'row-marks',
+    `export function extend({ point, element, slot }) {
+      return {
+        update(context) {
+          element.textContent = point === 'panel'
+            ? 'panel:' + context.chart.series.length + ':' + context.options.tone
+            : 'mark:' + context.item.run;
+          if (slot) slot.textContent = 'slot:' + (context.item?.run || 'panel');
+        },
+        resize() {},
+        destroy() { element.replaceChildren(); },
+      };
+    }`,
+  ],
   [
     'invalid-lifecycle',
     'export function create({element}) { element.textContent="partial renderer"; return { update() {} }; }',
@@ -132,8 +175,13 @@ try {
     `
     <script>
       import Panel from ${JSON.stringify(join(repository, 'frontend/src/Panel.svelte'))};
+      import { installedPlugins } from ${JSON.stringify(join(repository, 'frontend/src/extensions/host.ts'))};
       let mode = $state('healthy');
-      const info = id => ({id, name:id, entry:'panel.js', revision:'fixture', builtin:false, enabled:true, renderer:id==='shared-pairs'?'echarts':'dom', settings:{common:[], options:[]}});
+      const info = id => ({id, kind:'panel', name:id, entry:'panel.js', revision:'fixture', builtin:false, enabled:true, renderer:id==='shared-pairs'?'echarts':'dom', settings:{common:[], options:[]}, ...(id==='row-panel'?{extensionPoints:['row']}:{})});
+      installedPlugins.set([info('healthy'), info('row-panel'), {id:'row-marks', kind:'extension', name:'Row marks', version:'1.0.0', entry:'panel.js', revision:'fixture', builtin:false, enabled:true,
+        extends:[{panels:['row-panel'], point:'row-panel.row'}, {panels:['healthy'], point:'panel'}], slot:{edge:'right', size:0.5},
+        settings:{common:[], options:[{key:'tone', tab:'display', type:'select', default:'plain', label:'tone', choices:[{value:'plain', label:'plain'}, {value:'bold', label:'bold'}]}]}}]);
+      const marks = {extensions:{'row-marks':true}, options:{'row-marks':{tone:'bold'}}};
       const runs = [{id:'fixture/run',name:'fixture',display_name:'Fixture run',revision:1}];
       const noop = () => {};
       window.pluginCalls = [];
@@ -144,6 +192,10 @@ try {
       <Panel panel={{id:'under-test',plugin:mode,metric:'loss',title:'Under test'}} plugin={info(mode)} {runs}
         dark={false} onedit={noop} onremove={noop} onduplicate={noop} onmove={noop}/>
       <Panel panel={{id:'unaffected',plugin:'healthy',metric:'loss',title:'Unaffected'}} plugin={info('healthy')} {runs}
+        dark={false} onedit={noop} onremove={noop} onduplicate={noop} onmove={noop}/>
+      <Panel panel={{id:'rows',plugin:'row-panel',metric:'loss',title:'Rows',settings:marks}} plugin={info('row-panel')} {runs}
+        dark={false} onedit={noop} onremove={noop} onduplicate={noop} onmove={noop}/>
+      <Panel panel={{id:'extended',plugin:'healthy',metric:'loss',title:'Extended',settings:marks}} plugin={info('healthy')} {runs}
         dark={false} onedit={noop} onremove={noop} onduplicate={noop} onmove={noop}/>
     </main>
     <style>
@@ -421,6 +473,32 @@ try {
       await settled();
       await expect(target.locator('.chart-canvas')).toHaveText('healthy-ready');
       await expect(target.locator('.chart-status')).toHaveCount(0);
+    },
+  );
+  await check(
+    'extensions mount at a custom panel point and at every panel point, with their options',
+    async ({ page }) => {
+      const rows = page.locator('[data-panel-id="rows"]');
+      await expect(rows.locator('.extension-layer')).toHaveText(['mark:row-1', 'mark:row-2']);
+      await expect(rows.locator('.extension-slot')).toHaveText(['slot:row-1', 'slot:row-2']);
+      // The slot takes half the content's width on the right; the content keeps the rest.
+      const [content, slot] = await Promise.all(
+        ['.row-content', '.extension-slot'].map((selector) =>
+          rows.locator(selector).first().evaluate((node) => node.getBoundingClientRect().toJSON()),
+        ),
+      );
+      expect(Math.abs(slot.left - content.right)).toBeLessThan(1);
+      expect(Math.abs(slot.width - content.width / 2)).toBeLessThan(1);
+      expect(await page.evaluate(() => window.rowAspect)).toBe(3);
+      // The plot area of an ordinary panel, with the panel's data and the extension's option.
+      const extended = page.locator('[data-panel-id="extended"]');
+      await expect(extended.locator('.extension-layer')).toHaveText('panel:1:bold');
+      await expect(extended.locator('.extension-slot')).toHaveText('slot:panel');
+      await expect(extended.locator('.chart-canvas')).toHaveText('healthy-ready');
+      // A panel that does not turn it on is unchanged.
+      await expect(
+        page.locator('[data-panel-id="unaffected"] .extension-layer'),
+      ).toHaveCount(0);
     },
   );
   console.log(

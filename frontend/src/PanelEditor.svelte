@@ -322,11 +322,41 @@
   const inScope = (option: OptionDescriptor) => !option.scopes || option.scopes.includes(scope);
   // Section and workspace settings list every option at the end of its tab.
   const noAnchors = new Set<string>();
-  let optionPlugins = $derived(
-    (settingsOnly ? scopePlugins : plugins.filter((p) => p.id === draft.plugin)).filter((p) =>
-      p.settings.options.some(inScope),
-    ),
+  // Panel extensions (docs/reference/panel-extensions.md) that apply here: those targeting the
+  // panel's plugin at any point, or, for a section or the workspace, its panels' plugins.
+  let extensionPlugins = $derived(
+    settingsOnly
+      ? scopePlugins.filter((p) => p.kind === 'extension')
+      : plugins.filter(
+          (p) =>
+            p.kind === 'extension' &&
+            p.enabled &&
+            (p.extends || []).some(
+              (target) => target.panels.includes('*') || target.panels.includes(draft.plugin),
+            ),
+        ),
   );
+  let optionPlugins = $derived(
+    (settingsOnly
+      ? scopePlugins
+      : [...plugins.filter((p) => p.id === draft.plugin), ...extensionPlugins]
+    ).filter((p) => p.settings.options.some(inScope)),
+  );
+  const extensionShown = (id: string) => {
+    const value = effective.extensions?.[id];
+    return value === true ? 'on' : value === false ? 'off' : 'data';
+  };
+  function setExtension(id: string, choice: string) {
+    const { [id]: _, ...rest } = effective.extensions || {};
+    override({ extensions: choice === 'data' ? rest : { ...rest, [id]: choice === 'on' } });
+  }
+  function placeExtension(id: string, edge: string, proposed: string) {
+    const { [id]: _, ...rest } = effective.extensionPlacement || {};
+    override({
+      extensionPlacement:
+        edge === proposed ? rest : { ...rest, [id]: edge as 'top' | 'bottom' | 'left' | 'right' },
+    });
+  }
   let optionTabs = $derived(
     new Set(optionPlugins.flatMap((p) => p.settings.options.filter(inScope).map((o) => o.tab))),
   );
@@ -337,7 +367,8 @@
     capabilities.some((c) =>
       ['legend', 'points', 'lineWidth', 'cellLayout', 'itemLayout'].includes(c),
     ) ||
-      optionTabs.has('display'),
+      optionTabs.has('display') ||
+      extensionPlugins.length > 0,
   );
   // External plugins name their labels in their own catalogs.
   let localizers = $state.raw<Record<string, Localize>>({});
@@ -713,10 +744,24 @@
     if (clean.options) {
       const options: NonNullable<PlotSettings['options']> = {};
       for (const [id, values] of Object.entries(clean.options)) {
-        if (!settingsOnly && id !== draft.plugin) continue;
-        const plugin = settingsOnly
-          ? optionPlugins.find((p) => p.id === id)
-          : plugins.find((p) => p.id === id);
+        // Options of the panel's extensions stay, also while one is disabled.
+        if (
+          !settingsOnly &&
+          id !== draft.plugin &&
+          !plugins.some(
+            (p) =>
+              p.id === id &&
+              p.kind === 'extension' &&
+              (p.extends || []).some(
+                (target) => target.panels.includes('*') || target.panels.includes(draft.plugin),
+              ),
+          )
+        )
+          continue;
+        const plugin =
+          settingsOnly || id !== draft.plugin
+            ? optionPlugins.find((p) => p.id === id)
+            : plugins.find((p) => p.id === id);
         const kept = plugin
           ? Object.fromEntries(
               plugin.settings.options
@@ -846,7 +891,7 @@
 <!-- Options after a host control in panel settings; with no anchor, the rest of the tab's
      options under each plugin's name. -->
 {#snippet pluginOptions(tab: OptionTab, anchor?: string)}
-  {#each optionPlugins.filter((p) => p.builtin || localizers[p.id]) as plugin (plugin.id)}
+  {#each optionPlugins.filter((p) => (p.builtin || localizers[p.id]) && !(p.kind === 'extension' && tab === 'display' && anchor === undefined)) as plugin (plugin.id)}
     {@const list = optionsAt(
       plugin.settings.options.filter(inScope),
       tab,
@@ -856,6 +901,34 @@
     {#if list.length}{#if anchor === undefined}<h3 class="form-subheading">
           {pluginName(plugin, $t)}
         </h3>{/if}{#each list as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
+  {/each}
+{/snippet}
+
+<!-- Each panel extension: whether it shows, where its slot goes, and its display options. -->
+{#snippet extensionSettings()}
+  {#each extensionPlugins as plugin (plugin.id)}
+    <h3 class="form-subheading">{pluginName(plugin, $t)}</h3>
+    <Select
+      labelText={$t('extensions.settings.shown.label')}
+      selected={extensionShown(plugin.id)}
+      on:change={(event) => setExtension(plugin.id, (event.target as HTMLSelectElement).value)}
+      ><SelectItem value="data" text={$t('extensions.settings.shown.data')} /><SelectItem
+        value="on"
+        text={$t('extensions.settings.shown.on')}
+      /><SelectItem value="off" text={$t('extensions.settings.shown.off')} /></Select
+    >{#if plugin.slot}{@const proposed = plugin.slot.edge}<Select
+        labelText={$t('extensions.settings.placement.label')}
+        selected={effective.extensionPlacement?.[plugin.id] || proposed}
+        on:change={(event) =>
+          placeExtension(plugin.id, (event.target as HTMLSelectElement).value, proposed)}
+        ><SelectItem value="top" text={$t('extensions.settings.placement.top')} /><SelectItem
+          value="bottom"
+          text={$t('extensions.settings.placement.bottom')}
+        /><SelectItem value="left" text={$t('extensions.settings.placement.left')} /><SelectItem
+          value="right"
+          text={$t('extensions.settings.placement.right')}
+        /></Select
+      >{/if}{#if localizers[plugin.id]}{#each optionsAt(plugin.settings.options.filter(inScope), 'display', undefined, noAnchors) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
   {/each}
 {/snippet}
 
@@ -1014,7 +1087,7 @@
               ><div class="form-stack">
                 {#if !settingsOnly}
                 <Select labelText={$t('panelSettings.data.type')} bind:selected={draft.plugin}
-                  >{#each plugins.filter((p) => p.enabled && (p.dataKind !== 'occupancy' || p.id === draft.plugin)) as p}<SelectItem
+                  >{#each plugins.filter((p) => p.enabled && p.kind !== 'extension' && (p.dataKind !== 'occupancy' || p.id === draft.plugin)) as p}<SelectItem
                       value={p.id}
                       text={pluginName(p, $t)}
                     />{/each}</Select
@@ -1416,6 +1489,7 @@
                     'itemSize',
                   )}{/if}
                 {@render pluginOptions('display')}
+                {@render extensionSettings()}
               </div></TabContent
             >
           {/if}

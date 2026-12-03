@@ -96,3 +96,48 @@ export function mediaPaths(value: unknown, found = new Set<string>(), depth = 0)
   }
   return found;
 }
+/** The size limit of a companion data file; larger ones are not read or served. */
+export const companionMaxBytes = 16 * 1024 * 1024;
+/**
+ * The run file that holds a media file's companion data (docs/reference/panel-extensions.md):
+ * the media path with its extension replaced by `.randl.json`.
+ */
+export function companionPath(path: string) {
+  const slash = path.lastIndexOf('/'),
+    dot = path.lastIndexOf('.');
+  return (dot > slash + 1 ? path.slice(0, dot) : path) + '.randl.json';
+}
+export const companionSchema = 'randl.companion';
+export const companionVersion = 1;
+/** An extension ID, as plugin IDs are. */
+const extensionId = /^[a-z][a-z0-9-]{1,63}$/;
+/**
+ * A companion file's declarations: each extension ID with the data format it names, or why
+ * the file is not read (a newer envelope version, or one that does not follow the envelope).
+ * Only the envelope is checked; each extension's `data` belongs to the extension.
+ */
+export function companionDeclarations(
+  value: unknown,
+): { extensions: Record<string, number> } | { error: 'version' | 'invalid' } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'invalid' };
+  const v = value as Value;
+  if (v.schema !== companionSchema || !Number.isInteger(v.version) || v.version < 1)
+    return { error: 'invalid' };
+  if (v.version > companionVersion) return { error: 'version' };
+  const list = v.extensions;
+  if (!list || typeof list !== 'object' || Array.isArray(list)) return { error: 'invalid' };
+  const extensions: Record<string, number> = {};
+  for (const [id, entry] of Object.entries(list as Value)) {
+    if (
+      !extensionId.test(id) ||
+      !entry ||
+      typeof entry !== 'object' ||
+      !Number.isInteger(entry.format) ||
+      entry.format < 1 ||
+      !Object.hasOwn(entry, 'data')
+    )
+      return { error: 'invalid' };
+    extensions[id] = entry.format;
+  }
+  return { extensions };
+}

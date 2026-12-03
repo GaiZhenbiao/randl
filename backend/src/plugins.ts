@@ -8,6 +8,7 @@ import type { DB } from './db.js';
 import {
   checkCatalog,
   checkLocaleMap,
+  checkPluginKind,
   checkPluginSettings,
   optionLimits,
   pluginIdPattern,
@@ -112,6 +113,7 @@ export const builtins = [
       : ['image', 'audio', 'video', 'table', 'histogram'].includes(id)
         ? 'single'
         : 'multiple',
+  kind: 'panel',
   // Several metrics in one stacked panel are aligned within each record by the host request.
   ...(id === 'stacked-area' || id === 'percent-area'
     ? {
@@ -182,7 +184,10 @@ export class Plugins {
         enabled: (await this.db.call('settingGet', 'plugin.enabled:' + plugin.id)) !== false,
       })),
     );
-    return [...bundled, ...(await this.db.call('plugins'))];
+    return [
+      ...bundled,
+      ...(await this.db.call('plugins')).map((plugin: any) => ({ kind: 'panel', ...plugin })),
+    ];
   }
   async install(source: string, expectedId?: string) {
     const tmp = await fs.mkdtemp(join(tmpdir(), 'randl-plugin-'));
@@ -230,6 +235,8 @@ export class Plugins {
           Object.keys(transform).length !== 2)
       )
         throw Error('recordTransform must be {"kind": "align", "normalization": "none" or "percent"}');
+      // Panels and extensions (docs/reference/panel-extensions.md).
+      checkPluginKind(manifest);
       // Catalogs are flat string maps inside the source; option labels must be in English.
       const locales = checkLocaleMap(manifest.locales),
         catalogs: Record<string, Record<string, string>> = {};
@@ -258,6 +265,8 @@ export class Plugins {
       if (expectedId && manifest.id !== expectedId)
         throw Error('Updated manifest id does not match the installed plugin');
       if (existing && !expectedId) throw Error('Plugin already installed; use update');
+      if (existing && existing.kind !== manifest.kind)
+        throw Error(`An update cannot turn a ${existing.kind} into a ${manifest.kind}; remove it first`);
       const staging = join(tmp, 'staged');
       await fs.mkdir(staging);
       let bytes = 0;

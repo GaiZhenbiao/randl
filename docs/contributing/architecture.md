@@ -388,10 +388,11 @@ sent as they are. The frontend build writes gzip and Brotli copies of static tex
 | `backend/src/*.json`                                                                  | Shared limits (`panel-limits.json`, `selection-limits.json`) and run fields |
 | `frontend/src/`                                                                       | Svelte components, chart loading, routes, theme                             |
 | `frontend/src/plugins/`                                                               | Bundled panel plugins, the registry and the ECharts engine                  |
+| `frontend/src/extensions/`                                                            | Panel extensions: host, sites, slot layout and the media clock              |
 | `frontend/src/locales/`                                                               | Interface text catalogs                                                     |
 | `tests/`                                                                              | Unit, browser, performance and W&B SDK tests                                |
 | `scripts/`                                                                            | Demo seeding, docs generation, screenshots, maintenance scripts             |
-| `examples/plugins/`                                                                   | Installable plugin examples                                                 |
+| `examples/plugins/`, `examples/extensions/`                                           | Installable plugin and extension examples                                   |
 | `deploy/`                                                                             | Reverse-proxy example                                                       |
 | `docs/`                                                                               | Guides, references and these contributor notes                              |
 | `.data/`                                                                              | Default data directory (ignored)                                            |

@@ -472,6 +472,13 @@ h1 {
   height: 218px;
   position: relative;
 }
+/* The plot area holds the renderer's element, and the overlays and slots of the panel's
+   extensions around it when any are on. */
+.chart-area {
+  position: relative;
+  height: 100%;
+  width: 100%;
+}
 .chart-canvas {
   height: 100%;
   width: 100%;
@@ -5739,7 +5746,7 @@ aside {
   }
 }
 /* Grid cells: a virtualized, reflowing grid that scrolls inside the plot area. */
-.plot.has-cell-toolbar .chart-canvas {
+.plot.has-cell-toolbar .chart-area {
   height: calc(100% - 32px);
 }
 .cell-grid {
@@ -5910,6 +5917,80 @@ aside {
   position: absolute;
   top: var(--cds-spacing-03, 0.5rem);
   right: var(--cds-spacing-03, 0.5rem);
+}
+/* The file itself sits in a box that panel extensions may move aside for their slots. */
+.media-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* A tile's caption line with its extensions button, outside the file. */
+.media-caption-line {
+  flex: none;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02, 0.25rem);
+  min-width: 0;
+}
+.media-caption-line .media-caption {
+  flex: 1;
+  min-width: 0;
+}
+.media-footer .media-caption-line {
+  flex: 1;
+}
+/* Panel extensions (docs/reference/panel-extensions.md): overlays pass pointer events through
+   to the content below; slots hold the extensions' own content. */
+.extension-overlay {
+  pointer-events: none;
+}
+.extension-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.extension-slot {
+  overflow: hidden;
+}
+.extension-slot[hidden] {
+  display: none;
+}
+.bx--btn.extension-toggle {
+  flex: none;
+  min-height: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.extension-toggle[hidden] {
+  display: none;
+}
+.extension-toggle[data-warning='true'] svg {
+  fill: var(--cds-support-03);
+}
+.extension-menu ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05, 1rem);
+}
+.extension-menu-all {
+  display: flex;
+  gap: var(--cds-spacing-03, 0.5rem);
+  margin-bottom: var(--cds-spacing-05, 1rem);
+}
+.extension-menu-status {
+  margin-top: var(--cds-spacing-02, 0.25rem);
+  font-size: var(--cds-helper-text-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+.extension-menu .bx--inline-notification {
+  margin: 0 0 var(--cds-spacing-05, 1rem);
+  max-width: none;
 }
 /* Transparent images sit on a checkerboard of the theme's layers. */
 .media-checker {

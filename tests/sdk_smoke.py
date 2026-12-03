@@ -111,6 +111,19 @@ def main():
                     wandb.Video(str(reel_path), format="mp4", caption=f"Reel {i} · {k}") for k in range(3)
                 ]
             run.log(values)
+            if i == 8:
+                # Companion data for the first reel of step 8, for the demo panel extension
+                # (examples/extensions/frame-marks), uploaded beside the logged file. wandb 0.30
+                # names the logged file only through the bound object's `_path`.
+                logged = Path(values["reels"][0]._path)
+                companion = logged.with_suffix(".randl.json")
+                companion.write_text(json.dumps({
+                    "schema": "randl.companion", "version": 1,
+                    "extensions": {"frame-marks": {"format": 1, "data": {
+                        "fps": 10, "values": [round(math.sin(k / 8), 3) for k in range(80)],
+                    }}},
+                }))
+                run.save(str(companion), base_path=run.dir, policy="now")
         run.summary["result"] = 42
         upload = Path(directory) / "payload.bin"
         upload.write_bytes(payload)
@@ -180,6 +193,14 @@ def main():
             assert response.headers["Content-Range"] == f"bytes 100-199/{len(reel_bytes)}", response.headers
             assert response.read() == reel_bytes[100:200]
         assert reel["captions"] == [f"Reel 8 · {k}" for k in range(3)], reel
+        # The first reel's companion data is announced by its path, with what it declares.
+        companions = reels["entries"][0]["companions"]
+        first = reel["videos"][0]["path"]
+        assert list(companions) == [first], companions
+        assert companions[first]["extensions"] == {"frame-marks": 1}, companions
+        assert companions[first]["path"] == first[: first.rindex(".")] + ".randl.json", companions
+        companion = json.loads(get("/api/run-file-preview", run=run_id, path=companions[first]["path"]))
+        assert len(companion["extensions"]["frame-marks"]["data"]["values"]) == 80, companion
         assert post("/api/metrics", {"runs": [run_id]})["kinds"]["reels"] == ["videos"]
         for metric in ("gallery", "clips", "tones", "reels"):
             across = post("/api/media", {"runs": [run_id], "metric": metric, "across": "steps", "run": run_id})
@@ -233,6 +254,7 @@ def main():
         "histogram_and_table": "passed", "run_scoped_catalog": "passed",
         "image_audio_video": "passed", "media_byte_comparisons": 6,
         "media_steps_and_lists": "passed", "video_lists_and_ranges": "passed",
+        "companion_data": "passed",
     }))
 
 

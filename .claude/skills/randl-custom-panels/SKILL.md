@@ -112,6 +112,18 @@ unknown `settings.common` capability, an entry outside the folder, a symlink. Pl
 disabled; enabling runs the code in the dashboard with access to all data, so confirm with the
 user before enabling on a shared server.
 
+## Extensions of existing panels
+
+To add content to panels that already exist rather than a new panel type, write a panel
+extension: `"kind": "extension"` in `panel.json`, `extends: [{panels, point}]` (point `panel`
+for any panel's plot area, `media.item` for each image or video, or a custom panel's own
+`<id>.<name>`), optional `formats` for companion data it reads, an optional `slot: {edge, size}`,
+and a module exporting `extend({point, element, slot})` that returns `update`, `time`
+(optional), `resize` and `destroy`. Install and enable it like a panel; viewers turn it on and
+place its slot in each panel's settings. Contract:
+[panel extensions](../../../docs/reference/panel-extensions.md); example:
+[frame-marks](../../../examples/extensions/frame-marks/).
+
 ## Checklist
 
 - [ ] `id` unique; `version` bumped; every label key in `locales/en.json`.

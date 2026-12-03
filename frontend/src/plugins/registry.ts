@@ -1,5 +1,6 @@
 import { MessageError } from '../api';
 import type { ChartCursor, OpenTarget, PanelContext, Plugin, Renderer } from '../types';
+import type { ExtensionsAPI } from '../extensions/host';
 const builtins: Record<string, () => Promise<any>> = {
   line: () => import('./line'),
   area: () => import('./area'),
@@ -42,6 +43,8 @@ export async function mountPlugin(
   onError: (error: Error) => void = () => {},
   onCursor?: (cursor: ChartCursor | null) => void,
   onOpen?: (target: OpenTarget) => void,
+  /** The panel's extension host (docs/reference/panel-extensions.md). */
+  extensions?: ExtensionsAPI,
 ): Promise<Renderer> {
   const element = document.createElement('div');
   element.style.cssText = 'width:100%;height:100%';
@@ -65,6 +68,7 @@ export async function mountPlugin(
       onHover,
       onCursor,
       onOpen,
+      extensions,
     });
     if (
       !result ||

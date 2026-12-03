@@ -307,13 +307,16 @@ export class MediaCap {
   }
   /** A run's media entries with the sizes of their uploaded files. */
   async measure(run: string): Promise<CapEntry[]> {
-    const rows: { metric: number; step: number; x: number; paths: string[] }[] = await this.db.call(
-        'runMediaFiles',
-        run,
-      ),
+    const rows: {
+        metric: number;
+        step: number;
+        x: number;
+        paths: string[];
+        companions: string[];
+      }[] = await this.db.call('runMediaFiles', run),
       folder = runFolder(this.directory, run),
       sizes = new Map<string, number | null>();
-    for (const row of rows) for (const path of row.paths) sizes.set(path, null);
+    for (const row of rows) for (const path of [...row.paths, ...row.companions]) sizes.set(path, null);
     const paths = [...sizes.keys()];
     for (let start = 0; start < paths.length; start += 32)
       await Promise.all(
@@ -329,7 +332,9 @@ export class MediaCap {
       step: row.step,
       x: row.x,
       complete: row.paths.every((path) => sizes.get(path) != null),
-      files: row.paths.flatMap((path) => {
+      // A media file's companion data counts and goes with it when it exists; its absence
+      // never holds the entry back.
+      files: [...row.paths, ...row.companions].flatMap((path) => {
         const bytes = sizes.get(path);
         return bytes == null ? [] : [{ path, bytes }];
       }),
