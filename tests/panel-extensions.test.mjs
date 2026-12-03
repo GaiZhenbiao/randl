@@ -18,7 +18,7 @@ test('an extension shows where its data asks for it or the viewer turns it on', 
       id: 'marks',
       enabled: true,
       formats: [1, 2],
-      slot: { edge: 'bottom', size: 0.25 },
+      slots: [{ name: 'strip', edge: 'bottom', size: 0.25 }],
     },
     gauge = { id: 'gauge', enabled: true, formats: [1] },
     off = { id: 'off-one', enabled: false, formats: [1] };
@@ -43,9 +43,9 @@ test('an extension shows where its data asks for it or the viewer turns it on', 
   );
   // Slots follow the placement setting, else the manifest's edge.
   const on = extensionStates([marks, gauge], { marks: 1, gauge: 1 });
-  assert.deepEqual(activeSlots(on), [{ id: 'marks', edge: 'bottom', size: 0.25 }]);
-  assert.deepEqual(activeSlots(on, { marks: 'right' }), [
-    { id: 'marks', edge: 'right', size: 0.25 },
+  assert.deepEqual(activeSlots(on), [{ id: 'marks/strip', edge: 'bottom', size: 0.25 }]);
+  assert.deepEqual(activeSlots(on, { 'marks/strip': 'right' }), [
+    { id: 'marks/strip', edge: 'right', size: 0.25 },
   ]);
   assert.deepEqual(activeSlots(extensionStates([marks], {}, { marks: false })), []);
 });

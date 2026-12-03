@@ -478,7 +478,7 @@ try {
             metric: 'reels',
             title: 'flowing',
             section: 'ext',
-            settings: { mediaFiles: 1, layout: 'coverflow', extensionPlacement: { 'frame-marks': 'right' } },
+            settings: { mediaFiles: 1, layout: 'coverflow', extensionPlacement: { 'frame-marks/strip': 'right' } },
           },
         ],
         { visible: [run.id], sections: [{ id: 'ext', name: 'ext' }] },
@@ -552,7 +552,7 @@ try {
       .poll(markedSettings)
       .toMatchObject({
         extensions: { 'frame-marks': true },
-        extensionPlacement: { 'frame-marks': 'right' },
+        extensionPlacement: { 'frame-marks/strip': 'right' },
         options: { 'frame-marks': { marker: 'ring' } },
       });
     // Saving the panel while the extension is disabled keeps its choices and options.
@@ -562,7 +562,7 @@ try {
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(extensionEditor).toHaveCount(0);
     expect(await markedSettings()).toMatchObject({
-      extensionPlacement: { 'frame-marks': 'right' },
+      extensionPlacement: { 'frame-marks/strip': 'right' },
       options: { 'frame-marks': { marker: 'ring' } },
     });
     await call('/api/plugins/frame-marks/enable', {});

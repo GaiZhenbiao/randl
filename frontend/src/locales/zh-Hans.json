@@ -406,6 +406,7 @@
   "extensions.settings.placement.label": "插槽位置",
   "extensions.settings.placement.left": "左侧",
   "extensions.settings.placement.right": "右侧",
+  "extensions.settings.placement.slot": "{slot} 的位置",
   "extensions.settings.placement.top": "上方",
   "extensions.settings.shown.data": "数据需要时",
   "extensions.settings.shown.label": "显示",

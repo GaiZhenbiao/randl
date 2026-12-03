@@ -406,6 +406,7 @@
   "extensions.settings.placement.label": "Slot position",
   "extensions.settings.placement.left": "Left",
   "extensions.settings.placement.right": "Right",
+  "extensions.settings.placement.slot": "Position of {slot}",
   "extensions.settings.placement.top": "Above",
   "extensions.settings.shown.data": "When the data asks for it",
   "extensions.settings.shown.label": "Show",

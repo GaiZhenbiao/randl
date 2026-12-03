@@ -258,6 +258,10 @@ export class Plugins {
       if (Array.isArray(options) && options.length && !catalogs.en)
         throw Error('settings: options require an English catalog in locales.en');
       manifest.settings = checkPluginSettings(manifest.settings, catalogs.en);
+      // Slot labels name the extension's own English messages, as option labels do.
+      for (const slot of manifest.slots || [])
+        if (slot.label && typeof catalogs.en?.[slot.label] !== 'string')
+          throw Error(`slots: “${slot.name}” names “${slot.label}”, which locales.en does not define`);
       const entry = resolve(path, manifest.entry);
       if (!contained(path, entry) || !entry.endsWith('.js') || !(await fs.stat(entry)).isFile())
         throw Error('entry must be a JavaScript module inside the source directory');

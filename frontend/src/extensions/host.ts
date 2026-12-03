@@ -14,6 +14,7 @@ import {
   extensionStates,
   fitPicture,
   placeSlots,
+  slotKey,
   type Edge,
   type ExtensionState,
   type Rect,
@@ -83,7 +84,7 @@ type ExtensionModule = {
   extend?: (host: {
     point: string;
     element: HTMLElement;
-    slot: HTMLElement | null;
+    slots: Record<string, HTMLElement>;
     apiVersion: 1;
   }) => ExtensionInstance | Promise<ExtensionInstance>;
 };
@@ -125,10 +126,82 @@ export type ExtensionContext = {
   options: Record<string, OptionValue>;
   geometry: { width: number; height: number; picture: Rect; devicePixelRatio: number };
   dark: boolean;
+  theme: ExtensionTheme;
   locale: string;
   translate: Translator;
   localize: Localize;
 };
+/**
+ * randl's design tokens as resolved values for the current theme, so an extension's text and
+ * marks match the dashboard: IBM Plex type, Carbon's productive type scale, and its colour
+ * tokens.
+ */
+export type ExtensionTheme = {
+  dark: boolean;
+  font: { sans: string; mono: string };
+  type: Record<
+    'label' | 'body' | 'code' | 'heading',
+    { size: number; lineHeight: number; weight: number; letterSpacing: number }
+  >;
+  color: {
+    background: string;
+    layer: string;
+    layerAlt: string;
+    border: string;
+    borderStrong: string;
+    text: string;
+    textSecondary: string;
+    textInverse: string;
+    interactive: string;
+    focus: string;
+    error: string;
+    success: string;
+    warning: string;
+    info: string;
+    overlay: string;
+  };
+};
+/** The theme from the Carbon tokens in effect at an element, with Carbon's own values as fallbacks. */
+export function readTheme(element: Element, dark: boolean): ExtensionTheme {
+  const style = getComputedStyle(element),
+    token = (names: string[], light: string, darkValue: string) =>
+      names.map((name) => style.getPropertyValue(name).trim()).find(Boolean) ||
+      (dark ? darkValue : light);
+  return {
+    dark,
+    font: {
+      sans: "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
+      mono: "'IBM Plex Mono', Menlo, monospace",
+    },
+    type: {
+      label: { size: 12, lineHeight: 16, weight: 400, letterSpacing: 0.32 },
+      body: { size: 14, lineHeight: 18, weight: 400, letterSpacing: 0.16 },
+      code: { size: 12, lineHeight: 16, weight: 400, letterSpacing: 0.32 },
+      heading: { size: 14, lineHeight: 18, weight: 600, letterSpacing: 0.16 },
+    },
+    color: {
+      background: token(['--cds-background', '--cds-ui-background'], '#ffffff', '#161616'),
+      layer: token(['--cds-layer-01', '--cds-ui-01'], '#f4f4f4', '#262626'),
+      layerAlt: token(['--cds-layer-02', '--cds-ui-02'], '#ffffff', '#393939'),
+      border: token(['--cds-border-subtle-01', '--cds-ui-03'], '#e0e0e0', '#393939'),
+      borderStrong: token(['--cds-border-strong-01', '--cds-ui-04'], '#8d8d8d', '#6f6f6f'),
+      text: token(['--cds-text-primary', '--cds-text-01'], '#161616', '#f4f4f4'),
+      textSecondary: token(['--cds-text-secondary', '--cds-text-02'], '#525252', '#c6c6c6'),
+      textInverse: token(['--cds-text-inverse', '--cds-inverse-01'], '#ffffff', '#161616'),
+      interactive: token(['--cds-interactive-01', '--cds-interactive'], '#0f62fe', '#0f62fe'),
+      focus: token(['--cds-focus'], '#0f62fe', '#ffffff'),
+      error: token(['--cds-support-error', '--cds-support-01'], '#da1e28', '#fa4d56'),
+      success: token(['--cds-support-success', '--cds-support-02'], '#24a148', '#42be65'),
+      warning: token(['--cds-support-warning', '--cds-support-03'], '#f1c21b', '#f1c21b'),
+      info: token(['--cds-support-info', '--cds-support-04'], '#0043ce', '#4589ff'),
+      overlay: token(
+        ['--cds-overlay', '--cds-overlay-01'],
+        'rgba(22, 22, 22, 0.5)',
+        'rgba(22, 22, 22, 0.7)',
+      ),
+    },
+  };
+}
 export type SiteUse = 'panel' | 'tile' | 'stage' | 'peek';
 type HostContext = {
   settings: PlotSettings;
@@ -244,6 +317,7 @@ export class ExtensionHost {
   choices(): Record<string, boolean> {
     return { ...this.context?.settings.extensions, ...this.chosen };
   }
+  /** The edges the viewer chose for slots, by `<extension id>/<slot name>`. */
   placement(): Record<string, Edge> {
     return this.context?.settings.extensionPlacement || {};
   }
@@ -254,7 +328,7 @@ export class ExtensionHost {
         id: plugin.id,
         enabled: plugin.enabled,
         formats: plugin.formats,
-        slot: plugin.slot,
+        slots: plugin.slots,
       })),
       declared,
       this.choices(),
@@ -298,7 +372,8 @@ type Mounted = {
   /** What the instance was last sent, so an unchanged context is not sent again. */
   sent?: unknown[];
   layer: HTMLElement;
-  slot: HTMLElement | null;
+  /** Its slots' elements, by slot name. */
+  slots: Record<string, HTMLElement>;
   instance?: ExtensionInstance;
   localize?: Localize;
   failed?: string;
@@ -394,14 +469,16 @@ export class Site {
     layer.className = 'extension-layer';
     layer.dataset.extension = id;
     this.overlay.append(layer);
-    const slotted = !!plugin.slot,
-      slot = slotted ? document.createElement('div') : null;
-    if (slot) {
+    const slots: Record<string, HTMLElement> = {};
+    for (const { name } of plugin.slots || []) {
+      const slot = document.createElement('div');
       slot.className = 'extension-slot';
       slot.dataset.extension = id;
+      slot.dataset.slot = name;
       this.options.container.append(slot);
+      slots[name] = slot;
     }
-    const mounted: Mounted = { plugin, layer, slot, ready: Promise.resolve() };
+    const mounted: Mounted = { plugin, layer, slots, ready: Promise.resolve() };
     mounted.ready = (async () => {
       try {
         const [module, localize] = await Promise.all([
@@ -413,7 +490,7 @@ export class Site {
         const instance = await module.extend({
           point: this.point,
           element: layer,
-          slot,
+          slots,
           apiVersion: 1,
         });
         if (
@@ -447,7 +524,7 @@ export class Site {
     // Updates still waiting for data find no instance.
     mounted.instance = undefined;
     mounted.layer.remove();
-    mounted.slot?.remove();
+    for (const slot of Object.values(mounted.slots)) slot.remove();
   }
   private call(mounted: Mounted, method: 'time' | 'resize' | 'destroy', value?: MediaTime) {
     if (!mounted.instance) return;
@@ -512,6 +589,7 @@ export class Site {
         options,
         geometry,
         dark: env.dark,
+        theme: readTheme(mounted.layer, env.dark),
         locale: env.locale,
         translate: env.translate,
         localize: mounted.localize!,
@@ -534,7 +612,7 @@ export class Site {
     if (this.destroyed) return;
     const { container, content } = this.options,
       slots = activeSlots(this.states, this.host.placement()).filter((slot) =>
-        this.mounted.has(slot.id),
+        this.mounted.has(slot.id.slice(0, slot.id.indexOf('/'))),
       ),
       active = this.mounted.size > 0;
     if (!active && !this.laidOut) return;
@@ -562,10 +640,10 @@ export class Site {
     set(this.overlay, placed.content);
     if (!this.overlay.isConnected) container.append(this.overlay);
     for (const mounted of this.mounted.values())
-      if (mounted.slot) {
-        const rect = placed.slots[mounted.plugin.id];
-        mounted.slot.hidden = !rect;
-        if (rect) set(mounted.slot, rect);
+      for (const [name, slot] of Object.entries(mounted.slots)) {
+        const rect = placed.slots[slotKey(mounted.plugin.id, name)];
+        slot.hidden = !rect;
+        if (rect) set(slot, rect);
       }
     this.laidOut = true;
   }

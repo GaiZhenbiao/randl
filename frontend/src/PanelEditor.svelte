@@ -352,8 +352,9 @@
     if (choice !== 'data') own[id] = choice === 'on';
     settings = withSetting(settings, 'extensions', Object.keys(own).length ? own : undefined);
   }
-  function placeExtension(id: string, edge: string) {
-    const own = { ...settings.extensionPlacement, [id]: edge as 'top' | 'bottom' | 'left' | 'right' };
+  /** Places one slot, keyed `<extension id>/<slot name>`. */
+  function placeExtension(key: string, edge: string) {
+    const own = { ...settings.extensionPlacement, [key]: edge as 'top' | 'bottom' | 'left' | 'right' };
     settings = withSetting(settings, 'extensionPlacement', own);
   }
   let optionTabs = $derived(
@@ -919,11 +920,14 @@
         value="on"
         text={$t('extensions.settings.shown.on')}
       /><SelectItem value="off" text={$t('extensions.settings.shown.off')} /></Select
-    >{#if plugin.slot}{@const proposed = plugin.slot.edge}<Select
-        labelText={$t('extensions.settings.placement.label')}
-        selected={effective.extensionPlacement?.[plugin.id] || proposed}
-        on:change={(event) =>
-          placeExtension(plugin.id, (event.target as HTMLSelectElement).value)}
+    >{#each plugin.slots || [] as slot (slot.name)}{@const key = plugin.id + '/' + slot.name}<Select
+        labelText={(plugin.slots || []).length > 1
+          ? $t('extensions.settings.placement.slot', {
+              slot: slot.label && localizers[plugin.id] ? optionText(plugin)(slot.label) : slot.name,
+            })
+          : $t('extensions.settings.placement.label')}
+        selected={effective.extensionPlacement?.[key] || slot.edge}
+        on:change={(event) => placeExtension(key, (event.target as HTMLSelectElement).value)}
         ><SelectItem value="top" text={$t('extensions.settings.placement.top')} /><SelectItem
           value="bottom"
           text={$t('extensions.settings.placement.bottom')}
@@ -931,7 +935,7 @@
           value="right"
           text={$t('extensions.settings.placement.right')}
         /></Select
-      >{/if}{#if localizers[plugin.id]}{#each optionsAt(plugin.settings.options.filter(inScope), 'display', undefined, noAnchors) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
+      >{/each}{#if localizers[plugin.id]}{#each optionsAt(plugin.settings.options.filter(inScope), 'display', undefined, noAnchors) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
   {/each}
 {/snippet}
 

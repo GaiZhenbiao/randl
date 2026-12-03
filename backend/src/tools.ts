@@ -3,7 +3,7 @@ import selectionLimits from './selection-limits.json' with { type: 'json' };
 import { checkSelectionLimits } from './selection-limits.js';
 import panelLimits from './panel-limits.json' with {type:'json'};
 import {KeyedLocks} from './locks.js';
-import { invalidOption, optionKeyPattern, optionLimits, pluginIdPattern, slotEdges } from './plugin-options.js';
+import { invalidOption, optionKeyPattern, optionLimits, pluginIdPattern, slotEdges, slotKeyPattern } from './plugin-options.js';
 import { randomUUID } from 'node:crypto';
 import type { DB } from './db.js';
 import {
@@ -165,11 +165,12 @@ export const settingsSchema = schema({
     propertyNames: { pattern: pluginIdPattern.source },
     additionalProperties: { type: 'boolean' },
   },
-  // The edge each extension's slot takes, overriding the edge its manifest proposes.
+  // The edge each extension slot takes, by `<extension id>/<slot name>`, overriding the
+  // edge its manifest proposes.
   extensionPlacement: {
     type: 'object',
-    maxProperties: optionLimits.plugins,
-    propertyNames: { pattern: pluginIdPattern.source },
+    maxProperties: optionLimits.plugins * 4,
+    propertyNames: { pattern: slotKeyPattern.source },
     additionalProperties: { type: 'string', enum: [...slotEdges] },
   },
   // Plugin option values by plugin ID; each installed plugin's descriptors check them in Tools.

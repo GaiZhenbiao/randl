@@ -5,7 +5,8 @@
 // - over any panel's plot area (the `panel` point), the number of series, and their names in
 //   the slot.
 // Companion data, format 1: {"fps": 30, "values": [number or null, one per frame]}.
-export function extend({ point, element, slot }) {
+export function extend({ point, element, slots }) {
+  const slot = slots.strip;
   const overlay = document.createElement('canvas'),
     strip = slot && document.createElement('canvas');
   overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';

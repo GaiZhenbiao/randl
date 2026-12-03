@@ -406,6 +406,7 @@
   "extensions.settings.placement.label": "슬롯 위치",
   "extensions.settings.placement.left": "왼쪽",
   "extensions.settings.placement.right": "오른쪽",
+  "extensions.settings.placement.slot": "{slot} 위치",
   "extensions.settings.placement.top": "위",
   "extensions.settings.shown.data": "데이터가 요청할 때",
   "extensions.settings.shown.label": "표시",

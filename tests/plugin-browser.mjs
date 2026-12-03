@@ -141,13 +141,16 @@ const modules = new Map([
   // An extension of that point, and of every panel's plot area.
   [
     'row-marks',
-    `export function extend({ point, element, slot }) {
+    `export function extend({ point, element, slots }) {
+      const slot = slots.side;
       return {
         update(context) {
           element.textContent = point === 'panel'
             ? 'panel:' + context.chart.series.length + ':' + context.options.tone
             : 'mark:' + context.item.run;
           if (slot) slot.textContent = 'slot:' + (context.item?.run || 'panel');
+          const { theme } = context;
+          element.dataset.theme = [theme.dark, /^(#|rgb)/.test(theme.color.text), theme.font.sans.includes('IBM Plex'), theme.type.label.size].join(':');
         },
         resize() {},
         destroy() { element.replaceChildren(); },
@@ -179,7 +182,7 @@ try {
       let mode = $state('healthy');
       const info = id => ({id, kind:'panel', name:id, entry:'panel.js', revision:'fixture', builtin:false, enabled:true, renderer:id==='shared-pairs'?'echarts':'dom', settings:{common:[], options:[]}, ...(id==='row-panel'?{extensionPoints:['row']}:{})});
       installedPlugins.set([info('healthy'), info('row-panel'), {id:'row-marks', kind:'extension', name:'Row marks', version:'1.0.0', entry:'panel.js', revision:'fixture', builtin:false, enabled:true,
-        extends:[{panels:['row-panel'], point:'row-panel.row'}, {panels:['healthy'], point:'panel'}], slot:{edge:'right', size:0.5},
+        extends:[{panels:['row-panel'], point:'row-panel.row'}, {panels:['healthy'], point:'panel'}], slots:[{name:'side', edge:'right', size:0.5}],
         settings:{common:[], options:[{key:'tone', tab:'display', type:'select', default:'plain', label:'tone', choices:[{value:'plain', label:'plain'}, {value:'bold', label:'bold'}]}]}}]);
       const marks = {extensions:{'row-marks':true}, options:{'row-marks':{tone:'bold'}}};
       const runs = [{id:'fixture/run',name:'fixture',display_name:'Fixture run',revision:1}];
@@ -493,6 +496,8 @@ try {
       // The plot area of an ordinary panel, with the panel's data and the extension's option.
       const extended = page.locator('[data-panel-id="extended"]');
       await expect(extended.locator('.extension-layer')).toHaveText('panel:1:bold');
+      // The theme arrives resolved: randl's colour tokens, IBM Plex type and the type scale.
+      await expect(extended.locator('.extension-layer')).toHaveAttribute('data-theme', 'false:true:true:12');
       await expect(extended.locator('.extension-slot')).toHaveText('slot:panel');
       await expect(extended.locator('.chart-canvas')).toHaveText('healthy-ready');
       // A panel that does not turn it on is unchanged.

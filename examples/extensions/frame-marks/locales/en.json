@@ -3,6 +3,7 @@
   "options.marker.dot": "Dot",
   "options.marker.ring": "Ring",
   "options.color.label": "Mark color",
+  "slots.strip": "Value strip",
   "overlay.frame": "Frame {frame} · {value}",
   "panel.series": "{count} series"
 }

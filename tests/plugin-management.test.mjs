@@ -205,7 +205,7 @@ test('extensions install like panels, declare what they extend, and are never pa
   const demo = join(process.cwd(), 'examples/extensions/frame-marks');
   const installed = await server.plugins.install(demo);
   assert.deepEqual(
-    [installed.kind, installed.enabled, installed.formats, installed.slot.edge],
+    [installed.kind, installed.enabled, installed.formats, installed.slots[0].edge],
     ['extension', false, [1], 'bottom'],
   );
   assert.deepEqual(installed.extends, [{ panels: ['image', 'video'], point: 'media.item' }, { panels: ['*'], point: 'panel' }]);
@@ -224,14 +224,17 @@ test('extensions install like panels, declare what they extend, and are never pa
     metric: 'clip',
     settings: {
       extensions: { [installed.id]: true },
-      extensionPlacement: { [installed.id]: 'right' },
+      extensionPlacement: { [installed.id + '/strip']: 'right' },
       options: { [installed.id]: { marker: 'ring' } },
     },
   });
-  assert.deepEqual(added.body.panels[0].settings.extensionPlacement, { [installed.id]: 'right' });
+  assert.deepEqual(added.body.panels[0].settings.extensionPlacement, {
+    [installed.id + '/strip']: 'right',
+  });
   for (const settings of [
     { options: { [installed.id]: { marker: 'square' } } },
-    { extensionPlacement: { [installed.id]: 'middle' } },
+    { extensionPlacement: { [installed.id + '/strip']: 'middle' } },
+    { extensionPlacement: { [installed.id]: 'right' } },
     { extensions: { [installed.id]: 'yes' } },
   ]) {
     const refused = await server.app.inject({
@@ -262,7 +265,12 @@ test('extensions install like panels, declare what they extend, and are never pa
     ['bad-point', { kind: 'extension', extends: [{ panels: ['video'], point: 'Item' }] }, /extends/],
     ['bad-panel-id', { kind: 'extension', extends: [{ panels: ['Video'], point: 'panel' }] }, /extends/],
     ['bad-formats', { kind: 'extension', ...target, formats: [0] }, /formats/],
-    ['bad-slot', { kind: 'extension', ...target, slot: { edge: 'middle', size: 1 } }, /slot/],
+    ['bad-slot', { kind: 'extension', ...target, slots: [{ name: 'a', edge: 'middle', size: 1 }] }, /slots/],
+    [
+      'repeated-slot',
+      { kind: 'extension', ...target, slots: [{ name: 'a', edge: 'top', size: 1 }, { name: 'a', edge: 'left', size: 1 }] },
+      /slots/,
+    ],
     ['bad-data-kind', { kind: 'extension', ...target, dataKind: 'media' }, /dataKind/],
     ['panel-extends', { extends: target.extends }, /extends/],
     ['bad-points', { extensionPoints: ['a', 'a'] }, /extensionPoints/],

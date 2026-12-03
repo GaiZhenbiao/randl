@@ -385,18 +385,20 @@ export const hostPoints = ['panel', 'media.item'] as const;
 export const pointPattern = /^(panel|[a-z][a-z0-9-]{1,63}\.[a-z][a-zA-Z0-9]{0,31})$/;
 const pointName = /^[a-z][a-zA-Z0-9]{0,31}$/;
 export const slotEdges = ['top', 'bottom', 'left', 'right'] as const;
+/** A slot's key in the `extensionPlacement` setting: `<extension id>/<slot name>`. */
+export const slotKeyPattern = /^[a-z][a-z0-9-]{1,63}\/[a-z][a-zA-Z0-9]{0,31}$/;
 export type SlotEdge = (typeof slotEdges)[number];
 /** A panel extension's declarations (docs/reference/panel-extensions.md). */
 export type ExtensionManifest = {
   extends: { panels: string[]; point: string }[];
   formats?: number[];
-  slot?: { edge: SlotEdge; size: number };
+  slots?: { name: string; edge: SlotEdge; size: number; label?: string }[];
   peek?: boolean;
 };
 /**
  * Checks a manifest's `kind` and the fields that go with it, and sets `kind`. A panel may list
  * its own extension points; an extension names the panels and points it extends, the data
- * formats it reads, and the slot it fills beside the content.
+ * formats it reads, and the slots it fills beside the content.
  */
 export function checkPluginKind(manifest: Record<string, any>) {
   const kind = manifest.kind ?? 'panel';
@@ -406,7 +408,7 @@ export function checkPluginKind(manifest: Record<string, any>) {
     throw Error(message);
   };
   if (kind === 'panel') {
-    for (const field of ['extends', 'formats', 'slot', 'peek'])
+    for (const field of ['extends', 'formats', 'slots', 'peek'])
       if (manifest[field] !== undefined) fail(`${field} belongs to extensions (kind: extension)`);
     const points = manifest.extensionPoints;
     if (
@@ -454,16 +456,29 @@ export function checkPluginKind(manifest: Record<string, any>) {
       formats.some((format) => !Number.isInteger(format) || format < 1))
   )
     fail('formats must list 1 to 32 distinct positive integers');
-  const slot = manifest.slot;
-  if (
-    slot !== undefined &&
-    (!isObject(slot) ||
-      Object.keys(slot).some((key) => key !== 'edge' && key !== 'size') ||
-      !slotEdges.includes(slot.edge) ||
-      !finite(slot.size) ||
-      slot.size <= 0 ||
-      slot.size > 4)
-  )
-    fail('slot must be {edge: top, bottom, left or right, size: above 0 and at most 4}');
+  const slots = manifest.slots;
+  if (slots !== undefined) {
+    if (!Array.isArray(slots) || !slots.length || slots.length > 4)
+      fail('slots must list 1 to 4 slots');
+    const names = new Set();
+    for (const slot of slots) {
+      if (
+        !isObject(slot) ||
+        Object.keys(slot).some((key) => !['name', 'edge', 'size', 'label'].includes(key)) ||
+        typeof slot.name !== 'string' ||
+        !pointName.test(slot.name) ||
+        names.has(slot.name) ||
+        !slotEdges.includes(slot.edge) ||
+        !finite(slot.size) ||
+        slot.size <= 0 ||
+        slot.size > 4 ||
+        (slot.label !== undefined && !messageKey(slot.label))
+      )
+        fail(
+          'slots are {name, edge: top, bottom, left or right, size: above 0 and at most 4, label?} with distinct names',
+        );
+      names.add(slot.name);
+    }
+  }
   if (manifest.peek !== undefined && typeof manifest.peek !== 'boolean') fail('peek must be true or false');
 }

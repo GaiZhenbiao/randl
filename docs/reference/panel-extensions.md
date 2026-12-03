@@ -4,7 +4,7 @@ A panel extension adds content to panels without changing them: it draws over a 
 content and fills slots beside it. Every panel can be extended, built-in and custom alike. A
 run's media can carry companion data that names the extension that displays it, so a producer
 reports only raw data, and the extension, which is installed and updated on its own, decides
-how it looks. Viewers turn each extension on or off per panel, move its slot, and set its
+how it looks. Viewers turn each extension on or off per panel, move its slots, and set its
 options in the panel's settings.
 
 An extension is a [panel plugin](panel-api.md) of a second kind: the same folder layout,
@@ -26,23 +26,23 @@ installation, revisions, updates, catalogs, option descriptors and trust rule. T
     { "panels": ["*"], "point": "panel" }
   ],
   "formats": [1],
-  "slot": { "edge": "bottom", "size": 0.25 },
+  "slots": [{ "name": "strip", "edge": "bottom", "size": 0.25, "label": "slots.strip" }],
   "settings": { "options": [] },
   "locales": { "en": "locales/en.json" }
 }
 ```
 
-| Field      | Rule                                                                                                                                                                                                             |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`     | `extension`. Panels have `panel`, the default.                                                                                                                                                                   |
-| `extends`  | Required. 1–16 targets `{panels, point}`: `panels` lists panel plugin IDs, built-in or installed, or `"*"` for every panel; `point` names an [extension point](#extension-points).                               |
-| `formats`  | Optional. 1–32 distinct positive integers: the companion data formats the extension reads. Without it, the extension shows only where viewers turn it on.                                                        |
-| `slot`     | Optional. `{edge, size}`: the edge (`top`, `bottom`, `left`, `right`) of the slot the extension fills, and its size as a share of the content's height (top, bottom) or width (left, right), above 0, at most 4. |
-| `peek`     | Optional. `false` keeps the extension out of Coverflow's neighbouring items.                                                                                                                                     |
-| `settings` | `options` only, with the descriptors of [Option descriptors](panel-api.md#option-descriptors). An extension has no `common` capabilities.                                                                        |
+| Field      | Rule                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`     | `extension`. Panels have `panel`, the default.                                                                                                                                                                                                                                                                                                                                   |
+| `extends`  | Required. 1–16 targets `{panels, point}`: `panels` lists panel plugin IDs, built-in or installed, or `"*"` for every panel; `point` names an [extension point](#extension-points).                                                                                                                                                                                               |
+| `formats`  | Optional. 1–32 distinct positive integers: the companion data formats the extension reads. Without it, the extension shows only where viewers turn it on.                                                                                                                                                                                                                        |
+| `slots`    | Optional. 1–4 slots beside the content, each `{name, edge, size, label?}`: a distinct `name` (a letter, then up to 31 letters or digits), the `edge` it proposes (`top`, `bottom`, `left`, `right`), its size as a share of the content's height (top, bottom) or width (left, right), above 0, at most 4, and a `label` message key of the extension's catalogs for the editor. |
+| `peek`     | Optional. `false` keeps the extension out of Coverflow's neighbouring items.                                                                                                                                                                                                                                                                                                     |
+| `settings` | `options` only, with the descriptors of [Option descriptors](panel-api.md#option-descriptors). An extension has no `common` capabilities.                                                                                                                                                                                                                                        |
 
 An extension has no `dataKind`, `metricTypes`, `metricSelection`, `renderer`,
-`recordTransform` or `extensionPoints`, and a panel has no `extends`, `formats`, `slot` or
+`recordTransform` or `extensionPoints`, and a panel has no `extends`, `formats`, `slots` or
 `peek`; the install refuses either. Extensions never appear in the panel type list or in
 automatic panels, and `panel_add` and `panel_update` refuse an extension as a panel's plugin
 with `PLUGIN_NOT_PANEL`. `plugins_list` reports each plugin's `kind`.
@@ -53,7 +53,7 @@ The entry module exports `extend`, called once for each place the extension show
 of a panel for an item point, and each panel for the `panel` point.
 
 ```js
-export function extend({ point, element, slot, apiVersion }) {
+export function extend({ point, element, slots, apiVersion }) {
   return {
     update(context) {}, // the item's data, options, geometry, theme and language
     time(media) {}, // optional: {time, playing, rate} of a video item
@@ -67,7 +67,7 @@ export function extend({ point, element, slot, apiVersion }) {
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `point`      | The extension point.                                                                                              |
 | `element`    | A layer over the content, `position: absolute` over its box. Pointer events pass through it to the content below. |
-| `slot`       | The element of the extension's slot beside the content, or `null` without a `slot` in the manifest.               |
+| `slots`      | The element of each slot beside the content, by slot name; empty without `slots` in the manifest.                 |
 | `apiVersion` | `1`.                                                                                                              |
 
 `update(context)` is called when the extension mounts, and again when its data, options,
@@ -84,6 +84,7 @@ the panel's settings, the theme, the language or the layout change:
 | `options`                                 | The extension's options, resolved through the workspace, section and panel layers and defaulted.                                                               |
 | `geometry`                                | `{width, height, picture, devicePixelRatio}`: the layer's size in CSS pixels, and `picture`, the box the content's picture fills inside it after letterboxing. |
 | `dark`, `locale`, `translate`, `localize` | As in a panel's [update context](panel-api.md#update-context); `localize` reads the extension's catalogs.                                                      |
+| `theme`                                   | randl's design tokens resolved for the current theme; see [Theme and text](#theme-and-text).                                                                   |
 
 `time(media)` is called on every frame a video presents while it plays (its
 `requestVideoFrameCallback` media time), and after seeks, pauses and playback rate changes.
@@ -92,10 +93,30 @@ the panel's settings, the theme, the language or the layout change:
 every frame.
 
 `resize()` is called when the layer's size changes; `update` follows with the new `geometry`.
-`destroy()` releases what the extension made; the host then removes `element` and `slot`.
+`destroy()` releases what the extension made; the host then removes `element` and the slots.
 An exception in any method is caught, and named in the item's extensions menu where the item has
 one; the content and other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
 `devicePixelRatio` keeps strokes sharp.
+
+### Theme and text
+
+`element` and the slots are ordinary elements of the dashboard's document, so an extension can
+draw with HTML and CSS as well as canvases: several layers of its own inside `element`, and text
+as elements, which stays crisp at every size and zoom, selectable and readable by assistive
+technology. `context.theme` gives randl's design language as values, and a new theme or language
+calls `update` again:
+
+| `theme.` | Contents                                                                                                                                                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dark`   | True in the dark theme.                                                                                                                                                                                                     |
+| `font`   | `sans` and `mono`: the IBM Plex families the dashboard ships, as CSS `font-family` values.                                                                                                                                  |
+| `type`   | `label`, `body`, `code` and `heading` of Carbon's productive type scale: `{size, lineHeight, weight, letterSpacing}` in CSS pixels.                                                                                         |
+| `color`  | `background`, `layer`, `layerAlt`, `border`, `borderStrong`, `text`, `textSecondary`, `textInverse`, `interactive`, `focus`, `error`, `success`, `warning`, `info`, `overlay`: the current values of randl's colour tokens. |
+
+Text and marks over media follow the dashboard's rules: text contrasts at least 4.5:1 with what
+is behind it, and marks and controls 3:1. Over a picture, whose colours vary, give text a
+backing (a `layer` chip or the `overlay` colour) or a dark halo, and never carry meaning by
+colour alone. Labels use `type.label`, readouts the mono family so digits keep their width.
 
 ## Extension points
 
@@ -176,16 +197,19 @@ panel layers like every [host setting](panel-api.md#host-settings):
 
 ```json
 "extensions": { "frame-marks": true },
-"extensionPlacement": { "frame-marks": "right" }
+"extensionPlacement": { "frame-marks/strip": "right" }
 ```
 
 - `extensions`: extension ID to `true` (on, also without data) or `false` (off).
-- `extensionPlacement`: extension ID to the edge its slot takes instead of the manifest's.
+- `extensionPlacement`: `<extension id>/<slot name>` to the edge that slot takes instead of the
+  manifest's.
+- Both cascade by key: a layer sets some extensions or slots and inherits the others; a panel's
+  own changes merge into its layer.
 - Extension options: `options[<extension id>][<key>]`, checked against the extension's
   descriptors on every view write like a panel's options.
 
 The panel editor's **Display** tab lists each extension that applies to the panel: **Show**
-(when the data asks for it, always, never), **Slot position**, and its options; section and
+(when the data asks for it, always, never), the position of each slot, and its options; section and
 workspace settings list the extensions of their panels. Each media item whose data asks for an
 extension, or that shows one, has an extensions button on its caption line, outside the file: a
 switch per extension, which sets the panel's choice for all its items, and the notices of the

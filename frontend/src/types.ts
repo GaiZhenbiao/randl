@@ -42,7 +42,7 @@ export type PlotSettings = {
   mediaFiles?: number;
   /** Panel extensions on (true) or off (false) by ID; an absent one shows where its data asks. */
   extensions?: Record<string, boolean>;
-  /** The edge each extension's slot takes, by ID, instead of its manifest's. */
+  /** The edge each extension slot takes, by `<extension id>/<slot name>`, instead of its manifest's. */
   extensionPlacement?: Record<string, 'top' | 'bottom' | 'left' | 'right'>;
   /** Plugin option values by plugin ID, checked against each plugin's descriptors. */
   options?: Record<string, Record<string, OptionValue>>;
@@ -152,8 +152,14 @@ export type Plugin = {
   extends?: { panels: string[]; point: string }[];
   /** Extensions: the companion data formats they read. */
   formats?: number[];
-  /** Extensions: the slot they take beside the content. */
-  slot?: { edge: 'top' | 'bottom' | 'left' | 'right'; size: number };
+  /** Extensions: the slots they fill beside the content. */
+  slots?: {
+    name: string;
+    edge: 'top' | 'bottom' | 'left' | 'right';
+    size: number;
+    /** A message key of the extension's catalogs. */
+    label?: string;
+  }[];
   /** Extensions: false when they draw nothing in Coverflow's neighbouring items. */
   peek?: boolean;
 };

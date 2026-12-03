@@ -8,11 +8,14 @@ export type ExtensionInfo = {
   id: string;
   enabled: boolean;
   formats?: number[];
-  slot?: { edge: Edge; size: number };
+  slots?: { name: string; edge: Edge; size: number }[];
 };
-/** A slot an extension takes beside the content: its edge, and its size as a share of the
- * content's width (left, right) or height (top, bottom). */
+/**
+ * A slot an extension takes beside the content, keyed `<extension id>/<slot name>`: its edge,
+ * and its size as a share of the content's width (left, right) or height (top, bottom).
+ */
 export type Slot = { id: string; edge: Edge; size: number };
+export const slotKey = (extension: string, slot: string) => extension + '/' + slot;
 /**
  * What happens to each extension at an item:
  * - `on`: it mounts;
@@ -59,8 +62,11 @@ export function activeSlots(
   placement: Record<string, Edge> = {},
 ): Slot[] {
   return states.flatMap(({ id, state, extension }) =>
-    state === 'on' && extension?.slot
-      ? [{ id, edge: placement[id] || extension.slot.edge, size: extension.slot.size }]
+    state === 'on'
+      ? (extension?.slots || []).map((slot) => {
+          const key = slotKey(id, slot.name);
+          return { id: key, edge: placement[key] || slot.edge, size: slot.size };
+        })
       : [],
   );
 }

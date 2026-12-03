@@ -406,6 +406,7 @@
   "extensions.settings.placement.label": "スロットの位置",
   "extensions.settings.placement.left": "左",
   "extensions.settings.placement.right": "右",
+  "extensions.settings.placement.slot": "{slot} の位置",
   "extensions.settings.placement.top": "上",
   "extensions.settings.shown.data": "データが求めるとき",
   "extensions.settings.shown.label": "表示",

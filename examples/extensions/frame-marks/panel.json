@@ -10,7 +10,7 @@
     { "panels": ["*"], "point": "panel" }
   ],
   "formats": [1],
-  "slot": { "edge": "bottom", "size": 0.25 },
+  "slots": [{ "name": "strip", "edge": "bottom", "size": 0.25, "label": "slots.strip" }],
   "settings": {
     "options": [
       { "key": "marker", "tab": "display", "type": "select", "control": "radio", "default": "dot", "label": "options.marker.label",
