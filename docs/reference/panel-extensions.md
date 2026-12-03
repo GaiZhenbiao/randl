@@ -104,7 +104,8 @@ one; the content and other extensions keep working. Draw for the displayed size:
 
 `context.layout({crop, slots})` changes how the host lays out this item:
 
-- `crop: [x, y, width, height]`, in the picture's own pixels, shows only that part of the picture
+- `crop: [x, y, width, height]`, in the item's pixels (its `width` and `height`, else the
+  picture's own), shows only that part of the picture
   in the content box, as when a video is an atlas of panels and one of them is the picture. The
   host crops the media element itself with `object-view-box`, so a video's own controls stay
   over what it shows and keep working; the item's aspect follows the crop. `geometry.crop` then

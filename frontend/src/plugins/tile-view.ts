@@ -258,13 +258,14 @@ export class TileGrid {
       state.cap,
       (w) => state.height(0, w),
     );
-    const geometry = gridGeometry(content, size),
-      columns = geometry.columns;
-    let width = geometry.width;
+    const geometry = gridGeometry(content, size);
+    let columns = geometry.columns,
+      width = geometry.width;
     // The room under the grid's own top margin.
-    const room = viewport - this.grid.offsetTop;
+    const room = viewport - (parseFloat(getComputedStyle(this.grid).marginTop) || 0);
     if (state.fitHeight && room > 0 && state.height(0, width) > room) {
-      // The widest tile whose height still fits, by bisection.
+      // The widest tile whose height still fits, by bisection; narrower tiles make room for
+      // more columns.
       let low = 40,
         high = width;
       for (let step = 0; step < 24; step++) {
@@ -273,6 +274,7 @@ export class TileGrid {
         else low = middle;
       }
       width = Math.max(40, low);
+      columns = Math.max(1, Math.floor((content + tileGap) / (width + tileGap)));
     }
     const changed = columns !== this.columns || Math.abs(width - this.width) > 0.5;
     this.effectiveSize = size;

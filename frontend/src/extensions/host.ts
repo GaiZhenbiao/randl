@@ -484,9 +484,17 @@ export class Site {
     }
   }
   /** Shows only the crop of the media's picture, through `object-view-box` in percentages. */
+  /**
+   * The size a crop is given in: the item's own size where its panel knows it (a poster may be
+   * smaller than the video), else the picture's.
+   */
+  private cropBasis() {
+    const item = this.options.item;
+    return item?.width && item?.height ? { width: item.width, height: item.height } : this.picture;
+  }
   private applyCrop() {
     const crop = this.crop,
-      size = this.picture,
+      size = this.cropBasis(),
       targets = [this.shown, ...this.options.content.querySelectorAll<HTMLElement>('video, img')];
     for (const target of new Set(targets)) {
       if (!target) continue;
@@ -706,9 +714,11 @@ export class Site {
     // The first mounted extension that asks for a crop gets it, where the browser can crop.
     const asked = [...this.mounted.values()].find((mounted) => mounted.request?.crop)?.request
       ?.crop;
+    // A crop applies only once its size is known, so `geometry.crop` never names one not shown.
     const crop =
       active &&
       cropSupported &&
+      this.cropBasis() &&
       asked &&
       asked.every(Number.isFinite) &&
       asked[2] > 0 &&
@@ -724,8 +734,11 @@ export class Site {
       : this.picture
         ? this.picture.width / this.picture.height
         : undefined;
+    // An extension that asked for a layout gives the item its own aspect, also when it gave
+    // every slot back.
+    const requested = [...this.mounted.values()].some((mounted) => mounted.request);
     const reported =
-      active && contentAspect && (crop || slots.length)
+      active && contentAspect && (crop || slots.length || requested)
         ? compositeAspect(contentAspect, slots)
         : undefined;
     if (reported !== this.reported) {

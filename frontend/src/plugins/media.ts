@@ -103,8 +103,9 @@ export function create({
     if (!extensions || !tile.item) return;
     const announced = companionOf(tile);
     if (!announced && !extensions.has(point)) return;
-    const { entry, item } = tile,
-      site = extensions.mount(point, {
+    const { entry, item } = tile;
+    let site: Site | undefined = undefined;
+    site = extensions.mount(point, {
         container: frame,
         content: contentOf(frame),
         item: {
@@ -127,11 +128,18 @@ export function create({
           if (video) noFullscreen(video, active);
         },
         // An extension that crops the file or sizes its slots gives the item its own aspect.
+        // Each site reports its own, as a grid tile, Quick Look and Coverflow may show one file.
         onAspect: (aspect) => {
           const key = contentKey(tile);
-          if (aspect === siteAspects.get(key)) return;
-          if (aspect) siteAspects.set(key, aspect);
-          else siteAspects.delete(key);
+          let reports = siteAspects.get(key);
+          if (aspect) {
+            if (!reports) siteAspects.set(key, (reports = new Map()));
+            if (reports.get(site!) === aspect) return;
+            reports.set(site!, aspect);
+          } else {
+            if (!reports?.delete(site!)) return;
+            if (!reports.size) siteAspects.delete(key);
+          }
           reflow();
         },
       });
@@ -139,8 +147,8 @@ export function create({
     sites.set(frame, site);
     syncMedia(frame);
   }
-  /** Items' aspects as their extensions lay them out, by content. */
-  const siteAspects = new Map<string, number>();
+  /** Items' aspects as their extensions lay them out, by content and site. */
+  const siteAspects = new Map<string, Map<Site, number>>();
   /** Tells a frame's site which element shows the file now. */
   function syncMedia(frame: HTMLElement) {
     const box = contentOf(frame);
@@ -313,7 +321,8 @@ export function create({
   }
   /** The aspect of a file with the slots of the extensions on at its item. */
   function itemAspect(items: Tile[], index: number) {
-    const known = items[index]?.item && siteAspects.get(contentKey(items[index]));
+    const reports = items[index]?.item && siteAspects.get(contentKey(items[index])),
+      known = reports && reports.values().next().value;
     if (known) return known;
     const aspect = shape(items, index),
       declared = items[index] && companionOf(items[index])?.extensions;
@@ -917,7 +926,8 @@ export function create({
         size: next.panel.settings?.itemSize ?? panelLimits.itemSize.media,
         cap: tileCap,
         height: (index, width) => frameHeight(index, width) + captionSize(),
-        // Items with extensions keep their layout and caption within the panel's height.
+        // Where items carry extension buttons, tiles keep their layout and caption within the
+        // panel's height.
         fitHeight: controlsShown,
         ...(grouped ? { group: (index: number) => tiles[index].entry.run, headerHeight } : {}),
       };
