@@ -23,7 +23,8 @@ export const slotKey = (extension: string, slot: string) => extension + '/' + sl
  * - `idle`: nothing asks for it (no data declares it and the viewer did not turn it on);
  * - `missing`, `disabled`, `format`: the item's data declares it, but it is not installed, is
  *   disabled, or does not read the declared format.
- * `choices` is the panel's `extensions` setting; `declared` the item's extensions by format.
+ * `choices` is the panel's `extensions` setting, where null follows the data as an absent key
+ * does; `declared` the item's extensions by format.
  */
 export type ExtensionState = {
   id: string;
@@ -35,7 +36,7 @@ export type ExtensionState = {
 export function extensionStates(
   applicable: readonly ExtensionInfo[],
   declared: Record<string, number> = {},
-  choices: Record<string, boolean> = {},
+  choices: Record<string, boolean | null> = {},
 ): ExtensionState[] {
   const states: ExtensionState[] = [];
   for (const extension of applicable) {

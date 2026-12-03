@@ -41,7 +41,7 @@ export type PlotSettings = {
   /** Media panels: the most files each run shows at a step. */
   mediaFiles?: number;
   /** Panel extensions on (true) or off (false) by ID; an absent one shows where its data asks. */
-  extensions?: Record<string, boolean>;
+  extensions?: Record<string, boolean | null>;
   /** The edge each extension slot takes, by `<extension id>/<slot name>`, instead of its manifest's. */
   extensionPlacement?: Record<string, 'top' | 'bottom' | 'left' | 'right'>;
   /** Plugin option values by plugin ID, checked against each plugin's descriptors. */

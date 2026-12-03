@@ -32,6 +32,8 @@ test('an extension shows where its data asks for it or the viewer turns it on', 
   // Declared with a format it reads: on, unless the viewer turned it off.
   assert.deepEqual(states({ marks: 2 }, {}).marks, 'on');
   assert.deepEqual(states({ marks: 2 }, { marks: false }).marks, 'off');
+  assert.deepEqual(states({ marks: 2 }, { marks: null }).marks, 'on');
+  assert.deepEqual(states({}, { gauge: null }).gauge, 'idle');
   // A format it does not read, a disabled extension, and one not installed for this panel each
   // say so; turning them on does not hand them data they cannot read.
   assert.deepEqual(states({ gauge: 3 }, { gauge: true }).gauge, 'format');

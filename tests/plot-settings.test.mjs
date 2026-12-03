@@ -293,13 +293,14 @@ test('chart scheduling limits concurrency and cancels queued hover loads immedia
 
 test('panel extension choices and placements cascade by extension ID', () => {
   const { settings, sources } = resolvePlotSettings([
-    { scope: 'workspace', settings: { extensions: { gauge: true, marks: true }, extensionPlacement: { marks: 'left' } } },
+    { scope: 'workspace', settings: { extensions: { gauge: true, marks: true }, extensionPlacement: { 'marks/strip': 'left' } } },
     { scope: 'section', settings: { extensions: { marks: false } } },
-    { scope: 'panel', settings: { extensionPlacement: { marks: 'right' } } },
+    // A null follows the data again over an inherited choice.
+    { scope: 'panel', settings: { extensions: { gauge: null }, extensionPlacement: { 'marks/strip': 'right' } } },
   ]);
-  assert.deepEqual(settings.extensions, { gauge: true, marks: false });
-  assert.deepEqual(settings.extensionPlacement, { marks: 'right' });
-  assert.equal(sources.extensions, 'section');
+  assert.deepEqual(settings.extensions, { gauge: null, marks: false });
+  assert.deepEqual(settings.extensionPlacement, { 'marks/strip': 'right' });
+  assert.equal(sources.extensions, 'panel');
   // A panel's own changes merge into its layer instead of replacing its other choices.
   assert.deepEqual(
     mergeSettings({ extensions: { gauge: false }, itemSize: 200 }, { extensions: { marks: true } }),

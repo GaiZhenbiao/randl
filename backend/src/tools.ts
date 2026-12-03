@@ -158,12 +158,12 @@ export const settingsSchema = schema({
   mediaAcross: { type: 'string', enum: ['runs', 'steps'] },
   mediaFiles: { type: 'integer', minimum: 1, maximum: panelLimits.media.files.max },
   // Panel extensions by plugin ID (docs/reference/panel-extensions.md): on (true) even without
-  // data, or off (false); an absent one shows where its data asks for it.
+  // data, off (false), or shown where its data asks for it (null, or absent).
   extensions: {
     type: 'object',
     maxProperties: optionLimits.plugins,
     propertyNames: { pattern: pluginIdPattern.source },
-    additionalProperties: { type: 'boolean' },
+    additionalProperties: { type: ['boolean', 'null'] },
   },
   // The edge each extension slot takes, by `<extension id>/<slot name>`, overriding the
   // edge its manifest proposes.

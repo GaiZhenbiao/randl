@@ -37,7 +37,7 @@ installation, revisions, updates, catalogs, option descriptors and trust rule. T
 | `kind`     | `extension`. Panels have `panel`, the default.                                                                                                                                                                                                                                                                                                                                   |
 | `extends`  | Required. 1–16 targets `{panels, point}`: `panels` lists panel plugin IDs, built-in or installed, or `"*"` for every panel; `point` names an [extension point](#extension-points).                                                                                                                                                                                               |
 | `formats`  | Optional. 1–32 distinct positive integers: the companion data formats the extension reads. Without it, the extension shows only where viewers turn it on.                                                                                                                                                                                                                        |
-| `slots`    | Optional. 1–4 slots beside the content, each `{name, edge, size, label?}`: a distinct `name` (a letter, then up to 31 letters or digits), the `edge` it proposes (`top`, `bottom`, `left`, `right`), its size as a share of the content's height (top, bottom) or width (left, right), above 0, at most 4, and a `label` message key of the extension's catalogs for the editor. |
+| `slots`    | Optional. 1–4 slots beside the content, each `{name, edge, size, label?}`: a distinct `name` (a lowercase letter, then up to 31 letters or digits), the `edge` it proposes (`top`, `bottom`, `left`, `right`), its size as a share of the content's height (top, bottom) or width (left, right), above 0, at most 4, and a `label` message key of the extension's catalogs for the editor. |
 | `peek`     | Optional. `false` keeps the extension out of Coverflow's neighbouring items.                                                                                                                                                                                                                                                                                                     |
 | `settings` | `options` only, with the descriptors of [Option descriptors](panel-api.md#option-descriptors). An extension has no `common` capabilities.                                                                                                                                                                                                                                        |
 
@@ -200,7 +200,8 @@ panel layers like every [host setting](panel-api.md#host-settings):
 "extensionPlacement": { "frame-marks/strip": "right" }
 ```
 
-- `extensions`: extension ID to `true` (on, also without data) or `false` (off).
+- `extensions`: extension ID to `true` (on, also without data), `false` (off), or `null`
+  (shown where the data asks for it, over an inherited choice; the same as absent otherwise).
 - `extensionPlacement`: `<extension id>/<slot name>` to the edge that slot takes instead of the
   manifest's.
 - Both cascade by key: a layer sets some extensions or slots and inherits the others; a panel's

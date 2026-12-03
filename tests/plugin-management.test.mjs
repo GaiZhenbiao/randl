@@ -275,6 +275,11 @@ test('extensions install like panels, declare what they extend, and are never pa
     ['panel-extends', { extends: target.extends }, /extends/],
     ['bad-points', { extensionPoints: ['a', 'a'] }, /extensionPoints/],
     [
+      'slot-label',
+      { kind: 'extension', ...target, slots: [{ name: 'a', edge: 'top', size: 1, label: 'slots.missing' }] },
+      /locales\.en does not define/,
+    ],
+    [
       'extension-common',
       { kind: 'extension', ...target, settings: { common: ['legend'], options: [] } },
       /settings\.options only/,

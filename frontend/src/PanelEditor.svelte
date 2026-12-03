@@ -349,7 +349,9 @@
   // This layer's choices by extension ID; the others it inherits (plot-settings.ts).
   function setExtension(id: string, choice: string) {
     const { [id]: _, ...own } = settings.extensions || {};
+    // Following the data over an inherited choice takes a null of this layer's own.
     if (choice !== 'data') own[id] = choice === 'on';
+    else if (typeof inheritedSettings.extensions?.[id] === 'boolean') own[id] = null;
     settings = withSetting(settings, 'extensions', Object.keys(own).length ? own : undefined);
   }
   /** Places one slot, keyed `<extension id>/<slot name>`. */
@@ -401,7 +403,9 @@
       settingsOnly ? {} : plugins.find((p) => p.id === draft.plugin)?.settings.defaults,
     ),
   );
-  let inheritedSources = $derived(resolvePlotSettings(inheritedLayers, optionPlugins).sources);
+  let inheritedResolved = $derived(resolvePlotSettings(inheritedLayers, optionPlugins));
+  let inheritedSources = $derived(inheritedResolved.sources);
+  let inheritedSettings = $derived(inheritedResolved.settings);
   let effective = $derived<PlotSettings>({
     ...(metricDefinitions[keys[0]]?.stepMetric
       ? { xAxis: metricDefinitions[keys[0]].stepMetric }

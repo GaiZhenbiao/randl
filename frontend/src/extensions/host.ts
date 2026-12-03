@@ -257,8 +257,8 @@ export class ExtensionHost {
   private context: HostContext | undefined;
   private sites = new Set<Site>();
   /** Choices made here that the host has not saved (or cannot save, when read-only). */
-  private chosen: Record<string, boolean> = {};
-  private saved: Record<string, boolean> | undefined;
+  private chosen: Record<string, boolean | null> = {};
+  private saved: Record<string, boolean | null> | undefined;
   private localizers = new Map<string, Localize>();
   private watchers = new Set<() => void>();
   private layoutKey = '';
@@ -314,7 +314,7 @@ export class ExtensionHost {
   get environment() {
     return this.context;
   }
-  choices(): Record<string, boolean> {
+  choices(): Record<string, boolean | null> {
     return { ...this.context?.settings.extensions, ...this.chosen };
   }
   /** The edges the viewer chose for slots, by `<extension id>/<slot name>`. */
@@ -567,11 +567,11 @@ export class Site {
     if (!env || !instance || !current()) return;
     const options = this.host.options(mounted.plugin),
       geometry = this.geometry(),
+      theme = readTheme(mounted.layer, env.dark),
       sent = [
         data,
         env.chart,
-        JSON.stringify([options, geometry, env.panel]),
-        env.dark,
+        JSON.stringify([options, geometry, env.panel, theme]),
         env.locale,
         env.translate,
         mounted.localize,
@@ -589,7 +589,7 @@ export class Site {
         options,
         geometry,
         dark: env.dark,
-        theme: readTheme(mounted.layer, env.dark),
+        theme,
         locale: env.locale,
         translate: env.translate,
         localize: mounted.localize!,
