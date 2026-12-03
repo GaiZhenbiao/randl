@@ -3,7 +3,9 @@
 // - over a media item, the frame shown and its value, and a marker that moves along the top;
 // - in its slot, a line of all values with a cursor at the frame shown;
 // - over any panel's plot area (the `panel` point), the number of series, and their names in
-//   the slot.
+//   the slot;
+// - its layout requests: with the `left` option the item shows only the left half of its
+//   picture, and with the `strip` option off its slot is given back.
 // Companion data, format 1: {"fps": 30, "values": [number or null, one per frame]}.
 export function extend({ point, element, slots }) {
   const slot = slots.strip;
@@ -100,6 +102,14 @@ export function extend({ point, element, slots }) {
   return {
     update(next) {
       context = next;
+      // The layout this item needs: its left half alone when asked, and the strip only while
+      // it is on (size 0 gives the slot back).
+      const { item, options } = next,
+        size = item?.width && item?.height ? [item.width, item.height] : null;
+      next.layout({
+        crop: options.left && size ? [0, 0, size[0] / 2, size[1]] : null,
+        slots: { strip: options.strip ? 0.25 : 0 },
+      });
       render();
     },
     time(media) {

@@ -566,6 +566,26 @@ try {
       options: { 'frame-marks': { marker: 'ring' } },
     });
     await call('/api/plugins/frame-marks/enable', {});
+    // Layout requests: the left half of the picture alone, cropped on the media element so its
+    // controls stay, and the strip given back.
+    const requested = await call('/api/views/' + extended.id);
+    requested.body.panels[0].settings = {
+      mediaFiles: 1,
+      options: { 'frame-marks': { left: true, strip: false } },
+    };
+    await call(
+      '/api/views/' + extended.id,
+      { name: requested.name, project: requested.project, version: requested.version, body: requested.body },
+      'PUT',
+    );
+    await open(extended);
+    await expect(layer).toHaveCount(1);
+    await expect(marked.locator('.extension-slot')).toBeHidden();
+    await expect
+      .poll(() => marked.locator('.media-box img, .media-box video').first().evaluate((node) => node.style.objectViewBox))
+      .toBe('inset(0% 50% 0% 0%)');
+    const cropBox = await marked.locator('.media-box').evaluate((node) => node.getBoundingClientRect().toJSON());
+    assert.ok(Math.abs(cropBox.width / cropBox.height - 160 / 240) < 0.02, JSON.stringify(cropBox));
     // Turned off from the menu: saved as the panel's choice, and gone after a reload.
     await open(extended);
     await expect(layer).toHaveCount(1);
@@ -586,7 +606,7 @@ try {
     await expect(marked.locator('.media-frame')).toHaveCount(1);
     await expect(marked.locator('.extension-layer')).toHaveCount(0);
     checks.push(
-      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, menu, editor',
+      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, menu, editor, crop, slot given back',
     );
   } finally {
     if (!installedBefore) await call('/api/plugins/frame-marks/remove', {});

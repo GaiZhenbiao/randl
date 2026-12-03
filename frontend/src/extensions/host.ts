@@ -124,13 +124,38 @@ export type ExtensionContext = {
   chart: ChartData | null;
   panel: { id: string; plugin: string; title?: string };
   options: Record<string, OptionValue>;
-  geometry: { width: number; height: number; picture: Rect; devicePixelRatio: number };
+  /**
+   * The layer's size, the box its content's picture fills, and, while a crop applies, the crop
+   * in the picture's own pixels; the picture box then shows that crop.
+   */
+  geometry: {
+    width: number;
+    height: number;
+    picture: Rect;
+    crop: [number, number, number, number] | null;
+    devicePixelRatio: number;
+  };
   dark: boolean;
   theme: ExtensionTheme;
   locale: string;
   translate: Translator;
   localize: Localize;
+  /** The element that shows the item: its video while it plays, else its image or poster. */
+  media: HTMLVideoElement | HTMLImageElement | null;
+  /**
+   * Asks the host to lay this item out differently: show only `crop` of the picture
+   * (`[x, y, width, height]` in its own pixels; null shows all of it), and give slots sizes of
+   * their own, where 0 gives a slot back. The host lays out again and calls `update`.
+   */
+  layout(request: LayoutRequest): void;
 };
+export type LayoutRequest = {
+  crop?: [number, number, number, number] | null;
+  slots?: Record<string, number>;
+};
+/** Whether this browser can show part of a media element with `object-view-box`. */
+const cropSupported =
+  typeof CSS !== 'undefined' && CSS.supports('object-view-box', 'inset(0px 0px 0px 0px)');
 /**
  * randl's design tokens as resolved values for the current theme, so an extension's text and
  * marks match the dashboard: IBM Plex type, Carbon's productive type scale, and its colour
@@ -224,6 +249,8 @@ export type SiteOptions = {
   controls?: boolean;
   /** Called when extensions start or stop showing here. */
   onActive?: (active: boolean) => void;
+  /** Called when the item's aspect with its crop and slots changes, as a request may change it. */
+  onAspect?: (aspect: number | undefined) => void;
 };
 /** The API a panel renderer receives as `extensions` in `create`. */
 export type ExtensionsAPI = {
@@ -369,6 +396,8 @@ export class ExtensionHost {
 
 type Mounted = {
   plugin: Plugin;
+  /** What the extension asked of the layout. */
+  request?: LayoutRequest;
   /** What the instance was last sent, so an unchanged context is not sent again. */
   sent?: unknown[];
   layer: HTMLElement;
@@ -391,6 +420,10 @@ export class Site {
   private fit: 'contain' | 'cover' = 'contain';
   private wasActive = false;
   private media: MediaTime = { time: 0, playing: false, rate: 1 };
+  private shown: HTMLVideoElement | HTMLImageElement | null = null;
+  /** The crop in effect, as the first extension that asks for one gets it. */
+  private crop: [number, number, number, number] | null = null;
+  private reported: number | undefined;
   private data: Promise<unknown> | undefined;
   private dataError: keyof typeof dataNotices | undefined;
   private observer: ResizeObserver;
@@ -433,8 +466,40 @@ export class Site {
     if (this.picture?.width === width && this.picture.height === height && this.fit === fit) return;
     this.picture = { width, height };
     this.fit = fit;
+    this.applyCrop();
     this.layout();
     for (const mounted of this.mounted.values()) void this.send(mounted);
+  }
+  /**
+   * The element that shows the item now, whose picture extensions may draw from (a video, an
+   * image or a poster); the crop applies to it.
+   */
+  setMedia(element: HTMLVideoElement | HTMLImageElement | null) {
+    if (element === this.shown) return;
+    this.shown = element;
+    this.applyCrop();
+    for (const mounted of this.mounted.values()) {
+      mounted.sent = undefined;
+      void this.send(mounted);
+    }
+  }
+  /** Shows only the crop of the media's picture, through `object-view-box` in percentages. */
+  private applyCrop() {
+    const crop = this.crop,
+      size = this.picture,
+      targets = [this.shown, ...this.options.content.querySelectorAll<HTMLElement>('video, img')];
+    for (const target of new Set(targets)) {
+      if (!target) continue;
+      if (!crop || !size) target.style.removeProperty('object-view-box');
+      else {
+        const percent = (value: number, of: number) => (100 * value) / of + '%';
+        target.style.setProperty(
+          'object-view-box',
+          `inset(${percent(crop[1], size.height)} ${percent(size.width - crop[0] - crop[2], size.width)} ` +
+            `${percent(size.height - crop[1] - crop[3], size.height)} ${percent(crop[0], size.width)})`,
+        );
+      }
+    }
   }
   /** The item's media time; instances that follow time draw the frame it shows. */
   time(media: MediaTime) {
@@ -572,6 +637,7 @@ export class Site {
         data,
         env.chart,
         JSON.stringify([options, geometry, env.panel, theme]),
+        this.shown,
         env.locale,
         env.translate,
         mounted.localize,
@@ -593,6 +659,8 @@ export class Site {
         locale: env.locale,
         translate: env.translate,
         localize: mounted.localize!,
+        media: this.shown,
+        layout: (request: LayoutRequest) => this.request(mounted, request),
       });
     } catch (error) {
       mounted.failed = (error as Error).message;
@@ -600,21 +668,70 @@ export class Site {
     }
   }
   private geometry() {
-    const box = { width: this.overlay.clientWidth, height: this.overlay.clientHeight };
+    const box = { width: this.overlay.clientWidth, height: this.overlay.clientHeight },
+      crop = this.crop;
     return {
       ...box,
-      picture: fitPicture(box, this.picture || box, this.fit),
+      picture: fitPicture(
+        box,
+        crop ? { width: crop[2], height: crop[3] } : this.picture || box,
+        this.fit,
+      ),
+      crop,
       devicePixelRatio: devicePixelRatio || 1,
     };
+  }
+  /** Takes an extension's layout request; a changed one lays the item out again. */
+  private request(mounted: Mounted, request: LayoutRequest) {
+    if (this.mounted.get(mounted.plugin.id) !== mounted) return;
+    if (JSON.stringify(request) === JSON.stringify(mounted.request)) return;
+    mounted.request = request;
+    this.layout();
+    for (const each of this.mounted.values()) void this.send(each);
   }
   /** Places the content, the overlay and the slots; nothing moves while no slot is on. */
   layout() {
     if (this.destroyed) return;
     const { container, content } = this.options,
-      slots = activeSlots(this.states, this.host.placement()).filter((slot) =>
-        this.mounted.has(slot.id.slice(0, slot.id.indexOf('/'))),
-      ),
+      // Slots of mounted extensions, at the sizes they asked for; size 0 gives a slot back.
+      slots = activeSlots(this.states, this.host.placement())
+        .flatMap((slot) => {
+          const id = slot.id.slice(0, slot.id.indexOf('/')),
+            mounted = this.mounted.get(id),
+            size = mounted?.request?.slots?.[slot.id.slice(id.length + 1)];
+          return mounted ? [{ ...slot, size: typeof size === 'number' ? size : slot.size }] : [];
+        })
+        .filter((slot) => slot.size > 0),
       active = this.mounted.size > 0;
+    // The first mounted extension that asks for a crop gets it, where the browser can crop.
+    const asked = [...this.mounted.values()].find((mounted) => mounted.request?.crop)?.request
+      ?.crop;
+    const crop =
+      active &&
+      cropSupported &&
+      asked &&
+      asked.every(Number.isFinite) &&
+      asked[2] > 0 &&
+      asked[3] > 0
+        ? asked
+        : null;
+    if (JSON.stringify(crop) !== JSON.stringify(this.crop)) {
+      this.crop = crop;
+      this.applyCrop();
+    }
+    const contentAspect = crop
+      ? crop[2] / crop[3]
+      : this.picture
+        ? this.picture.width / this.picture.height
+        : undefined;
+    const reported =
+      active && contentAspect && (crop || slots.length)
+        ? compositeAspect(contentAspect, slots)
+        : undefined;
+    if (reported !== this.reported) {
+      this.reported = reported;
+      this.options.onAspect?.(reported);
+    }
     if (!active && !this.laidOut) return;
     if (!active) {
       for (const property of ['position', 'left', 'top', 'width', 'height'])
@@ -624,10 +741,11 @@ export class Site {
       return;
     }
     const box = { width: container.clientWidth, height: container.clientHeight },
-      aspect = slots.length && this.picture ? this.picture.width / this.picture.height : undefined,
-      placed = slots.length
-        ? placeSlots(box, slots, aspect)
-        : { content: { left: 0, top: 0, ...box }, slots: {} as Record<string, Rect> };
+      aspect = slots.length || crop ? contentAspect : undefined,
+      placed =
+        slots.length || crop
+          ? placeSlots(box, slots, aspect)
+          : { content: { left: 0, top: 0, ...box }, slots: {} as Record<string, Rect> };
     const set = (element: HTMLElement, rect: Rect) =>
       Object.assign(element.style, {
         position: 'absolute',

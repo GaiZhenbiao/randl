@@ -4,6 +4,9 @@
   "options.marker.ring": "Ring",
   "options.color.label": "Mark color",
   "slots.strip": "Value strip",
-  "overlay.frame": "Frame {frame} · {value}",
-  "panel.series": "{count} series"
+  "overlay.frame": "Frame {frame} \u00b7 {value}",
+  "panel.series": "{count} series",
+  "options.left.label": "Left half only",
+  "options.left.help": "Crops the picture to its left half, as an atlas's first panel.",
+  "options.strip.label": "Value strip"
 }

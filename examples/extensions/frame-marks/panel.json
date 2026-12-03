@@ -6,17 +6,76 @@
   "apiVersion": 1,
   "entry": "extension.js",
   "extends": [
-    { "panels": ["image", "video"], "point": "media.item" },
-    { "panels": ["*"], "point": "panel" }
+    {
+      "panels": [
+        "image",
+        "video"
+      ],
+      "point": "media.item"
+    },
+    {
+      "panels": [
+        "*"
+      ],
+      "point": "panel"
+    }
   ],
-  "formats": [1],
-  "slots": [{ "name": "strip", "edge": "bottom", "size": 0.25, "label": "slots.strip" }],
+  "formats": [
+    1
+  ],
+  "slots": [
+    {
+      "name": "strip",
+      "edge": "bottom",
+      "size": 0.25,
+      "label": "slots.strip"
+    }
+  ],
   "settings": {
     "options": [
-      { "key": "marker", "tab": "display", "type": "select", "control": "radio", "default": "dot", "label": "options.marker.label",
-        "choices": [ { "value": "dot", "label": "options.marker.dot" }, { "value": "ring", "label": "options.marker.ring" } ] },
-      { "key": "color", "tab": "display", "type": "color", "default": "#ff4fe0", "label": "options.color.label" }
+      {
+        "key": "marker",
+        "tab": "display",
+        "type": "select",
+        "control": "radio",
+        "default": "dot",
+        "label": "options.marker.label",
+        "choices": [
+          {
+            "value": "dot",
+            "label": "options.marker.dot"
+          },
+          {
+            "value": "ring",
+            "label": "options.marker.ring"
+          }
+        ]
+      },
+      {
+        "key": "color",
+        "tab": "display",
+        "type": "color",
+        "default": "#ff4fe0",
+        "label": "options.color.label"
+      },
+      {
+        "key": "left",
+        "tab": "display",
+        "type": "boolean",
+        "default": false,
+        "label": "options.left.label",
+        "help": "options.left.help"
+      },
+      {
+        "key": "strip",
+        "tab": "display",
+        "type": "boolean",
+        "default": true,
+        "label": "options.strip.label"
+      }
     ]
   },
-  "locales": { "en": "locales/en.json" }
+  "locales": {
+    "en": "locales/en.json"
+  }
 }

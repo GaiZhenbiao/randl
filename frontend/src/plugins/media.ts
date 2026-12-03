@@ -126,9 +126,31 @@ export function create({
           const video = contentOf(frame).querySelector('video');
           if (video) noFullscreen(video, active);
         },
+        // An extension that crops the file or sizes its slots gives the item its own aspect.
+        onAspect: (aspect) => {
+          const key = contentKey(tile);
+          if (aspect === siteAspects.get(key)) return;
+          if (aspect) siteAspects.set(key, aspect);
+          else siteAspects.delete(key);
+          reflow();
+        },
       });
     if (item.width && item.height) site.setPicture(item.width, item.height, pictureFit(use));
     sites.set(frame, site);
+    syncMedia(frame);
+  }
+  /** Items' aspects as their extensions lay them out, by content. */
+  const siteAspects = new Map<string, number>();
+  /** Tells a frame's site which element shows the file now. */
+  function syncMedia(frame: HTMLElement) {
+    const box = contentOf(frame);
+    sites
+      .get(frame)
+      ?.setMedia(
+        box.querySelector('video') ||
+          box.querySelector<HTMLImageElement>('img.media-poster, img') ||
+          null,
+      );
   }
   /** How a tile's file fits its box: images may fill grid tiles, cropped (option `fit`). */
   const pictureFit = (use: SiteUse) =>
@@ -291,6 +313,8 @@ export function create({
   }
   /** The aspect of a file with the slots of the extensions on at its item. */
   function itemAspect(items: Tile[], index: number) {
+    const known = items[index]?.item && siteAspects.get(contentKey(items[index]));
+    if (known) return known;
     const aspect = shape(items, index),
       declared = items[index] && companionOf(items[index])?.extensions;
     return extensions ? extensions.aspect(point, aspect, declared) : aspect;
@@ -329,6 +353,7 @@ export function create({
     box.replaceChildren();
     if (kind() === 'video') box.append(posterImage(tile, frame));
     box.append(button);
+    syncMedia(frame);
   }
   function posterImage(tile: Tile, frame: HTMLElement) {
     const image = document.createElement('img');
@@ -372,6 +397,7 @@ export function create({
     const box = contentOf(frame);
     for (const button of box.querySelectorAll('button')) releaseIcon(button);
     box.replaceChildren(media);
+    syncMedia(frame);
     let stopClock: (() => void) | undefined;
     if (site && media instanceof HTMLVideoElement) {
       stopClock = mediaClock(media, (time) => site.time(time));
@@ -891,6 +917,8 @@ export function create({
         size: next.panel.settings?.itemSize ?? panelLimits.itemSize.media,
         cap: tileCap,
         height: (index, width) => frameHeight(index, width) + captionSize(),
+        // Items with extensions keep their layout and caption within the panel's height.
+        fitHeight: controlsShown,
         ...(grouped ? { group: (index: number) => tiles[index].entry.run, headerHeight } : {}),
       };
       layoutGrid(rebuild);
