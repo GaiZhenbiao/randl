@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "Afficher",
   "extensions.settings.shown.off": "Jamais",
   "extensions.settings.shown.on": "Toujours",
+  "extensions.settings.title": "Extensions affichées et leurs emplacements",
   "findings.bulk.all": "Sélectionner tous les constats affichés",
   "findings.bulk.delete": "Supprimer",
   "findings.bulk.deleteBody.one": "Le constat quitte la liste. Ses versions sont conservées ; enregistrer un constat avec le même ID le rétablit.",

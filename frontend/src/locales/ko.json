@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "표시",
   "extensions.settings.shown.off": "표시 안 함",
   "extensions.settings.shown.on": "항상",
+  "extensions.settings.title": "표시할 확장과 슬롯",
   "findings.bulk.all": "표시된 발견 모두 선택",
   "findings.bulk.delete": "삭제",
   "findings.bulk.deleteBody.one": "발견이 목록에서 사라집니다. 버전은 남으며 같은 ID로 저장하면 복원됩니다.",

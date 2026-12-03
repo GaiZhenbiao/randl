@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "显示",
   "extensions.settings.shown.off": "从不",
   "extensions.settings.shown.on": "始终",
+  "extensions.settings.title": "显示的扩展及其插槽",
   "findings.bulk.all": "选择所有显示的发现",
   "findings.bulk.delete": "删除",
   "findings.bulk.deleteBody.one": "该发现将从列表中移除。其版本会保留，用相同 ID 保存发现即可恢复。",

@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "Mostrar",
   "extensions.settings.shown.off": "Nunca",
   "extensions.settings.shown.on": "Siempre",
+  "extensions.settings.title": "Extensiones mostradas y sus espacios",
   "findings.bulk.all": "Seleccionar todos los hallazgos mostrados",
   "findings.bulk.delete": "Eliminar",
   "findings.bulk.deleteBody.one": "El hallazgo sale de la lista. Sus versiones se conservan y guardar uno con el mismo ID lo restaura.",

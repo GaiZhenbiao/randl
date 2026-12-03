@@ -12,7 +12,7 @@ async function load(name, imports = {}) {
     js = js.replaceAll(`'${specifier}'`, `'${url}'`);
   return 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
 }
-const { resolvePlotSettings, sourceOf, groupOf, settingValue, withSetting } = await import(
+const { resolvePlotSettings, sourceOf, groupOf, settingValue, withSetting, mergeSettings } = await import(
   await load('plot-settings', { './chart-math': await load('chart-math') })
 );
 
@@ -289,4 +289,20 @@ test('chart scheduling limits concurrency and cancels queued hover loads immedia
     ran = true;
   }, new AbortController().signal);
   assert.equal(ran, true);
+});
+
+test('panel extension choices and placements cascade by extension ID', () => {
+  const { settings, sources } = resolvePlotSettings([
+    { scope: 'workspace', settings: { extensions: { gauge: true, marks: true }, extensionPlacement: { marks: 'left' } } },
+    { scope: 'section', settings: { extensions: { marks: false } } },
+    { scope: 'panel', settings: { extensionPlacement: { marks: 'right' } } },
+  ]);
+  assert.deepEqual(settings.extensions, { gauge: true, marks: false });
+  assert.deepEqual(settings.extensionPlacement, { marks: 'right' });
+  assert.equal(sources.extensions, 'section');
+  // A panel's own changes merge into its layer instead of replacing its other choices.
+  assert.deepEqual(
+    mergeSettings({ extensions: { gauge: false }, itemSize: 200 }, { extensions: { marks: true } }),
+    { extensions: { gauge: false, marks: true }, itemSize: 200 },
+  );
 });

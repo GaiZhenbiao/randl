@@ -279,7 +279,8 @@ export class ExtensionHost {
   }
   choose(changes: Record<string, boolean>) {
     this.chosen = { ...this.chosen, ...changes };
-    this.save?.({ extensions: this.choices() });
+    // The panel's layer takes these choices and keeps inheriting the others.
+    this.save?.({ extensions: changes });
     for (const site of this.sites) site.refresh();
     this.changed();
   }
@@ -294,6 +295,8 @@ export class ExtensionHost {
 
 type Mounted = {
   plugin: Plugin;
+  /** What the instance was last sent, so an unchanged context is not sent again. */
+  sent?: unknown[];
   layer: HTMLElement;
   slot: HTMLElement | null;
   instance?: ExtensionInstance;
@@ -352,8 +355,7 @@ export class Site {
    */
   setPicture(width: number, height: number, fit: 'contain' | 'cover' = 'contain') {
     if (!(width > 0 && height > 0)) return;
-    if (this.picture?.width === width && this.picture.height === height && this.fit === fit)
-      return;
+    if (this.picture?.width === width && this.picture.height === height && this.fit === fit) return;
     this.picture = { width, height };
     this.fit = fit;
     this.layout();
@@ -486,6 +488,19 @@ export class Site {
       env = this.host.environment;
     const instance = mounted.instance;
     if (!env || !instance || !current()) return;
+    const options = this.host.options(mounted.plugin),
+      geometry = this.geometry(),
+      sent = [
+        data,
+        env.chart,
+        JSON.stringify([options, geometry, env.panel]),
+        env.dark,
+        env.locale,
+        env.translate,
+        mounted.localize,
+      ];
+    if (mounted.sent?.every((value, index) => value === sent[index])) return;
+    mounted.sent = sent;
     try {
       instance.update({
         point: this.point,
@@ -494,8 +509,8 @@ export class Site {
         data,
         chart: env.chart,
         panel: env.panel,
-        options: this.host.options(mounted.plugin),
-        geometry: this.geometry(),
+        options,
+        geometry,
         dark: env.dark,
         locale: env.locale,
         translate: env.translate,

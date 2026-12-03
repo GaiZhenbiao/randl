@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "表示",
   "extensions.settings.shown.off": "表示しない",
   "extensions.settings.shown.on": "常に",
+  "extensions.settings.title": "表示する拡張機能とスロット",
   "findings.bulk.all": "表示中の知見をすべて選択",
   "findings.bulk.delete": "削除",
   "findings.bulk.deleteBody.one": "知見は一覧から消えます。バージョンは残り、同じ ID で保存すると戻ります。",

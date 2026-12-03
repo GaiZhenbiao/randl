@@ -492,6 +492,80 @@ try {
       ),
     );
     assert.ok(Math.abs(flowSlot.left - flowBox.right) < 1, JSON.stringify({ flowBox, flowSlot }));
+    // Coverflow with neighbours: every item draws, the neighbours as previews; the current item
+    // follows its own video after a move.
+    await open(
+      await createView(
+        run.entity + '/' + run.project,
+        [{ id: 'neighbours', plugin: 'video', metric: 'reels', title: 'neighbours', section: 'ext', settings: { layout: 'coverflow' } }],
+        { visible: [run.id], sections: [{ id: 'ext', name: 'ext' }] },
+      ),
+    );
+    const neighbours = panel('neighbours'),
+      currentSlide = neighbours.locator('.carousel-slide');
+    await expect(currentSlide.locator('.extension-layer')).toHaveCount(1);
+    await expect.poll(() => neighbours.locator('.carousel-peek .extension-layer').count()).toBeGreaterThan(0);
+    await neighbours.getByRole('button', { name: 'Next item', exact: true }).click();
+    await expect(currentSlide).toHaveAttribute('aria-label', /^2 of 3: /);
+    await expect(currentSlide.locator('.extension-layer')).toHaveCount(1);
+    await currentSlide.getByRole('button', { name: /^Play / }).click();
+    const flowVideo = currentSlide.locator('video');
+    await expect.poll(() => flowVideo.evaluate((el) => el.readyState)).toBeGreaterThanOrEqual(1);
+    await flowVideo.evaluate(async (el) => {
+      el.pause();
+      el.currentTime = 2.05;
+      await new Promise((resolve) => el.addEventListener('seeked', resolve, { once: true }));
+    });
+    await expect(currentSlide.locator('.extension-layer')).toHaveAttribute('data-frame', '20');
+    // Quick Look: the item's menu opens and switches inside the dialog.
+    await open(extended);
+    await expect(layer).toHaveCount(1);
+    await marked.getByRole('gridcell').first().focus();
+    await page.keyboard.press('Enter');
+    const look = page.locator('dialog.media-quicklook');
+    await expect(look.locator('.extension-layer')).toHaveCount(1);
+    await look.locator('.extension-toggle').click();
+    const lookMenu = page.getByRole('dialog', { name: 'Extensions' });
+    await lookMenu.getByText('Frame marks').click();
+    await expect(look.locator('.extension-layer')).toHaveCount(0);
+    await lookMenu.getByText('Frame marks').click();
+    await expect(look.locator('.extension-layer')).toHaveCount(1);
+    await lookMenu.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(lookMenu).toHaveCount(0);
+    await look.locator('.media-quicklook-close').click();
+    await expect(look).toHaveCount(0);
+    // The panel editor's Display tab sets Show, Slot position and the extension's options.
+    const extensionEditor = page.getByRole('dialog', { name: 'Panel settings', exact: true });
+    const editExtension = async () => {
+      await marked.hover();
+      await marked.getByRole('button', { name: 'Panel settings', exact: true }).click();
+      await extensionEditor.getByRole('tab', { name: 'Display', exact: true }).click();
+    };
+    await editExtension();
+    await extensionEditor.getByRole('combobox', { name: 'Show', exact: true }).selectOption('on');
+    await extensionEditor.getByRole('combobox', { name: 'Slot position', exact: true }).selectOption('right');
+    await extensionEditor.getByText('Ring', { exact: true }).click();
+    await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
+    const markedSettings = async () =>
+      (await call('/api/views/' + extended.id)).body.panels.find((p) => p.id === 'marked').settings;
+    await expect
+      .poll(markedSettings)
+      .toMatchObject({
+        extensions: { 'frame-marks': true },
+        extensionPlacement: { 'frame-marks': 'right' },
+        options: { 'frame-marks': { marker: 'ring' } },
+      });
+    // Saving the panel while the extension is disabled keeps its choices and options.
+    await call('/api/plugins/frame-marks/disable', {});
+    await open(extended);
+    await editExtension();
+    await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
+    await expect(extensionEditor).toHaveCount(0);
+    expect(await markedSettings()).toMatchObject({
+      extensionPlacement: { 'frame-marks': 'right' },
+      options: { 'frame-marks': { marker: 'ring' } },
+    });
+    await call('/api/plugins/frame-marks/enable', {});
     // Turned off from the menu: saved as the panel's choice, and gone after a reload.
     await open(extended);
     await expect(layer).toHaveCount(1);
@@ -511,7 +585,9 @@ try {
     await open(extended);
     await expect(marked.locator('.media-frame')).toHaveCount(1);
     await expect(marked.locator('.extension-layer')).toHaveCount(0);
-    checks.push('panel extensions: overlay synced to frames, slots, placement, Coverflow, menu');
+    checks.push(
+      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, menu, editor',
+    );
   } finally {
     if (!installedBefore) await call('/api/plugins/frame-marks/remove', {});
     else if (!before.enabled) await call('/api/plugins/frame-marks/disable', {});

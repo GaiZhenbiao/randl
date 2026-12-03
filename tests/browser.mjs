@@ -1049,7 +1049,7 @@ try {
       ).toBeVisible();
       await picker.getByRole('textbox', { name: 'Hex color', exact: true }).fill('#227744');
       await expect
-        .poll(async () => (await persisted(viewId)).body.runColors[runId])
+        .poll(async () => (await persisted(viewId)).body.runColors?.[runId])
         .toBe('#227744');
       await page.keyboard.press('Escape');
       await expect(picker).toHaveCount(0);

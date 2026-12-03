@@ -346,16 +346,15 @@
     const value = effective.extensions?.[id];
     return value === true ? 'on' : value === false ? 'off' : 'data';
   };
+  // This layer's choices by extension ID; the others it inherits (plot-settings.ts).
   function setExtension(id: string, choice: string) {
-    const { [id]: _, ...rest } = effective.extensions || {};
-    override({ extensions: choice === 'data' ? rest : { ...rest, [id]: choice === 'on' } });
+    const { [id]: _, ...own } = settings.extensions || {};
+    if (choice !== 'data') own[id] = choice === 'on';
+    settings = withSetting(settings, 'extensions', Object.keys(own).length ? own : undefined);
   }
-  function placeExtension(id: string, edge: string, proposed: string) {
-    const { [id]: _, ...rest } = effective.extensionPlacement || {};
-    override({
-      extensionPlacement:
-        edge === proposed ? rest : { ...rest, [id]: edge as 'top' | 'bottom' | 'left' | 'right' },
-    });
+  function placeExtension(id: string, edge: string) {
+    const own = { ...settings.extensionPlacement, [id]: edge as 'top' | 'bottom' | 'left' | 'right' };
+    settings = withSetting(settings, 'extensionPlacement', own);
   }
   let optionTabs = $derived(
     new Set(optionPlugins.flatMap((p) => p.settings.options.filter(inScope).map((o) => o.tab))),
@@ -906,6 +905,10 @@
 
 <!-- Each panel extension: whether it shows, where its slot goes, and its display options. -->
 {#snippet extensionSettings()}
+  {#if extensionPlugins.length}{@render origin(
+      ['extensions', 'extensionPlacement'],
+      $t('extensions.settings.title'),
+    )}{/if}
   {#each extensionPlugins as plugin (plugin.id)}
     <h3 class="form-subheading">{pluginName(plugin, $t)}</h3>
     <Select
@@ -920,7 +923,7 @@
         labelText={$t('extensions.settings.placement.label')}
         selected={effective.extensionPlacement?.[plugin.id] || proposed}
         on:change={(event) =>
-          placeExtension(plugin.id, (event.target as HTMLSelectElement).value, proposed)}
+          placeExtension(plugin.id, (event.target as HTMLSelectElement).value)}
         ><SelectItem value="top" text={$t('extensions.settings.placement.top')} /><SelectItem
           value="bottom"
           text={$t('extensions.settings.placement.bottom')}

@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "Show",
   "extensions.settings.shown.off": "Never",
   "extensions.settings.shown.on": "Always",
+  "extensions.settings.title": "Extensions shown and their slots",
   "findings.bulk.all": "Select all shown findings",
   "findings.bulk.delete": "Delete",
   "findings.bulk.deleteBody.one": "The finding leaves the list. Its versions are kept, and saving a finding with the same ID restores it.",

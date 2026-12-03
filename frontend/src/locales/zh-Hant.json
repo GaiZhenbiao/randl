@@ -411,6 +411,7 @@
   "extensions.settings.shown.label": "顯示",
   "extensions.settings.shown.off": "永不",
   "extensions.settings.shown.on": "一律",
+  "extensions.settings.title": "顯示的擴充功能及其插槽",
   "findings.bulk.all": "選取所有顯示的發現",
   "findings.bulk.delete": "刪除",
   "findings.bulk.deleteBody.one": "該發現將從清單中移除。其版本會保留，用相同 ID 儲存發現即可還原。",
