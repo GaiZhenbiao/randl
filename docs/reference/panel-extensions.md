@@ -116,7 +116,7 @@ other extensions keep working. Draw for the displayed size: a canvas sized to `g
   manifest's. A size of 0 gives the slot back, for example while every element it holds is
   switched off.
 - `pixelated: true` scales the item's picture up with crisp pixels (`image-rendering:
-pixelated` on its video, image or poster) instead of smoothing them, for media logged at
+  pixelated` on its video, image or poster) instead of smoothing them, for media logged at
   native sensor resolution. Chromium keeps the pixels square on a playing and a paused video and
   on the poster; browsers that ignore the property for video smooth it as usual. An extension
   that copies the picture onto a canvas sets the canvas's `imageSmoothingEnabled = false`
