@@ -245,9 +245,9 @@ position of each slot, and its options; section and workspace settings list the 
 their panels. Items carry no extension controls. When an item's data asks for an extension that
 cannot show, or its companion data cannot be read, a small warning icon on its caption line
 lists why in its tooltip; an extension the panel turned off is not a notice. A media item that
-extensions draw has no caption line, since they identify it themselves; its tile gives that
-space back, and the warning icon, when it shows, sits in the item's upper right corner. Its
-play button, before the video starts, is a small round one in the lower left corner.
+extensions draw has no caption line, and its name stays in the tile's accessible name; its tile
+gives that space back, and the warning icon, when it shows, sits in the item's upper right
+corner. Its play button, before the video starts, is a small round one in the lower left corner.
 
 ## Companion data
 

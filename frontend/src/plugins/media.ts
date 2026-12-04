@@ -129,7 +129,8 @@ export function create({
           const video = contentOf(frame).querySelector('video');
           if (video) noFullscreen(video, active);
           frame.classList.toggle('media-extended', active);
-          markExtended(contentKey(tile), active);
+          // Grid tiles decide their items' heights; a Coverflow neighbour may show none.
+          if (use === 'tile') markExtended(contentKey(tile), active);
           placeCaption(frame);
         },
         // An extension that crops the file or sizes its slots gives the item its own aspect.
@@ -165,11 +166,12 @@ export function create({
     if (item.width && item.height) site.setPicture(item.width, item.height, pictureFit(use));
     // A site with nothing to show says so here, as it reports only changes, and an aspect a
     // released site left behind no longer holds.
-    if (!site.active) {
+    if (!site.active && use === 'tile') {
       markExtended(contentKey(tile), false);
       if (lingering.delete(contentKey(tile))) reflow();
     }
     sites.set(frame, site);
+    siteKeys.set(frame, contentKey(tile));
     syncMedia(frame);
   }
   /** Items' aspects as their extensions lay them out, by content and site. */
@@ -233,11 +235,17 @@ export function create({
   }
   // Extensions turned on or off, or moved, change items' sizes; the sites follow the panel's
   // choices themselves, so the items stay and only lay out again.
+  // What released sites left behind may no longer hold, so items without a site forget it.
   const stopWatching = extensions?.onChange(() => {
     lingering.clear();
+    const live = new Set(siteKeys.values());
+    for (const key of extendedItems) if (!live.has(key)) extendedItems.delete(key);
     reflow();
   });
+  /** The item each frame with a site shows, by content. */
+  const siteKeys = new Map<HTMLElement, string>();
   function releaseSite(frame: HTMLElement) {
+    siteKeys.delete(frame);
     releasing = sites.get(frame);
     releasing?.destroy();
     releasing = undefined;
