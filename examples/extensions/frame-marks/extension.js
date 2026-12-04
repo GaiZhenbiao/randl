@@ -2,8 +2,8 @@
 // and uses every part of the extension API:
 // - over a media item, only a marker that moves along the top, so the picture stays clear;
 // - in its slot, the frame shown and its value, and a line of all values with a cursor there;
-// - over any panel's plot area (the `panel` point), the number of series, and their names in
-//   the slot;
+// - at any panel's plot area (the `panel` point), the number of series and their names in its
+//   slot;
 // - its layout requests: with the `left` option the item shows only the left half of its
 //   picture with crisp pixels, and with the `strip` option off its slot is given back.
 // Companion data, format 1: {"fps": 30, "values": [number or null, one per frame]}.
@@ -30,14 +30,6 @@ export function extend({ point, element, slots }) {
     draw.setTransform(ratio, 0, 0, ratio, 0, 0);
     return draw;
   }
-  function label(draw, text, x, y, color) {
-    draw.font = '600 12px "IBM Plex Sans", sans-serif';
-    draw.lineWidth = 3;
-    draw.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-    draw.fillStyle = color;
-    draw.strokeText(text, x, y);
-    draw.fillText(text, x, y);
-  }
   function render() {
     if (!context) return;
     const { geometry, options, localize, data, chart, dark } = context,
@@ -46,10 +38,17 @@ export function extend({ point, element, slots }) {
       { picture } = geometry;
     if (point === 'panel') {
       const count = chart?.series?.length || 0;
-      label(draw, localize('panel.series', { count }), 8, 16, options.color);
+      // Its text goes in the slot, off the plot.
       if (slot) {
         names.style.color = dark ? '#f4f4f4' : '#161616';
-        names.textContent = (chart?.series || []).map((series) => series.name).join(', ');
+        names.replaceChildren(
+          Object.assign(document.createElement('div'), {
+            textContent: localize('panel.series', { count }),
+          }),
+          Object.assign(document.createElement('div'), {
+            textContent: (chart?.series || []).map((series) => series.name).join(', '),
+          }),
+        );
         slot.replaceChildren(names);
       }
       element.dataset.series = String(count);

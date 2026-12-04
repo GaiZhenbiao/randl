@@ -454,6 +454,7 @@ try {
     );
     assert.ok(Math.abs(slot.top - box.bottom) < 1 && Math.abs(slot.height - box.height / 4) < 1, JSON.stringify({ box, slot }));
     await expect(marked.locator('.media-caption-line button')).toHaveCount(0);
+    await expect(marked.locator('.media-caption-line .extension-status')).toHaveCount(1);
     await expect(marked.locator('.media-caption-line .extension-status')).toBeHidden();
     // The drawn frame follows seeks of the playing video: 10 frames per second.
     await marked.getByRole('button', { name: /^Play / }).click();
@@ -603,6 +604,7 @@ try {
     await marksGroup.getByRole('combobox', { name: 'Show', exact: true }).selectOption('off');
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(layer).toHaveCount(0);
+    await expect(marked.locator('.media-caption-line .extension-status')).toHaveCount(1);
     await expect(marked.locator('.extension-status')).toBeHidden();
     await expect
       .poll(async () =>

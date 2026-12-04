@@ -924,8 +924,8 @@ export function create({
         size: next.panel.settings?.itemSize ?? panelLimits.itemSize.media,
         cap: tileCap,
         height: (index, width) => frameHeight(index, width) + captionHeight,
-        // Where items carry extension buttons, tiles keep their layout and caption within the
-        // panel's height.
+        // Where extensions may show, tiles keep their layout and caption within the panel's
+        // height.
         fitHeight: extensionsShown,
         ...(grouped ? { group: (index: number) => tiles[index].entry.run, headerHeight } : {}),
       };

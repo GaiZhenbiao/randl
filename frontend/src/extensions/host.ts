@@ -408,6 +408,11 @@ export class Site {
   private crop: [number, number, number, number] | null = null;
   /** Whether an extension asked for crisp pixels when the picture is scaled up. */
   private pixelated = false;
+  /**
+   * The elements this site pixelated, with their own inline `image-rendering`, which is put
+   * back when no extension asks any more (a panel may set it itself, as for unsmoothed images).
+   */
+  private renderings = new Map<HTMLElement, string>();
   private reported: number | undefined;
   private data: Promise<unknown> | undefined;
   private dataError: keyof typeof dataNotices | undefined;
@@ -483,8 +488,10 @@ export class Site {
       targets = [this.shown, ...this.options.content.querySelectorAll<HTMLElement>('video, img')];
     for (const target of new Set(targets)) {
       if (!target) continue;
-      if (this.pixelated) target.style.setProperty('image-rendering', 'pixelated');
-      else target.style.removeProperty('image-rendering');
+      if (this.pixelated && !this.renderings.has(target)) {
+        this.renderings.set(target, target.style.getPropertyValue('image-rendering'));
+        target.style.setProperty('image-rendering', 'pixelated');
+      }
       if (!crop || !size) target.style.removeProperty('object-view-box');
       else {
         const percent = (value: number, of: number) => (100 * value) / of + '%';
@@ -494,6 +501,15 @@ export class Site {
             `${percent(size.height - crop[1] - crop[3], size.height)} ${percent(crop[0], size.width)})`,
         );
       }
+    }
+    // Elements the item no longer shows are forgotten.
+    for (const target of this.renderings.keys())
+      if (!target.isConnected && target !== this.shown) this.renderings.delete(target);
+    if (!this.pixelated) {
+      for (const [target, own] of this.renderings)
+        if (own) target.style.setProperty('image-rendering', own);
+        else target.style.removeProperty('image-rendering');
+      this.renderings.clear();
     }
   }
   /** The item's media time; instances that follow time draw the frame it shows. */
@@ -788,7 +804,7 @@ export class Site {
   }
   private notify() {
     const status = this.status;
-    if (!status) return;
+    if (!status || this.destroyed) return;
     const notices = this.notices(),
       text = notices.join('\n');
     status.hidden = !notices.length;

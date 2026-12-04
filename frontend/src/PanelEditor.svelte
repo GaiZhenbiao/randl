@@ -359,22 +359,21 @@
     const own = { ...settings.extensionPlacement, [key]: edge as 'top' | 'bottom' | 'left' | 'right' };
     settings = withSetting(settings, 'extensionPlacement', own);
   }
+  // Extensions' options are all in the Extensions tab.
   let optionTabs = $derived(
-    new Set(optionPlugins.flatMap((p) => p.settings.options.filter(inScope).map((o) => o.tab))),
+    new Set(
+      optionPlugins
+        .filter((p) => p.kind !== 'extension')
+        .flatMap((p) => p.settings.options.filter(inScope).map((o) => o.tab)),
+    ),
   );
   let hasAxes = $derived(hasBounds || capabilities.includes('outliers') || optionTabs.has('axes'));
   let hasSmoothing = $derived(capabilities.includes('smoothing') || optionTabs.has('smoothing'));
   let hasGrouping = $derived(capabilities.includes('grouping') || optionTabs.has('grouping'));
-  // Extensions have a tab of their own, which also holds their display options.
   let hasDisplay = $derived(
     capabilities.some((c) =>
       ['legend', 'points', 'lineWidth', 'cellLayout', 'itemLayout'].includes(c),
-    ) ||
-      optionPlugins.some(
-        (p) =>
-          p.kind !== 'extension' &&
-          p.settings.options.some((o) => inScope(o) && o.tab === 'display'),
-      ),
+    ) || optionTabs.has('display'),
   );
   let hasExtensions = $derived(extensionPlugins.length > 0);
   // External plugins name their labels in their own catalogs.
@@ -901,7 +900,7 @@
 <!-- Options after a host control in panel settings; with no anchor, the rest of the tab's
      options under each plugin's name. -->
 {#snippet pluginOptions(tab: OptionTab, anchor?: string)}
-  {#each optionPlugins.filter((p) => (p.builtin || localizers[p.id]) && !(p.kind === 'extension' && tab === 'display' && anchor === undefined)) as plugin (plugin.id)}
+  {#each optionPlugins.filter((p) => (p.builtin || localizers[p.id]) && p.kind !== 'extension') as plugin (plugin.id)}
     {@const list = optionsAt(
       plugin.settings.options.filter(inScope),
       tab,
@@ -914,7 +913,7 @@
   {/each}
 {/snippet}
 
-<!-- Each panel extension: whether it shows, where its slot goes, and its display options. -->
+<!-- Each panel extension: whether it shows, where its slot goes, and all its options. -->
 {#snippet extensionSettings()}
   {#if extensionPlugins.length}{@render origin(
       ['extensions', 'extensionPlacement'],
@@ -945,7 +944,7 @@
           value="right"
           text={$t('extensions.settings.placement.right')}
         /></Select
-      >{/each}{#if localizers[plugin.id]}{#each optionsAt(plugin.settings.options.filter(inScope), 'display', undefined, noAnchors) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
+      >{/each}{#if localizers[plugin.id]}{#each plugin.settings.options.filter(inScope) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
     </fieldset>{/each}
 {/snippet}
 

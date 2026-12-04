@@ -39,7 +39,7 @@ installation, revisions, updates, catalogs, option descriptors and trust rule. T
 | `formats`  | Optional. 1–32 distinct positive integers: the companion data formats the extension reads. Without it, the extension shows only where viewers turn it on.                                                                                                                                                                                                                                  |
 | `slots`    | Optional. 1–4 slots beside the content, each `{name, edge, size, label?}`: a distinct `name` (a lowercase letter, then up to 31 letters or digits), the `edge` it proposes (`top`, `bottom`, `left`, `right`), its size as a share of the content's height (top, bottom) or width (left, right), above 0, at most 4, and a `label` message key of the extension's catalogs for the editor. |
 | `peek`     | Optional. `false` keeps the extension out of Coverflow's neighbouring items.                                                                                                                                                                                                                                                                                                               |
-| `settings` | `options` only, with the descriptors of [Option descriptors](panel-api.md#option-descriptors). An extension has no `common` capabilities.                                                                                                                                                                                                                                                  |
+| `settings` | `options` only, with the descriptors of [Option descriptors](panel-api.md#option-descriptors). An extension has no `common` capabilities, and all its options show in the panel editor's **Extensions** tab in their listed order, so their `tab` and `after` are not used.                                                                                                                |
 
 An extension has no `dataKind`, `metricTypes`, `metricSelection`, `renderer`,
 `recordTransform` or `extensionPoints`, and a panel has no `extends`, `formats`, `slots` or
@@ -116,7 +116,7 @@ other extensions keep working. Draw for the displayed size: a canvas sized to `g
   manifest's. A size of 0 gives the slot back, for example while every element it holds is
   switched off.
 - `pixelated: true` scales the item's picture up with crisp pixels (`image-rendering:
-  pixelated` on its video, image or poster) instead of smoothing them, for media logged at
+pixelated` on its video, image or poster) instead of smoothing them, for media logged at
   native sensor resolution. Chromium keeps the pixels square on a playing and a paused video and
   on the poster; browsers that ignore the property for video smooth it as usual. An extension
   that copies the picture onto a canvas sets the canvas's `imageSmoothingEnabled = false`

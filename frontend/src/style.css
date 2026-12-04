@@ -5927,7 +5927,7 @@ aside {
   align-items: center;
   justify-content: center;
 }
-/* A tile's caption line with its extensions button, outside the file. */
+/* A tile's caption line with the status of its extensions, outside the file. */
 .media-caption-line {
   flex: none;
   height: 20px;
