@@ -5,7 +5,8 @@ and a browser ES module. The built-in line, media, table and GPU occupancy panel
 same host, data requests, settings and renderer lifecycle as installed ones.
 
 This page is the reference for that contract. For a walkthrough that builds a plugin step
-by step, see [Building a custom panel](../guides/custom-panels.md). The
+by step, see [Building a custom panel](../guides/custom-panels.md). Plugins of a second kind,
+[panel extensions](panel-extensions.md), add content to panels without changing them. The
 [stat-card example](../../examples/plugins/stat-card/) uses most of the features below.
 
 ## Plugin directory
@@ -74,6 +75,11 @@ only `metricSelection` of them and declares more options.
 | `apiVersion` | Must be `1`. The host passes the same value to `create`.                                                                         |
 | `entry`      | String path of the browser module (see [Plugin directory](#plugin-directory)).                                                   |
 
+`kind` is `panel` (the default) or `extension`; extensions have the fields of
+[Panel extensions](panel-extensions.md#manifest) instead of the data fields below. A panel may
+list `extensionPoints`, up to 16 names of a letter then letters or digits, which it mounts as
+`<id>.<name>` ([A custom panel's own points](panel-extensions.md#a-custom-panels-own-points)).
+
 ### Data fields
 
 These fields choose what the host requests and how the panel editor picks metrics. The
@@ -123,7 +129,16 @@ or revision. Their IDs cannot be installed.
 The entry module exports `create`, and optionally `extent`:
 
 ```js
-export function create({ element, echarts, apiVersion, onRange, onHover, onCursor, onOpen }) {
+export function create({
+  element,
+  echarts,
+  apiVersion,
+  onRange,
+  onHover,
+  onCursor,
+  onOpen,
+  extensions,
+}) {
   return {
     update({ data, panel, options, dark, colors, locale, translate, localize, cell }) {
       // Draw `data` into `element`. Release anything kept from the previous update.
@@ -146,15 +161,16 @@ export function extent(ctx) {
 
 `create(host)` receives one object. It may return the renderer or a promise of it.
 
-| Property     | Type                                                 | Meaning                                                                                                                  |
-| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `element`    | `HTMLDivElement`                                     | A fresh `div` sized `100%` × `100%` inside the panel. The plugin owns its contents. The host removes it after `destroy`. |
-| `echarts`    | object or `undefined`                                | The host's modular ECharts build; `undefined` when `renderer` is `dom`. See [ECharts build](#echarts-build).             |
-| `apiVersion` | `1`                                                  | The host's panel API version.                                                                                            |
-| `onRange`    | `(range: {xMin, xMax} \| null) => void`              | Report a zoom; `null` resets it. See [Zoom ranges](#zoom-ranges).                                                        |
-| `onHover`    | `(runIds: string[]) => void`                         | Report hovered runs; `[]` when the pointer leaves. See [Linked hover](#linked-hover).                                    |
-| `onCursor`   | `(cursor: {axis, value, runOrder?} \| null) => void` | Share an X position with other panels. See [Linked cursors](#linked-cursors).                                            |
-| `onOpen`     | `(target: {run: string} \| {plan: string}) => void`  | Ask the host to open a run or a plan. See [Opening runs and plans](#opening-runs-and-plans).                             |
+| Property     | Type                                                 | Meaning                                                                                                                    |
+| ------------ | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `element`    | `HTMLDivElement`                                     | A fresh `div` sized `100%` × `100%` inside the panel. The plugin owns its contents. The host removes it after `destroy`.   |
+| `echarts`    | object or `undefined`                                | The host's modular ECharts build; `undefined` when `renderer` is `dom`. See [ECharts build](#echarts-build).               |
+| `apiVersion` | `1`                                                  | The host's panel API version.                                                                                              |
+| `onRange`    | `(range: {xMin, xMax} \| null) => void`              | Report a zoom; `null` resets it. See [Zoom ranges](#zoom-ranges).                                                          |
+| `onHover`    | `(runIds: string[]) => void`                         | Report hovered runs; `[]` when the pointer leaves. See [Linked hover](#linked-hover).                                      |
+| `onCursor`   | `(cursor: {axis, value, runOrder?} \| null) => void` | Share an X position with other panels. See [Linked cursors](#linked-cursors).                                              |
+| `onOpen`     | `(target: {run: string} \| {plan: string}) => void`  | Ask the host to open a run or a plan. See [Opening runs and plans](#opening-runs-and-plans).                               |
+| `extensions` | object                                               | Mounts panel extensions at the panel's own points. See [Panel extensions](panel-extensions.md#a-custom-panels-own-points). |
 
 In a read-only dashboard the host ignores `onHover` and `onCursor`.
 
@@ -316,11 +332,12 @@ the metric only later keeps its place with `step`, `x` and `value` null. A list 
 under one key is one entry with several files (`images/separated` lists `filenames`;
 `videos` and `audio` list file descriptors). The host also adds:
 
-| Entry field                   | Meaning                                                                                      |
-| ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `files`                       | The number of files logged, when the descriptor lists fewer (`filesTruncated: true`).        |
-| `missing`                     | Paths of files the SDK has not uploaded yet. The response revision changes when they arrive. |
-| `value.width`, `value.height` | For video descriptors without a size, the size read from the file's header.                  |
+| Entry field                   | Meaning                                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `files`                       | The number of files logged, when the descriptor lists fewer (`filesTruncated: true`).                 |
+| `missing`                     | Paths of files the SDK has not uploaded yet. The response revision changes when they arrive.          |
+| `value.width`, `value.height` | For video descriptors without a size, the size read from the file's header.                           |
+| `companions`                  | Media files' companion data, by media path. See [Companion data](panel-extensions.md#companion-data). |
 
 The panel's **Files per step** (`mediaFiles`, 1–1,000, default 100) bounds the files listed
 per step; across runs they are shared among the runs, each keeping at least one.
@@ -339,7 +356,8 @@ the file as immutable; without it the browser revalidates. The preview endpoint 
 images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`), video (`.mp4`, `.webm`) and audio
 (`.mp3`, `.wav`, `.ogg`) with byte ranges, so players can stream and seek. For a
 `.table.json` file it returns `{columns, data, truncated}` with at most 200 rows, and
-refuses tables over 8 MiB. The poster endpoint returns a video's first frame as a JPEG
+refuses tables over 8 MiB. For a `.randl.json` [companion data](panel-extensions.md#companion-data)
+file it returns the JSON, or `413` with `COMPANION_TOO_LARGE` over 16 MiB. The poster endpoint returns a video's first frame as a JPEG
 image, or `501` when the server has no `ffmpeg`.
 
 #### Media position and the shown run
@@ -465,7 +483,8 @@ appear in the panel editor and their values reach `panel.settings`.
 | `cellLayout`   | **Data → Layout**: Combined, Grid, Coverflow; shared Y range | `layout`, `itemSize`, `sharedY`; see [Grid layout](#grid-layout)                    |
 | `itemLayout`   | Item size and layout for plugins that tile items             | `layout`, `itemSize`, and for media `mediaAcross`, `mediaFiles`                     |
 
-A plugin declares at most one of `cellLayout` and `itemLayout`.
+A plugin declares at most one of `cellLayout` and `itemLayout`. Every panel also has the
+`extensions` and `extensionPlacement` settings of [panel extensions](panel-extensions.md#showing-hiding-and-placing).
 
 The server applies only `xAxis`, `xMin`, `xMax`, `groupBy`, `aggregation`, `spread`,
 `maxRuns` and `resolution` when it answers a data request. Without `axes`, the host leaves
@@ -564,8 +583,8 @@ satisfy its option, such as one saved for an earlier plugin version, gives the d
 and the editor says so; the stored value is not rewritten. Options never reach data
 requests, and `panel.settings` never contains them.
 
-A panel stores only its own plugin's options, and the editor keeps only keys declared for
-the layer's scope. Every write (the browser, the CLI and the assistant through the view
+A panel stores its own plugin's options and those of the [extensions](panel-extensions.md)
+that apply to it, and the editor keeps only keys declared for the layer's scope. Every write (the browser, the CLI and the assistant through the view
 and panel tools, and `PUT /api/views/:id`) checks submitted values against the installed
 plugin and refuses a changed invalid value with `400` and code `PLUGIN_OPTION_INVALID`,
 `params: {plugin, key}`. Values of plugins that are not installed, undeclared keys and

@@ -112,6 +112,20 @@ unknown `settings.common` capability, an entry outside the folder, a symlink. Pl
 disabled; enabling runs the code in the dashboard with access to all data, so confirm with the
 user before enabling on a shared server.
 
+## Extensions of existing panels
+
+To add content to panels that already exist rather than a new panel type, write a panel
+extension: `"kind": "extension"` in `panel.json`, `extends: [{panels, point}]` (point `panel`
+for any panel's plot area, `media.item` for each image or video, or a custom panel's own
+`<id>.<name>`), optional `formats` for companion data it reads, optional `slots:
+[{name, edge, size, label}]`, and a module exporting `extend({point, element, slots})` that
+returns `update`, `time` (optional), `resize` and `destroy`. Draw text as HTML with
+`context.theme` (randl's fonts, type scale and colour tokens) so it matches the dashboard in
+both themes. Install and enable it like a panel; viewers turn it on and place its slots in each
+panel's settings. Contract:
+[panel extensions](../../../docs/reference/panel-extensions.md); example:
+[frame-marks](../../../examples/extensions/frame-marks/).
+
 ## Checklist
 
 - [ ] `id` unique; `version` bumped; every label key in `locales/en.json`.

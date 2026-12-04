@@ -12,7 +12,7 @@ import { writeUpload } from './upload.js';
 import { byteRange } from './byte-range.js';
 import { VideoPosters, posterTypes } from './video-poster.js';
 import { videoSize } from './video-size.js';
-import { mediaItems } from './media-items.js';
+import { companionDeclarations, companionMaxBytes, companionPath, mediaItems } from './media-items.js';
 import { MediaCap } from './media-cap.js';
 import { Readable } from 'node:stream';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
@@ -426,7 +426,11 @@ export async function createServer(
     async (req) => {
       const { baseRevision, ...body } = req.body as any;
       const media = await db.call('media', body);
-      await Promise.all([sizeVideos(media.entries), markMissing(media.entries)]);
+      await Promise.all([
+        sizeVideos(media.entries),
+        markMissing(media.entries),
+        announceCompanions(media.entries),
+      ]);
       const revision = createHash('sha256').update(JSON.stringify(media)).digest('hex');
       return revision === baseRevision ? { unchanged: true, revision } : { ...media, revision };
     },
@@ -458,6 +462,59 @@ export async function createServer(
           : [];
         if (missing.length) entry.missing = missing;
       }
+  }
+  // A media file whose run has its companion data file (docs/reference/panel-extensions.md) is
+  // announced in its entry's `companions`, by media path: the file's path, size, a digest of
+  // its size and time, and the extensions it declares with their data formats, so a panel
+  // lays the item out and loads extensions without reading the data. A companion uploaded
+  // later changes the response's revision.
+  async function announceCompanions(
+    entries: { run: string; value: any; companions?: Record<string, object> }[],
+  ) {
+    const items = entries.flatMap((entry) =>
+      entry.value ? mediaItems(entry.value).map(({ path }) => ({ entry, path })) : [],
+    );
+    for (let start = 0; start < items.length; start += 32)
+      await Promise.all(
+        items.slice(start, start + 32).map(async ({ entry, path }) => {
+          const folder = runFolder(directory, entry.run),
+            companion = companionPath(path),
+            file = resolve(folder, companion);
+          if (!contained(folder, file)) return;
+          const stat = await fs.stat(file).catch(() => undefined);
+          if (!stat?.isFile()) return;
+          const digest = stat.size.toString(36) + '-' + Math.floor(stat.mtimeMs).toString(36);
+          (entry.companions ??= {})[path] = {
+            path: companion,
+            bytes: stat.size,
+            digest,
+            ...(await companionHeader(entry.run, companion, file, stat.size, digest)),
+          };
+        }),
+      );
+  }
+  // Declarations by file revision: a companion is parsed once per change, not per request.
+  const companionHeaders = new Map<string, Promise<object>>();
+  async function companionHeader(run: string, path: string, file: string, size: number, digest: string) {
+    if (size > companionMaxBytes) return { error: 'large' };
+    const key = run + '\0' + path + '\0' + digest;
+    // The pending read is cached too, so concurrent requests parse a file once.
+    let header = companionHeaders.get(key);
+    if (header) companionHeaders.delete(key);
+    else
+      header = fs.readFile(file, 'utf8').then(
+        (text) => {
+          try {
+            return companionDeclarations(JSON.parse(text));
+          } catch {
+            return companionDeclarations(undefined);
+          }
+        },
+        () => companionDeclarations(undefined),
+      );
+    companionHeaders.set(key, header);
+    if (companionHeaders.size > 4096) companionHeaders.delete(companionHeaders.keys().next().value!);
+    return header;
   }
   // Video descriptors without a logged size get the file's size from its header (video-size.ts),
   // so tiles have their shape before any frame loads.
@@ -852,13 +909,19 @@ export async function createServer(
         '.wav': 'audio/wav',
         '.ogg': 'audio/ogg',
       };
-      const type = types[extname(path).toLowerCase()];
-      if (!type && !path.endsWith('.table.json'))
+      const type = types[extname(path).toLowerCase()],
+        companion = path.endsWith('.randl.json');
+      if (!type && !companion && !path.endsWith('.table.json'))
         throw Error('This file type has no inline preview');
       // Media panels recreate their elements when they scroll back into view. A URL
       // with the logged digest names fixed content; others are revalidated.
-      const stat = await fs.stat(path),
-        etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+      const stat = await fs.stat(path);
+      if (companion && stat.size > companionMaxBytes)
+        return reply.code(413).send({
+          error: 'Companion data exceeds 16 MiB; download it from Files',
+          code: 'COMPANION_TOO_LARGE',
+        });
+      const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
       reply
         .header(
           'Cache-Control',
@@ -867,6 +930,7 @@ export async function createServer(
         .header('ETag', etag);
       if (req.headers['if-none-match'] === etag) return reply.code(304).send();
       if (type) return sendFile(req, reply.type(type), path, stat.size, etag);
+      if (companion) return sendFile(req, reply.type('application/json'), path, stat.size, etag);
       if (stat.size > 8 * 1024 * 1024)
         throw Error('Table preview exceeds 8 MiB; download it from Files');
       const data = JSON.parse(await fs.readFile(path, 'utf8'));

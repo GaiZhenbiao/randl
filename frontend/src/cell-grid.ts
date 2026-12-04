@@ -8,6 +8,7 @@ import { niceRange } from './chart-math';
 import panelLimits from '../../backend/src/panel-limits.json';
 import type { PlotCursor } from './hover';
 import type { ChartCursor, ChartData, PanelContext, PlotSettings, Plugin, Renderer } from './types';
+import type { ExtensionsAPI } from './extensions/host';
 
 // Grid layout for cellLayout panels: one cell per run or group, each an ordinary renderer
 // instance of the panel's plugin with the unchanged lifecycle. The host splits the panel's
@@ -55,6 +56,8 @@ type Slot = {
 };
 export type CellGridHost = {
   plugin: Plugin;
+  /** The panel's extension host, which each cell's renderer receives as `extensions`. */
+  extensions?: ExtensionsAPI;
   panelId: string;
   onRange: (range: { xMin: number; xMax: number } | null) => void;
   onHover: (ids: string[]) => void;
@@ -323,6 +326,8 @@ export class CellGrid implements Renderer {
         this.host.onHover,
         this.host.onError,
         (cursor) => this.host.onCursor(holder.key, cursor),
+        undefined,
+        this.host.extensions,
       )
         .then((renderer) => {
           const mounted = { renderer, element: plot.firstElementChild as HTMLElement, holder };

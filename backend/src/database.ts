@@ -59,7 +59,7 @@ import {
   plannedUpdates,
   startsFrom,
 } from './plan-config.js';
-import { limitMedia, mediaCount, mediaPaths } from './media-items.js';
+import { companionPath, limitMedia, mediaCount, mediaItems, mediaPaths } from './media-items.js';
 export type Row = Record<string, any>;
 const summaryBytes = (value: { summaries: Float64Array[] }) =>
   value.summaries.reduce((sum, item) => sum + item.byteLength + 64, 64);
@@ -1753,7 +1753,8 @@ export class Store {
       .all() as string[];
   }
   /**
-   * A run's media entries with every run file each names and their place (`x`) on the
+   * A run's media entries with every run file each names, the companion data files its media
+   * files may have (`companions`), and their place (`x`) on the
    * project's thinning axis, for the media limit. A run with an entry that has no value on
    * that axis is placed by step throughout, so its places stay comparable.
    */
@@ -1771,12 +1772,17 @@ export class Store {
         for (const [index, step] of steps.entries()) places.set(metric + ':' + step, xs[index]);
       }
     placed &&= rows.every((row) => places.has(row.metric + ':' + row.step));
-    return rows.map((row) => ({
-      metric: row.metric,
-      step: row.step,
-      x: placed ? places.get(row.metric + ':' + row.step)! : row.step,
-      paths: [...mediaPaths(JSON.parse(row.value))],
-    }));
+    return rows.map((row) => {
+      const value = JSON.parse(row.value);
+      return {
+        metric: row.metric,
+        step: row.step,
+        x: placed ? places.get(row.metric + ':' + row.step)! : row.step,
+        paths: [...mediaPaths(value)],
+        // Companion data files, which go with their media files when they exist.
+        companions: mediaItems(value).map(({ path }) => companionPath(path)),
+      };
+    });
   }
   /** Removes media entries of a run, as `[metric key, step]` pairs. */
   runMediaDelete(id: string, entries: [number, number][]) {

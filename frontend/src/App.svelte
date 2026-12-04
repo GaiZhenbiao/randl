@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { installedPlugins } from './extensions/host';
   import { runColors } from './run-name';
   import RunName from './RunName.svelte';
   import {
@@ -510,6 +511,8 @@
   let iconRunActions = $derived(barStage >= 1);
   let sidebarView = $derived(activeRun && parentView?.project === project ? parentView : view);
   let sidebarFilterCount = $derived(sidebarView?.body.filters?.length || 0);
+  // Panel extensions (docs/reference/panel-extensions.md) find the extensions installed here.
+  $effect(() => installedPlugins.set(plugins));
   $effect(() => {
     if (
       notice === 'runs.pin.limit' &&
@@ -1479,7 +1482,22 @@
         .filter((panel) => !scope || sectionForPanel(panel) === scope)
         .map((panel) => panel.plugin),
     );
-    return [...ids].flatMap((id) => plugins.filter((plugin) => plugin.id === id && plugin.enabled));
+    const panels = [...ids].flatMap((id) =>
+      plugins.filter((plugin) => plugin.id === id && plugin.enabled),
+    );
+    // With the enabled extensions of those panels, whose options a layer may also set.
+    return [
+      ...panels,
+      ...plugins.filter(
+        (plugin) =>
+          plugin.kind === 'extension' &&
+          plugin.enabled &&
+          (plugin.extends || []).some(
+            (target) =>
+              target.panels.includes('*') || target.panels.some((panel) => ids.has(panel)),
+          ),
+      ),
+    ];
   }
   function sectionForPanel(panel: Panel) {
     return panel.section || (panel.metric.includes('/') ? panel.metric.split('/')[0] : 'Metrics');
@@ -3571,7 +3589,9 @@
       {#each plugins as p}<div class="plugin-row">
           <div>
             <strong>{pluginName(p, $t)}</strong><span
-              >{p.version}{p.builtin ? ' · ' + $t('plugins.builtIn') : ''} · {$t(
+              >{p.version}{p.builtin ? ' · ' + $t('plugins.builtIn') : ''}{p.kind === 'extension'
+                ? ' · ' + $t('plugins.extension')
+                : ''} · {$t(
                 p.enabled ? 'plugins.status.enabled' : 'plugins.status.disabled',
               )}</span
             >

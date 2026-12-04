@@ -322,13 +322,50 @@
   const inScope = (option: OptionDescriptor) => !option.scopes || option.scopes.includes(scope);
   // Section and workspace settings list every option at the end of its tab.
   const noAnchors = new Set<string>();
-  let optionPlugins = $derived(
-    (settingsOnly ? scopePlugins : plugins.filter((p) => p.id === draft.plugin)).filter((p) =>
-      p.settings.options.some(inScope),
-    ),
+  // Panel extensions (docs/reference/panel-extensions.md) that apply here: those targeting the
+  // panel's plugin at any point, or, for a section or the workspace, its panels' plugins.
+  let extensionPlugins = $derived(
+    settingsOnly
+      ? scopePlugins.filter((p) => p.kind === 'extension')
+      : plugins.filter(
+          (p) =>
+            p.kind === 'extension' &&
+            p.enabled &&
+            (p.extends || []).some(
+              (target) => target.panels.includes('*') || target.panels.includes(draft.plugin),
+            ),
+        ),
   );
+  let optionPlugins = $derived(
+    (settingsOnly
+      ? scopePlugins
+      : [...plugins.filter((p) => p.id === draft.plugin), ...extensionPlugins]
+    ).filter((p) => p.settings.options.some(inScope)),
+  );
+  const extensionShown = (id: string) => {
+    const value = effective.extensions?.[id];
+    return value === true ? 'on' : value === false ? 'off' : 'data';
+  };
+  // This layer's choices by extension ID; the others it inherits (plot-settings.ts).
+  function setExtension(id: string, choice: string) {
+    const { [id]: _, ...own } = settings.extensions || {};
+    // Following the data over an inherited choice takes a null of this layer's own.
+    if (choice !== 'data') own[id] = choice === 'on';
+    else if (typeof inheritedSettings.extensions?.[id] === 'boolean') own[id] = null;
+    settings = withSetting(settings, 'extensions', Object.keys(own).length ? own : undefined);
+  }
+  /** Places one slot, keyed `<extension id>/<slot name>`. */
+  function placeExtension(key: string, edge: string) {
+    const own = { ...settings.extensionPlacement, [key]: edge as 'top' | 'bottom' | 'left' | 'right' };
+    settings = withSetting(settings, 'extensionPlacement', own);
+  }
+  // Extensions' options are all in the Extensions tab.
   let optionTabs = $derived(
-    new Set(optionPlugins.flatMap((p) => p.settings.options.filter(inScope).map((o) => o.tab))),
+    new Set(
+      optionPlugins
+        .filter((p) => p.kind !== 'extension')
+        .flatMap((p) => p.settings.options.filter(inScope).map((o) => o.tab)),
+    ),
   );
   let hasAxes = $derived(hasBounds || capabilities.includes('outliers') || optionTabs.has('axes'));
   let hasSmoothing = $derived(capabilities.includes('smoothing') || optionTabs.has('smoothing'));
@@ -336,9 +373,9 @@
   let hasDisplay = $derived(
     capabilities.some((c) =>
       ['legend', 'points', 'lineWidth', 'cellLayout', 'itemLayout'].includes(c),
-    ) ||
-      optionTabs.has('display'),
+    ) || optionTabs.has('display'),
   );
+  let hasExtensions = $derived(extensionPlugins.length > 0);
   // External plugins name their labels in their own catalogs.
   let localizers = $state.raw<Record<string, Localize>>({});
   $effect(() => {
@@ -370,7 +407,9 @@
       settingsOnly ? {} : plugins.find((p) => p.id === draft.plugin)?.settings.defaults,
     ),
   );
-  let inheritedSources = $derived(resolvePlotSettings(inheritedLayers, optionPlugins).sources);
+  let inheritedResolved = $derived(resolvePlotSettings(inheritedLayers, optionPlugins));
+  let inheritedSources = $derived(inheritedResolved.sources);
+  let inheritedSettings = $derived(inheritedResolved.settings);
   let effective = $derived<PlotSettings>({
     ...(metricDefinitions[keys[0]]?.stepMetric
       ? { xAxis: metricDefinitions[keys[0]].stepMetric }
@@ -644,6 +683,7 @@
     ...(hasSmoothing ? (['panelSettings.tabs.smoothing'] as const) : []),
     ...(hasGrouping ? (['panelSettings.tabs.grouping'] as const) : []),
     ...(hasDisplay ? (['panelSettings.tabs.display'] as const) : []),
+    ...(hasExtensions ? (['panelSettings.tabs.extensions'] as const) : []),
   ]);
   // Beside the fields the preview fills its column; stacked above them it keeps a fixed height.
   const stacked = new MediaQuery('max-width: 900px');
@@ -713,10 +753,24 @@
     if (clean.options) {
       const options: NonNullable<PlotSettings['options']> = {};
       for (const [id, values] of Object.entries(clean.options)) {
-        if (!settingsOnly && id !== draft.plugin) continue;
-        const plugin = settingsOnly
-          ? optionPlugins.find((p) => p.id === id)
-          : plugins.find((p) => p.id === id);
+        // Options of the panel's extensions stay, also while one is disabled.
+        if (
+          !settingsOnly &&
+          id !== draft.plugin &&
+          !plugins.some(
+            (p) =>
+              p.id === id &&
+              p.kind === 'extension' &&
+              (p.extends || []).some(
+                (target) => target.panels.includes('*') || target.panels.includes(draft.plugin),
+              ),
+          )
+        )
+          continue;
+        const plugin =
+          settingsOnly || id !== draft.plugin
+            ? optionPlugins.find((p) => p.id === id)
+            : plugins.find((p) => p.id === id);
         const kept = plugin
           ? Object.fromEntries(
               plugin.settings.options
@@ -793,11 +847,16 @@
   {@render origin(['xAxis'], label)}
 {/snippet}
 
-{#snippet origin(keys: SettingKey[], label: string)}
+<!-- Where a setting's value comes from. A quiet one says nothing while it is the default, and a
+     caption names the settings it covers when it does not follow a single control. -->
+{#snippet origin(keys: SettingKey[], label: string, quiet = false, caption?: string)}
   {@const overridden = keys.some((key) => settingValue(settings, key) !== undefined)}
   {@const source = overridden ? scope : sourceOf(inheritedSources, keys)}
-  {#if overridden || !workspaceScope}<div class="setting-origin">
-      <span
+  {#if (overridden || !workspaceScope) && !(quiet && source === 'default')}<div
+      class="setting-origin"
+      class:setting-origin-captioned={!!caption}
+    >
+      {#if caption}<span class="setting-origin-caption">{caption}</span>{/if}<span
         >{$t(
           source === 'panel'
             ? 'panelSettings.origin.panel'
@@ -840,13 +899,17 @@
       groupBy: effective.groupBy || 'none',
     })}
     onChange={(value) => overrideOption(plugin, option.key, value)}
-  />{@render origin([optionKey(plugin.id, option.key)], text(option.label))}
+  />{@render origin(
+    [optionKey(plugin.id, option.key)],
+    text(option.label),
+    plugin.kind === 'extension',
+  )}
 {/snippet}
 
 <!-- Options after a host control in panel settings; with no anchor, the rest of the tab's
      options under each plugin's name. -->
 {#snippet pluginOptions(tab: OptionTab, anchor?: string)}
-  {#each optionPlugins.filter((p) => p.builtin || localizers[p.id]) as plugin (plugin.id)}
+  {#each optionPlugins.filter((p) => (p.builtin || localizers[p.id]) && p.kind !== 'extension') as plugin (plugin.id)}
     {@const list = optionsAt(
       plugin.settings.options.filter(inScope),
       tab,
@@ -857,6 +920,44 @@
           {pluginName(plugin, $t)}
         </h3>{/if}{#each list as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
   {/each}
+{/snippet}
+
+<!-- Each panel extension: whether it shows, where its slot goes, and all its options. -->
+{#snippet extensionSettings()}
+  <!-- In the Extensions tab only what differs from the defaults is named. -->
+  {#if extensionPlugins.length}{@render origin(
+      ['extensions', 'extensionPlacement'],
+      $t('extensions.settings.title'),
+      true,
+      $t('extensions.settings.title'),
+    )}{/if}
+  {#each extensionPlugins as plugin (plugin.id)}<fieldset class="extension-settings">
+      <legend class="form-subheading">{pluginName(plugin, $t)}</legend>
+      <Select
+      labelText={$t('extensions.settings.shown.label')}
+      selected={extensionShown(plugin.id)}
+      on:change={(event) => setExtension(plugin.id, (event.target as HTMLSelectElement).value)}
+      ><SelectItem value="data" text={$t('extensions.settings.shown.data')} /><SelectItem
+        value="on"
+        text={$t('extensions.settings.shown.on')}
+      /><SelectItem value="off" text={$t('extensions.settings.shown.off')} /></Select
+    >{#each plugin.slots || [] as slot (slot.name)}{@const key = plugin.id + '/' + slot.name}<Select
+        labelText={(plugin.slots || []).length > 1
+          ? $t('extensions.settings.placement.slot', {
+              slot: slot.label && localizers[plugin.id] ? optionText(plugin)(slot.label) : slot.name,
+            })
+          : $t('extensions.settings.placement.label')}
+        selected={effective.extensionPlacement?.[key] || slot.edge}
+        on:change={(event) => placeExtension(key, (event.target as HTMLSelectElement).value)}
+        ><SelectItem value="top" text={$t('extensions.settings.placement.top')} /><SelectItem
+          value="bottom"
+          text={$t('extensions.settings.placement.bottom')}
+        /><SelectItem value="left" text={$t('extensions.settings.placement.left')} /><SelectItem
+          value="right"
+          text={$t('extensions.settings.placement.right')}
+        /></Select
+      >{/each}{#if localizers[plugin.id]}{#each plugin.settings.options.filter(inScope) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
+    </fieldset>{/each}
 {/snippet}
 
 {#snippet runLimit()}
@@ -976,7 +1077,9 @@
             label={$t('panelSettings.tabs.smoothing')}
           />{/if}{#if hasGrouping}<Tab
             label={$t('panelSettings.tabs.grouping')}
-          />{/if}{#if hasDisplay}<Tab label={$t('panelSettings.tabs.display')} />{/if}<svelte:fragment slot="content">
+          />{/if}{#if hasDisplay}<Tab label={$t('panelSettings.tabs.display')} />{/if}{#if hasExtensions}<Tab
+            label={$t('panelSettings.tabs.extensions')}
+          />{/if}<svelte:fragment slot="content">
           {#if workspaceScope}<TabContent
               ><div class="form-stack">
                 <Select
@@ -1014,7 +1117,7 @@
               ><div class="form-stack">
                 {#if !settingsOnly}
                 <Select labelText={$t('panelSettings.data.type')} bind:selected={draft.plugin}
-                  >{#each plugins.filter((p) => p.enabled && (p.dataKind !== 'occupancy' || p.id === draft.plugin)) as p}<SelectItem
+                  >{#each plugins.filter((p) => p.enabled && p.kind !== 'extension' && (p.dataKind !== 'occupancy' || p.id === draft.plugin)) as p}<SelectItem
                       value={p.id}
                       text={pluginName(p, $t)}
                     />{/each}</Select
@@ -1417,6 +1520,10 @@
                   )}{/if}
                 {@render pluginOptions('display')}
               </div></TabContent
+            >
+          {/if}
+          {#if hasExtensions}<TabContent
+              ><div class="form-stack">{@render extensionSettings()}</div></TabContent
             >
           {/if}
         </svelte:fragment></Tabs

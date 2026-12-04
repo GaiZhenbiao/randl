@@ -472,6 +472,13 @@ h1 {
   height: 218px;
   position: relative;
 }
+/* The plot area holds the renderer's element, and the overlays and slots of the panel's
+   extensions around it when any are on. */
+.chart-area {
+  position: relative;
+  height: 100%;
+  width: 100%;
+}
 .chart-canvas {
   height: 100%;
   width: 100%;
@@ -5364,6 +5371,14 @@ aside {
   line-height: 16px;
   color: var(--cds-text-02);
 }
+/* An origin line of its own, not under a control, as the Extensions tab's first line. */
+.setting-origin-captioned {
+  margin-top: 0;
+}
+.setting-origin-caption {
+  color: var(--cds-text-01);
+  font-weight: 600;
+}
 .setting-origin > .bx--btn {
   min-height: 24px;
   padding-block: 0;
@@ -5739,7 +5754,7 @@ aside {
   }
 }
 /* Grid cells: a virtualized, reflowing grid that scrolls inside the plot area. */
-.plot.has-cell-toolbar .chart-canvas {
+.plot.has-cell-toolbar .chart-area {
   height: calc(100% - 32px);
 }
 .cell-grid {
@@ -5910,6 +5925,80 @@ aside {
   position: absolute;
   top: var(--cds-spacing-03, 0.5rem);
   right: var(--cds-spacing-03, 0.5rem);
+}
+/* The file itself sits in a box that panel extensions may move aside for their slots. */
+.media-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* A tile's caption line with the status of its extensions, outside the file. */
+.media-caption-line {
+  flex: none;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02, 0.25rem);
+  min-width: 0;
+}
+.media-caption-line .media-caption {
+  flex: 1;
+  min-width: 0;
+}
+.media-footer .media-caption-line {
+  flex: 1;
+}
+/* Panel extensions (docs/reference/panel-extensions.md): overlays pass pointer events through
+   to the content below; slots hold the extensions' own content. */
+.extension-overlay {
+  pointer-events: none;
+}
+.extension-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.extension-slot {
+  overflow: hidden;
+}
+.extension-slot[hidden] {
+  display: none;
+}
+/* Each extension's settings in the panel editor: a group named by its legend, so its fields
+   (Show, slot positions, options) are told apart from another extension's. */
+.extension-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.extension-settings > legend {
+  margin-bottom: 8px;
+}
+.extension-status {
+  flex: none;
+  display: flex;
+  cursor: help;
+}
+/* On an item that extensions draw, which has no caption line, the status sits in the frame's
+   upper right corner. */
+.extension-status-corner {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+}
+.extension-status[hidden] {
+  display: none;
+}
+.extension-status svg {
+  fill: var(--cds-support-03);
 }
 /* Transparent images sit on a checkerboard of the theme's layers. */
 .media-checker {
@@ -6249,6 +6338,30 @@ aside {
 }
 .media-frame .media-play:hover {
   background-color: var(--cds-hover-ui);
+}
+/* Over an item that extensions draw on, the play button is a small round one in the lower left
+   corner, where the video's own controls put theirs, so it leaves the picture to the extensions;
+   the browser's own centred play button is hidden too. */
+.media-frame.media-extended > .media-box > .media-play {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: rgba(22, 22, 22, 0.6);
+}
+.media-frame.media-extended > .media-box > .media-play:hover {
+  background-color: rgba(22, 22, 22, 0.8);
+}
+.media-frame.media-extended > .media-box > .media-play svg {
+  fill: #ffffff;
+}
+.media-frame.media-extended video::-webkit-media-controls-overlay-play-button {
+  display: none;
 }
 /* Quick Look shows a media panel's file over the whole viewport. */
 .media-quicklook {

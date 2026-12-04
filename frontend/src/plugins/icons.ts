@@ -3,10 +3,11 @@ import ChevronLeft from 'carbon-icons-svelte/lib/ChevronLeft.svelte';
 import ChevronRight from 'carbon-icons-svelte/lib/ChevronRight.svelte';
 import Play from 'carbon-icons-svelte/lib/Play.svelte';
 import VolumeMute from 'carbon-icons-svelte/lib/VolumeMute.svelte';
+import WarningAlt from 'carbon-icons-svelte/lib/WarningAlt.svelte';
 
 // Carbon icons inside DOM built outside Svelte components; each returns its disposer.
-function icon(component: Component<{ size?: number }>, target: HTMLElement) {
-  const instance = mount(component, { target, props: { size: 20 } });
+function icon(component: Component<{ size?: number }>, target: HTMLElement, size = 20) {
+  const instance = mount(component, { target, props: { size } });
   return () => void unmount(instance);
 }
 export const chevronIcon = (target: HTMLElement, next: boolean) =>
@@ -15,3 +16,5 @@ export const playIcon = (target: HTMLElement) =>
   icon(Play as unknown as Component<{ size?: number }>, target);
 export const mutedIcon = (target: HTMLElement) =>
   icon(VolumeMute as unknown as Component<{ size?: number }>, target);
+export const warningIcon = (target: HTMLElement) =>
+  icon(WarningAlt as unknown as Component<{ size?: number }>, target, 16);

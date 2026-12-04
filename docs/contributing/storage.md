@@ -134,7 +134,9 @@ run and artifact folders.
 
 While the media limit is on, a run keeps at most its size in mebibytes of logged media
 files: every run file that the run's media values name (images, videos, audio, tables, HTML,
-3D objects, and the masks and boxes drawn on images). Code: `backend/src/media-cap.ts`.
+3D objects, and the masks and boxes drawn on images), and the
+[companion data](../reference/panel-extensions.md#companion-data) files beside them. Code:
+`backend/src/media-cap.ts`.
 
 ### Settings
 
@@ -171,6 +173,8 @@ upload does not thin it again.
 - Every key keeps its newest entry, and its first entry while the key has entries in between.
 - Entries with a file still uploading are never removed. A file that several entries name is
   deleted with the last of them.
+- A media file's companion data file counts with the entry and is removed with it; a media
+  file without one is thinned the same way.
 
 Removal deletes the media rows, then the files, subtracts the bytes from the run's
 `file_bytes`, and advances the run's revision. History rows, scalar points and values

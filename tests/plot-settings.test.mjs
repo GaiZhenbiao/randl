@@ -290,3 +290,15 @@ test('chart scheduling limits concurrency and cancels queued hover loads immedia
   }, new AbortController().signal);
   assert.equal(ran, true);
 });
+
+test('panel extension choices and placements cascade by extension ID', () => {
+  const { settings, sources } = resolvePlotSettings([
+    { scope: 'workspace', settings: { extensions: { gauge: true, marks: true }, extensionPlacement: { 'marks/strip': 'left' } } },
+    { scope: 'section', settings: { extensions: { marks: false } } },
+    // A null follows the data again over an inherited choice.
+    { scope: 'panel', settings: { extensions: { gauge: null }, extensionPlacement: { 'marks/strip': 'right' } } },
+  ]);
+  assert.deepEqual(settings.extensions, { gauge: null, marks: false });
+  assert.deepEqual(settings.extensionPlacement, { 'marks/strip': 'right' });
+  assert.equal(sources.extensions, 'panel');
+});

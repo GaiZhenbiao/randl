@@ -16,6 +16,7 @@ with and without an API key (`npm run test:sdk`; see [Testing](../contributing/t
 | `define_metric` step metrics and hidden metrics                                   | Summary aggregation is computed by the SDK and stored as received   |
 | Finish, failure, resume (`resume="allow"` / `"must"`) and stop from the dashboard | Runs without contact for 10 minutes are marked crashed              |
 | Run files, environment metadata, system metrics and console logs                  |                                                                     |
+| Companion data beside logged media, saved with `run.save`                         | Displayed by [panel extensions](panel-extensions.md); see below     |
 | Artifacts: log, version, alias, use and download                                  | Files up to 10 GiB each                                             |
 | `wandb login --host`, `WANDB_MODE=offline` with `wandb sync`                      |                                                                     |
 | `run.alert()`                                                                     | Shown on the run page (latest 100); no email or chat notifications  |
@@ -27,6 +28,36 @@ Reports, Sweeps, Registry, Launch, Weave, Vega or Plotly custom charts, W&B acco
 (randl has a single owner), external artifact references, distributed artifacts, multipart
 artifact uploads, and public API calls beyond reading runs. SDK features outside the tested
 operations are not implied by `wandb.init()` and `wandb.log()` working.
+
+## Companion data
+
+A logged media file can have a [companion data](panel-extensions.md#companion-data) file that a
+panel extension displays: the media file's path in the run with its extension replaced by
+`.randl.json`, in the `randl.companion` envelope. Write it into the run directory after the
+`run.log` that logs the media and upload it as an ordinary run file:
+
+```python
+import json
+from pathlib import Path
+
+import wandb
+
+run = wandb.init(project="navigation")
+video = wandb.Video("episode.mp4", format="mp4")
+run.log({"camera": video})
+# wandb 0.30.0 names the logged copy only through the bound object's private `_path`
+# (media/videos/camera_<step>_<hash>.mp4 in the run directory); run.summary does not hold
+# it yet right after run.log.
+companion = Path(video._path).with_suffix(".randl.json")
+companion.write_text(json.dumps({
+    "schema": "randl.companion", "version": 1,
+    "extensions": {"frame-marks": {"format": 1, "data": {"fps": 30, "values": [0.1, 0.2]}}},
+}))
+run.save(str(companion), base_path=run.dir, policy="now")
+```
+
+randl announces it with the media file once both are uploaded, in either order. Nothing else
+in W&B reads the file; in W&B itself it is an ordinary run file.
 
 ## Run lifecycle
 

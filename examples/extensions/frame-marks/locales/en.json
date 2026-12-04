@@ -1,0 +1,12 @@
+{
+  "options.marker.label": "Marker",
+  "options.marker.dot": "Dot",
+  "options.marker.ring": "Ring",
+  "options.color.label": "Mark color",
+  "slots.strip": "Value strip",
+  "strip.frame": "Frame {frame}, value {value}",
+  "panel.series": "{count} series",
+  "options.left.label": "Left half only",
+  "options.left.help": "Crops the picture to its left half, as an atlas's first panel, and scales it with crisp pixels.",
+  "options.strip.label": "Value strip"
+}

@@ -379,3 +379,106 @@ export function checkCatalog(id: string, catalog: unknown): Record<string, strin
     throw Error(`locales: ${id} must be a flat map of strings`);
   return catalog as Record<string, string>;
 }
+
+/** Extension points randl defines; panel plugins add `<plugin id>.<name>` points of their own. */
+export const hostPoints = ['panel', 'media.item'] as const;
+export const pointPattern = /^(panel|[a-z][a-z0-9-]{1,63}\.[a-z][a-zA-Z0-9]{0,31})$/;
+const pointName = /^[a-z][a-zA-Z0-9]{0,31}$/;
+export const slotEdges = ['top', 'bottom', 'left', 'right'] as const;
+/** A slot's key in the `extensionPlacement` setting: `<extension id>/<slot name>`. */
+export const slotKeyPattern = /^[a-z][a-z0-9-]{1,63}\/[a-z][a-zA-Z0-9]{0,31}$/;
+export type SlotEdge = (typeof slotEdges)[number];
+/** A panel extension's declarations (docs/reference/panel-extensions.md). */
+export type ExtensionManifest = {
+  extends: { panels: string[]; point: string }[];
+  formats?: number[];
+  slots?: { name: string; edge: SlotEdge; size: number; label?: string }[];
+  peek?: boolean;
+};
+/**
+ * Checks a manifest's `kind` and the fields that go with it, and sets `kind`. A panel may list
+ * its own extension points; an extension names the panels and points it extends, the data
+ * formats it reads, and the slots it fills beside the content.
+ */
+export function checkPluginKind(manifest: Record<string, any>) {
+  const kind = manifest.kind ?? 'panel';
+  if (kind !== 'panel' && kind !== 'extension') throw Error('kind must be panel or extension');
+  manifest.kind = kind;
+  const fail = (message: string): never => {
+    throw Error(message);
+  };
+  if (kind === 'panel') {
+    for (const field of ['extends', 'formats', 'slots', 'peek'])
+      if (manifest[field] !== undefined) fail(`${field} belongs to extensions (kind: extension)`);
+    const points = manifest.extensionPoints;
+    if (
+      points !== undefined &&
+      (!Array.isArray(points) ||
+        points.length > 16 ||
+        new Set(points).size !== points.length ||
+        points.some((point) => typeof point !== 'string' || !pointName.test(point)))
+    )
+      fail('extensionPoints must list up to 16 distinct names of a letter then letters or digits');
+    return;
+  }
+  for (const field of ['dataKind', 'metricTypes', 'metricSelection', 'renderer', 'recordTransform', 'extensionPoints'])
+    if (manifest[field] !== undefined) fail(`an extension has no ${field}`);
+  const settings = manifest.settings;
+  if (
+    isObject(settings) &&
+    ((Array.isArray(settings.common) && settings.common.length) || settings.defaults !== undefined)
+  )
+    fail('an extension has settings.options only, without common capabilities or defaults');
+  const targets = manifest.extends;
+  if (!Array.isArray(targets) || !targets.length || targets.length > 16)
+    fail('extends must list 1 to 16 {panels, point} targets');
+  for (const target of targets) {
+    if (
+      !isObject(target) ||
+      Object.keys(target).some((key) => key !== 'panels' && key !== 'point') ||
+      !Array.isArray(target.panels) ||
+      !target.panels.length ||
+      target.panels.some(
+        (panel: unknown) => panel !== '*' && (typeof panel !== 'string' || !pluginIdPattern.test(panel)),
+      ) ||
+      typeof target.point !== 'string' ||
+      !pointPattern.test(target.point)
+    )
+      fail('extends targets are {panels: [plugin IDs or "*"], point}, with point panel or <plugin>.<name>');
+  }
+  const formats = manifest.formats;
+  if (
+    formats !== undefined &&
+    (!Array.isArray(formats) ||
+      !formats.length ||
+      formats.length > 32 ||
+      new Set(formats).size !== formats.length ||
+      formats.some((format) => !Number.isInteger(format) || format < 1))
+  )
+    fail('formats must list 1 to 32 distinct positive integers');
+  const slots = manifest.slots;
+  if (slots !== undefined) {
+    if (!Array.isArray(slots) || !slots.length || slots.length > 4)
+      fail('slots must list 1 to 4 slots');
+    const names = new Set();
+    for (const slot of slots) {
+      if (
+        !isObject(slot) ||
+        Object.keys(slot).some((key) => !['name', 'edge', 'size', 'label'].includes(key)) ||
+        typeof slot.name !== 'string' ||
+        !pointName.test(slot.name) ||
+        names.has(slot.name) ||
+        !slotEdges.includes(slot.edge) ||
+        !finite(slot.size) ||
+        slot.size <= 0 ||
+        slot.size > 4 ||
+        (slot.label !== undefined && !messageKey(slot.label))
+      )
+        fail(
+          'slots are {name, edge: top, bottom, left or right, size: above 0 and at most 4, label?} with distinct names',
+        );
+      names.add(slot.name);
+    }
+  }
+  if (manifest.peek !== undefined && typeof manifest.peek !== 'boolean') fail('peek must be true or false');
+}

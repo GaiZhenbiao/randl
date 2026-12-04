@@ -136,6 +136,8 @@ export type TileLayout = {
   cap: number;
   /** Tile height for a tile width. */
   height: (index: number, width: number) => number;
+  /** Narrows tiles so the first fits the viewport's height, as tiles with a layout around them. */
+  fitHeight?: boolean;
   group?: (index: number) => string;
   headerHeight?: number;
 };
@@ -256,7 +258,24 @@ export class TileGrid {
       state.cap,
       (w) => state.height(0, w),
     );
-    const { columns, width } = gridGeometry(content, size);
+    const geometry = gridGeometry(content, size);
+    let columns = geometry.columns,
+      width = geometry.width;
+    // The room under the grid's own top margin.
+    const room = viewport - (parseFloat(getComputedStyle(this.grid).marginTop) || 0);
+    if (state.fitHeight && room > 0 && state.height(0, width) > room) {
+      // The widest tile whose height still fits, by bisection; narrower tiles make room for
+      // more columns.
+      let low = 40,
+        high = width;
+      for (let step = 0; step < 24; step++) {
+        const middle = (low + high) / 2;
+        if (state.height(0, middle) > room) high = middle;
+        else low = middle;
+      }
+      width = Math.max(40, low);
+      columns = Math.max(1, Math.floor((content + tileGap) / (width + tileGap)));
+    }
     const changed = columns !== this.columns || Math.abs(width - this.width) > 0.5;
     this.effectiveSize = size;
     this.columns = columns;

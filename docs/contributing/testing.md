@@ -50,7 +50,7 @@ node --test tests/history-store.test.mjs
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Storage and database      | `history-codec`, `history-store`, `storage-golden`, `storage-maintenance`, `db-checkpoint`, `db-contention`, `schema-upgrade`, `backend` (ingest, retries, resume, decimation, view conflicts), `compression`, `server-metrics`                                                                                                          |
 | Runs                      | `run-management`, `run-metadata`, `run-state`, `run-runtime`, `run-environment`, `run-group`, `run-colors`, `run-format`, `view-new-runs`, `selection-limits`, `live-updates`                                                                                                                                                            |
-| Charts and frontend logic | `chart-math`, `chart-extent`, `chart-cache`, `smoothing-sampling`, `grouped-charts`, `record-transforms`, `expressions`, `plotsources`, `plot-inspector`, `plot-settings`, `section-layout`, `tile-layout`, `panel-frame`, `linked-frame`, `swipe`, `search`, `navigation`, `media-axis`, `media-playback`, `chat-parts`, `localization` |
+| Charts and frontend logic | `chart-math`, `chart-extent`, `chart-cache`, `smoothing-sampling`, `grouped-charts`, `record-transforms`, `expressions`, `plotsources`, `plot-inspector`, `plot-settings`, `section-layout`, `tile-layout`, `panel-frame`, `linked-frame`, `swipe`, `search`, `navigation`, `media-axis`, `media-playback`, `panel-extensions`, `chat-parts`, `localization` |
 | Media                     | `media-items`, `media-cap`, `video-poster` (skips its ffmpeg cases when `ffmpeg` is missing)                                                                                                                                                                                                                                             |
 | Tools, auth, plugins      | `tool-clients`, `tool-concurrency`, `structured-errors`, `auth`, `plugin-management`, `plugin-options`, `project-lifecycle`, `project-confirmations`, `artifact-detail`                                                                                                                                                                  |
 | Assistant                 | `pi-agent`, `agent-isolation`, `agent-recovery`, `agent-routing`, `agent-settings`, `agent-redaction`, `conversations`                                                                                                                                                                                                                   |
@@ -88,7 +88,7 @@ after `npm run build`.
 | `npm run test:swipe`            | Swiping between a section's pages with touch and touchpad                                                               |
 | `npm run test:panel-icons`      | Panel header button sizes and hit areas across themes, widths and touch                                                 |
 | `npm run test:workspace-header` | Header controls fit, search folding, view picker conflicts, deleted views                                               |
-| `npm run test:plugins`          | The real `Panel.svelte` and plugin registry with external plugin modules, served by a Vite dev server (no randl server) |
+| `npm run test:plugins`          | The real `Panel.svelte` and plugin registry with external plugin modules, served by a Vite dev server (no randl server); panel extensions at a custom panel's point and at every panel's point |
 
 ### Runs
 
@@ -163,7 +163,9 @@ RANDL_URL=http://127.0.0.1:8744 .venv-sdk/bin/python tests/sdk_smoke.py
 RANDL_URL=http://127.0.0.1:8744 npm run test:media
 ```
 
-It needs `ffmpeg`. To include the image grid checks, stop the server and seed
+Its panel extension check uses the companion data `sdk_smoke.py` logs: it installs the demo
+extension `examples/extensions/frame-marks` from this checkout, so the server must be able to
+read it, and removes it afterwards. It needs `ffmpeg`. To include the image grid checks, stop the server and seed
 `demo/media-demo` first:
 
 ```sh

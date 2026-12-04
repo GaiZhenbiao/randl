@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -191,4 +191,112 @@ test('the custom-panels skill example installs, enables and takes its option in 
   );
   assert.equal(module.statusCode, 200);
   assert.match(module.body, /export function create/);
+});
+
+test('extensions install like panels, declare what they extend, and are never panels', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'randl-extensions-'));
+  const server = await createServer(directory);
+  t.after(async () => {
+    await server.app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  assert.ok(builtins.every((plugin) => plugin.kind === 'panel'));
+  // The demo extension of the docs installs, starts disabled and lists what it declares.
+  const demo = join(process.cwd(), 'examples/extensions/frame-marks');
+  const installed = await server.plugins.install(demo);
+  assert.deepEqual(
+    [installed.kind, installed.enabled, installed.formats, installed.slots[0].edge],
+    ['extension', false, [1], 'bottom'],
+  );
+  assert.deepEqual(installed.extends, [{ panels: ['image', 'video'], point: 'media.item' }, { panels: ['*'], point: 'panel' }]);
+  await server.plugins.change(installed.id, 'enable');
+  const listed = (await server.tools.execute('plugins_list', {})).find((p) => p.id === installed.id);
+  assert.equal(listed.kind, 'extension');
+  // A view stores its on/off choice, its slot placement and its options; bad values are refused.
+  const view = await server.tools.execute('view_create', { name: 'Extensions', project: 'e/p' });
+  await assert.rejects(
+    server.tools.execute('panel_add', { view: view.id, plugin: installed.id, metric: 'clip' }),
+    (error) => error.code === 'PLUGIN_NOT_PANEL',
+  );
+  const added = await server.tools.execute('panel_add', {
+    view: view.id,
+    plugin: 'video',
+    metric: 'clip',
+    settings: {
+      extensions: { [installed.id]: true },
+      extensionPlacement: { [installed.id + '/strip']: 'right' },
+      options: { [installed.id]: { marker: 'ring' } },
+    },
+  });
+  assert.deepEqual(added.body.panels[0].settings.extensionPlacement, {
+    [installed.id + '/strip']: 'right',
+  });
+  for (const settings of [
+    { options: { [installed.id]: { marker: 'square' } } },
+    { extensionPlacement: { [installed.id + '/strip']: 'middle' } },
+    { extensionPlacement: { [installed.id]: 'right' } },
+    { extensions: { [installed.id]: 'yes' } },
+  ]) {
+    const refused = await server.app.inject({
+      method: 'POST',
+      url: '/api/tools/panel_update',
+      payload: { view: view.id, id: added.body.panels[0].id, settings },
+    });
+    assert.equal(refused.statusCode, 400, JSON.stringify(settings));
+  }
+  // Manifests: an extension has targets and no panel fields; a panel has no extension fields.
+  const source = async (name, fields) => {
+    const folder = join(directory, 'sources', name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      join(folder, 'panel.json'),
+      JSON.stringify({ id: name, name, version: '1.0.0', apiVersion: 1, entry: 'panel.js', ...fields }),
+    );
+    await writeFile(join(folder, 'panel.js'), 'export function extend() {}\n');
+    return folder;
+  };
+  const panel = await server.plugins.install(await source('own-points', { extensionPoints: ['row'] }));
+  assert.deepEqual([panel.kind, panel.extensionPoints], ['panel', ['row']]);
+  const target = { extends: [{ panels: ['own-points'], point: 'own-points.row' }] };
+  assert.equal((await server.plugins.install(await source('row-marks', { kind: 'extension', ...target }))).kind, 'extension');
+  for (const [name, fields, message] of [
+    ['bad-kind', { kind: 'widget' }, /kind/],
+    ['bad-target', { kind: 'extension', extends: [] }, /extends/],
+    ['bad-point', { kind: 'extension', extends: [{ panels: ['video'], point: 'Item' }] }, /extends/],
+    ['bad-panel-id', { kind: 'extension', extends: [{ panels: ['Video'], point: 'panel' }] }, /extends/],
+    ['bad-formats', { kind: 'extension', ...target, formats: [0] }, /formats/],
+    ['bad-slot', { kind: 'extension', ...target, slots: [{ name: 'a', edge: 'middle', size: 1 }] }, /slots/],
+    [
+      'repeated-slot',
+      { kind: 'extension', ...target, slots: [{ name: 'a', edge: 'top', size: 1 }, { name: 'a', edge: 'left', size: 1 }] },
+      /slots/,
+    ],
+    ['bad-data-kind', { kind: 'extension', ...target, dataKind: 'media' }, /dataKind/],
+    ['panel-extends', { extends: target.extends }, /extends/],
+    ['bad-points', { extensionPoints: ['a', 'a'] }, /extensionPoints/],
+    [
+      'slot-label',
+      { kind: 'extension', ...target, slots: [{ name: 'a', edge: 'top', size: 1, label: 'slots.missing' }] },
+      /locales\.en does not define/,
+    ],
+    [
+      'extension-common',
+      { kind: 'extension', ...target, settings: { common: ['legend'], options: [] } },
+      /settings\.options only/,
+    ],
+  ])
+    await assert.rejects(server.plugins.install(await source(name, fields)), message, name);
+  // An update keeps the plugin's kind.
+  const folder = await source('own-points', { kind: 'extension', ...target });
+  await assert.rejects(server.plugins.install(folder, 'own-points'), /cannot turn a panel/);
+  // A view never uses an extension as a panel's plugin.
+  const saved = await server.tools.execute('view_get', { id: view.id });
+  await assert.rejects(
+    server.tools.execute('view_save', {
+      id: view.id,
+      version: saved.version,
+      body: { ...saved.body, panels: [{ id: 'x', plugin: installed.id, metric: 'clip' }] },
+    }),
+    (error) => error.code === 'PLUGIN_NOT_PANEL',
+  );
 });

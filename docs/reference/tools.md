@@ -1049,6 +1049,7 @@ Response:
       "dataKind": "scalar",
       "metricTypes": ["scalar"],
       "metricSelection": "multiple",
+      "kind": "panel",
       "settings": { "common": ["axes", "smoothing", "… 11 more"], "options": [] },
       "enabled": true,
       "renderer": "echarts"
@@ -1062,6 +1063,7 @@ Response:
       "dataKind": "scalar",
       "metricTypes": ["scalar"],
       "metricSelection": "multiple",
+      "kind": "panel",
       "settings": { "common": ["axes", "smoothing", "… 11 more"], "options": [] },
       "enabled": true,
       "renderer": "echarts"
@@ -1483,6 +1485,7 @@ Response:
     "dataKind": "scalar",
     "metricTypes": ["scalar"],
     "metricSelection": "multiple",
+    "kind": "panel",
     "settings": { "common": ["axes", "smoothing", "… 11 more"], "options": [] },
     "enabled": true,
     "renderer": "echarts"
@@ -1496,6 +1499,7 @@ Response:
     "dataKind": "scalar",
     "metricTypes": ["scalar"],
     "metricSelection": "multiple",
+    "kind": "panel",
     "settings": { "common": ["axes", "smoothing", "… 11 more"], "options": [] },
     "enabled": true,
     "renderer": "echarts"
@@ -3568,4 +3572,6 @@ Plot settings apply at three levels, the workspace (`plotSettings`), a section
 | `sharedY`                | boolean                                       |          |                                                      |
 | `mediaAcross`            | "runs", "steps"                               |          |                                                      |
 | `mediaFiles`             | integer                                       |          | ≥ 1; ≤ 1000                                          |
+| `extensions`             | object                                        |          |                                                      |
+| `extensionPlacement`     | object                                        |          |                                                      |
 | `options`                | object                                        |          |                                                      |

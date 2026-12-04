@@ -7,7 +7,9 @@ import { smoothingParameters, type Smoothing } from './chart-math';
 // meaning "automatic" and "all". Smoothing, grouping and outlier percentile keys belong
 // together, so a layer that sets any key of those groups replaces the whole group.
 // Plugin options (`options[pluginId][key]`) cascade the same way, key by key, and the
-// keys of one `inheritGroup` replace each other together.
+// keys of one `inheritGroup` replace each other together. The panel extension choices
+// (`extensions`, `extensionPlacement`) cascade by extension ID: a layer sets some extensions and
+// inherits the rest.
 export type SettingsScope = 'workspace' | 'section' | 'panel';
 export type SettingsSource = SettingsScope | 'default';
 export type SettingsLayer = { scope: SettingsScope; settings?: PlotSettings };
@@ -23,6 +25,8 @@ export const settingGroups: Key[][] = [
   ['outlierLower', 'outlierUpper'],
 ];
 export const optionKey = (plugin: string, key: string): SettingKey => `options.${plugin}.${key}`;
+/** Host settings that map IDs to values and cascade ID by ID. */
+export const mergedSettings: Key[] = ['extensions', 'extensionPlacement'];
 function parseOption(key: SettingKey) {
   if (!key.startsWith('options.')) return;
   const [, plugin, name] = key.split('.');
@@ -92,12 +96,20 @@ export function resolvePlotSettings(
       ),
     ];
     for (const key of keys)
-      for (const member of groupOf(key, plugins)) {
-        settings = withSetting(settings, member, undefined);
-        delete sources[member];
-      }
+      if (!mergedSettings.includes(key as Key))
+        for (const member of groupOf(key, plugins)) {
+          settings = withSetting(settings, member, undefined);
+          delete sources[member];
+        }
     for (const key of keys) {
-      settings = withSetting(settings, key, settingValue(layer, key));
+      const value = settingValue(layer, key);
+      settings = withSetting(
+        settings,
+        key,
+        mergedSettings.includes(key as Key) && settings[key as Key]
+          ? { ...(settings[key as Key] as object), ...(value as object) }
+          : value,
+      );
       sources[key] = scope;
     }
   }
