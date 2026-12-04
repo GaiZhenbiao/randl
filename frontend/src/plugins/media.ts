@@ -124,33 +124,89 @@ export function create({
         status: use !== 'peek',
         // A video showing extensions has no browser full-screen button (noFullscreen).
         // Its play button moves to a corner, off what the extensions draw over the picture.
+        // The item drops its caption line, whose space the tile gives back.
         onActive: (active) => {
           const video = contentOf(frame).querySelector('video');
           if (video) noFullscreen(video, active);
           frame.classList.toggle('media-extended', active);
+          markExtended(contentKey(tile), active);
+          placeCaption(frame);
         },
         // An extension that crops the file or sizes its slots gives the item its own aspect.
         // Each site reports its own, as a grid tile, Quick Look and Coverflow may show one file.
+        // A site released with its frame leaves its aspect behind for the item's next site, so
+        // a grid that lays its tiles out anew keeps their heights.
         onAspect: (aspect) => {
-          const key = contentKey(tile);
+          const key = contentKey(tile),
+            before = knownAspect(key);
           let reports = siteAspects.get(key);
           if (aspect) {
+            lingering.delete(key);
             if (!reports) siteAspects.set(key, (reports = new Map()));
             if (reports.get(site!) === aspect) return;
             reports.set(site!, aspect);
           } else {
+            const last = reports?.get(site!);
             if (!reports?.delete(site!)) return;
             if (!reports.size) siteAspects.delete(key);
+            if (site === releasing && last) {
+              if (!reports.size) lingering.set(key, last);
+              return;
+            }
+            lingering.delete(key);
           }
+          // Only a changed aspect lays the items out again: a new site of an item usually
+          // reports the one its released site left behind.
+          const after = knownAspect(key);
+          if (before === after || (before && after && Math.abs(before - after) < 1e-9)) return;
           reflow();
         },
       });
     if (item.width && item.height) site.setPicture(item.width, item.height, pictureFit(use));
+    // A site with nothing to show says so here, as it reports only changes, and an aspect a
+    // released site left behind no longer holds.
+    if (!site.active) {
+      markExtended(contentKey(tile), false);
+      if (lingering.delete(contentKey(tile))) reflow();
+    }
     sites.set(frame, site);
     syncMedia(frame);
   }
   /** Items' aspects as their extensions lay them out, by content and site. */
   const siteAspects = new Map<string, Map<Site, number>>();
+  /** The last aspect of items whose sites were released, until a site of theirs reports. */
+  const lingering = new Map<string, number>();
+  /** The site being released. */
+  let releasing: Site | undefined;
+  /**
+   * The items, by content, where extensions show, which have no caption line. A frame released
+   * with its site leaves its item's state as it was, so a grid that lays its tiles out anew
+   * keeps their heights.
+   */
+  const extendedItems = new Set<string>();
+  function markExtended(key: string, active: boolean) {
+    if (extendedItems.has(key) === active) return;
+    if (active) extendedItems.add(key);
+    else extendedItems.delete(key);
+    reflow();
+  }
+  /** Each frame's caption line. */
+  const captionLines = new WeakMap<HTMLElement, HTMLElement>();
+  /**
+   * An item that extensions draw has no caption line, as they identify it themselves; its
+   * extension status, shown only with a notice, moves to the frame's upper right corner.
+   */
+  function placeCaption(frame: HTMLElement) {
+    const line = captionLines.get(frame),
+      site = sites.get(frame);
+    if (!line || !site) return;
+    const extended = site.active;
+    line.hidden = extended;
+    if (site.status) {
+      site.status.classList.toggle('extension-status-corner', extended);
+      (extended ? frame : line).append(site.status);
+    }
+  }
   /** Tells a frame's site which element shows the file now. */
   function syncMedia(frame: HTMLElement) {
     const box = contentOf(frame);
@@ -177,9 +233,14 @@ export function create({
   }
   // Extensions turned on or off, or moved, change items' sizes; the sites follow the panel's
   // choices themselves, so the items stay and only lay out again.
-  const stopWatching = extensions?.onChange(() => reflow());
+  const stopWatching = extensions?.onChange(() => {
+    lingering.clear();
+    reflow();
+  });
   function releaseSite(frame: HTMLElement) {
-    sites.get(frame)?.destroy();
+    releasing = sites.get(frame);
+    releasing?.destroy();
+    releasing = undefined;
     sites.delete(frame);
   }
   // Coverflow with run tabs shows one run alone. The host is told which, so its slider spans
@@ -322,9 +383,14 @@ export function create({
     return 16 / 9;
   }
   /** The aspect of a file with the slots of the extensions on at its item. */
+  /** The aspect an item's extensions gave it, from a site of it or one released. */
+  function knownAspect(key: string) {
+    const reports = siteAspects.get(key);
+    return (reports && reports.values().next().value) || lingering.get(key);
+  }
   function itemAspect(items: Tile[], index: number) {
-    const reports = items[index]?.item && siteAspects.get(contentKey(items[index])),
-      known = reports && reports.values().next().value;
+    const key = items[index]?.item && contentKey(items[index]),
+      known = key && knownAspect(key);
     if (known) return known;
     const aspect = shape(items, index),
       declared = items[index] && companionOf(items[index])?.extensions;
@@ -542,6 +608,8 @@ export function create({
     const line = document.createElement('div');
     line.className = 'media-caption-line';
     line.append(caption, status);
+    captionLines.set(frame, line);
+    placeCaption(frame);
     return line;
   }
   function tileName(tile: Tile, named = false) {
@@ -925,7 +993,9 @@ export function create({
         count: tiles.length,
         size: next.panel.settings?.itemSize ?? panelLimits.itemSize.media,
         cap: tileCap,
-        height: (index, width) => frameHeight(index, width) + captionHeight,
+        height: (index, width) =>
+          frameHeight(index, width) +
+          (tiles[index]?.item && extendedItems.has(contentKey(tiles[index])) ? 0 : captionHeight),
         // Where extensions may show, tiles keep their layout and caption within the panel's
         // height.
         fitHeight: extensionsShown,

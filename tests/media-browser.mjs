@@ -453,9 +453,12 @@ try {
       ),
     );
     assert.ok(Math.abs(slot.top - box.bottom) < 1 && Math.abs(slot.height - box.height / 4) < 1, JSON.stringify({ box, slot }));
-    await expect(marked.locator('.media-caption-line button')).toHaveCount(0);
-    await expect(marked.locator('.media-caption-line .extension-status')).toHaveCount(1);
-    await expect(marked.locator('.media-caption-line .extension-status')).toBeHidden();
+    // An item the extension draws has no caption line; its status waits, hidden, in the
+    // frame's corner.
+    await expect(marked.locator('.media-caption-line')).toBeHidden();
+    await expect(marked.locator('.media-frame > .extension-status-corner')).toHaveCount(1);
+    await expect(marked.locator('.media-frame > .extension-status-corner')).toBeHidden();
+    await expect(marked.locator('.media-frame button.extension-status')).toHaveCount(0);
     // The drawn frame follows seeks of the playing video: 10 frames per second.
     await marked.getByRole('button', { name: /^Play / }).click();
     const markedVideo = marked.locator('video');
@@ -604,6 +607,8 @@ try {
     await marksGroup.getByRole('combobox', { name: 'Show', exact: true }).selectOption('off');
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(layer).toHaveCount(0);
+    // The caption line is back, with its hidden status.
+    await expect(marked.locator('.media-caption-line')).toBeVisible();
     await expect(marked.locator('.media-caption-line .extension-status')).toHaveCount(1);
     await expect(marked.locator('.extension-status')).toBeHidden();
     await expect

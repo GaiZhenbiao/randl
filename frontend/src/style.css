@@ -5986,6 +5986,14 @@ aside {
   display: flex;
   cursor: help;
 }
+/* On an item that extensions draw, which has no caption line, the status sits in the frame's
+   upper right corner. */
+.extension-status-corner {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+}
 .extension-status[hidden] {
   display: none;
 }

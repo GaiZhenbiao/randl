@@ -385,6 +385,8 @@ type Mounted = {
   instance?: ExtensionInstance;
   localize?: Localize;
   failed?: string;
+  /** Whether the instance has had its first update. */
+  settled?: boolean;
   ready: Promise<void>;
 };
 /**
@@ -414,6 +416,10 @@ export class Site {
    */
   private renderings = new Map<HTMLElement, string>();
   private reported: number | undefined;
+  /** The aspect to report at the next frame, and that frame. */
+  private pending: number | undefined;
+  private reportFrame = 0;
+  private destroying = false;
   private data: Promise<unknown> | undefined;
   private dataError: keyof typeof dataNotices | undefined;
   private observer: ResizeObserver;
@@ -584,6 +590,7 @@ export class Site {
       } catch (error) {
         mounted.failed = (error as Error).message;
         this.notify();
+        if (!this.destroyed) this.layout();
       }
     })();
     this.mounted.set(id, mounted);
@@ -647,7 +654,16 @@ export class Site {
       sent = [
         data,
         env.chart,
-        JSON.stringify([options, geometry, env.panel, theme]),
+        // Its slots' sizes too: a request that resizes only a slot updates the extension.
+        JSON.stringify([
+          options,
+          geometry,
+          env.panel,
+          theme,
+          Object.values(mounted.slots).map((slot) =>
+            slot.hidden ? null : [slot.clientWidth, slot.clientHeight],
+          ),
+        ]),
         this.shown,
         env.locale,
         env.translate,
@@ -676,6 +692,10 @@ export class Site {
     } catch (error) {
       mounted.failed = (error as Error).message;
       this.notify();
+    }
+    if (!mounted.settled) {
+      mounted.settled = true;
+      this.layout();
     }
   }
   private geometry() {
@@ -747,10 +767,13 @@ export class Site {
       active && contentAspect && (crop || slots.length || requested)
         ? compositeAspect(contentAspect, slots)
         : undefined;
-    if (reported !== this.reported) {
-      this.reported = reported;
-      this.options.onAspect?.(reported);
-    }
+    // Until each mounted extension has had its first update, and so its chance to ask for a
+    // layout, the item's aspect is not known: the manifest's slot sizes would report one that
+    // its request then changes, and a panel laying its items out anew would follow both.
+    const settled = [...this.mounted.values()].every(
+      (mounted) => mounted.request || mounted.settled || mounted.failed,
+    );
+    if (settled) this.report(reported);
     if (!active && !this.laidOut) return;
     if (!active) {
       for (const property of ['position', 'left', 'top', 'width', 'height'])
@@ -818,8 +841,32 @@ export class Site {
   get active() {
     return this.mounted.size > 0;
   }
+  /**
+   * Reports the item's aspect at the next frame, so the requests an extension makes while it
+   * settles into its layout (each update may refine the last) reach the panel as one change. A
+   * site being destroyed reports at once.
+   */
+  private report(aspect: number | undefined) {
+    this.pending = aspect;
+    if (this.destroying) {
+      cancelAnimationFrame(this.reportFrame);
+      this.reportFrame = 0;
+      this.flush();
+      return;
+    }
+    this.reportFrame ||= requestAnimationFrame(() => {
+      this.reportFrame = 0;
+      if (!this.destroyed) this.flush();
+    });
+  }
+  private flush() {
+    if (this.pending === this.reported) return;
+    this.reported = this.pending;
+    this.options.onAspect?.(this.reported);
+  }
   destroy() {
     if (this.destroyed) return;
+    this.destroying = true;
     for (const [id, mounted] of this.mounted) this.unmount(id, mounted);
     this.layout();
     this.destroyed = true;

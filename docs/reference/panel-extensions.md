@@ -94,7 +94,7 @@ the panel's settings, the theme, the language or the layout change:
 `floor(time * fps)`. A video item that is not playing has time 0. Keep `time` cheap: it runs on
 every frame.
 
-`resize()` is called when the layer's size changes; `update` follows with the new `geometry`.
+`resize()` is called when the layer's size changes; `update` follows with the new `geometry`, and also follows a change of a slot's size alone.
 `destroy()` releases what the extension made; the host then removes `element` and the slots.
 An exception in any method is caught and named in the item's extension status; the content and
 other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
@@ -244,7 +244,10 @@ extension that applies to the panel: **Show** (when the data asks for it, always
 position of each slot, and its options; section and workspace settings list the extensions of
 their panels. Items carry no extension controls. When an item's data asks for an extension that
 cannot show, or its companion data cannot be read, a small warning icon on its caption line
-lists why in its tooltip; an extension the panel turned off is not a notice.
+lists why in its tooltip; an extension the panel turned off is not a notice. A media item that
+extensions draw has no caption line, since they identify it themselves; its tile gives that
+space back, and the warning icon, when it shows, sits in the item's upper right corner. Its
+play button, before the video starts, is a small round one in the lower left corner.
 
 ## Companion data
 
