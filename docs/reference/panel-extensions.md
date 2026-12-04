@@ -115,12 +115,12 @@ other extensions keep working. Draw for the displayed size: a canvas sized to `g
 - `slots: {name: size}` gives this item's slots sizes of their own, as shares like the
   manifest's. A size of 0 gives the slot back, for example while every element it holds is
   switched off.
-- `pixelated: true` scales the item's picture up with crisp pixels (`image-rendering:
-  pixelated` on its video, image or poster) instead of smoothing them, for media logged at
-  native sensor resolution. Chromium keeps the pixels square on a playing and a paused video and
-  on the poster; browsers that ignore the property for video smooth it as usual. An extension
-  that copies the picture onto a canvas sets the canvas's `imageSmoothingEnabled = false`
-  itself.
+- `pixelated: true` scales the item's picture up with crisp pixels instead of smoothing them,
+  for media logged at native sensor resolution: the host sets `image-rendering: pixelated` on
+  its video, image or poster. Chromium keeps the pixels square on a playing and a paused video
+  and on the poster; browsers that ignore the property for video smooth it as usual. An
+  extension that copies the picture onto a canvas turns off the canvas's image smoothing itself
+  (`imageSmoothingEnabled = false`).
 
 The host lays the item out again, reports its new aspect to the panel, which sizes its tile
 again, and calls `update`. A request equal to the last one changes nothing, so an extension can
