@@ -847,11 +847,16 @@
   {@render origin(['xAxis'], label)}
 {/snippet}
 
-{#snippet origin(keys: SettingKey[], label: string)}
+<!-- Where a setting's value comes from. A quiet one says nothing while it is the default, and a
+     caption names the settings it covers when it does not follow a single control. -->
+{#snippet origin(keys: SettingKey[], label: string, quiet = false, caption?: string)}
   {@const overridden = keys.some((key) => settingValue(settings, key) !== undefined)}
   {@const source = overridden ? scope : sourceOf(inheritedSources, keys)}
-  {#if overridden || !workspaceScope}<div class="setting-origin">
-      <span
+  {#if (overridden || !workspaceScope) && !(quiet && source === 'default')}<div
+      class="setting-origin"
+      class:setting-origin-captioned={!!caption}
+    >
+      {#if caption}<span class="setting-origin-caption">{caption}</span>{/if}<span
         >{$t(
           source === 'panel'
             ? 'panelSettings.origin.panel'
@@ -894,7 +899,11 @@
       groupBy: effective.groupBy || 'none',
     })}
     onChange={(value) => overrideOption(plugin, option.key, value)}
-  />{@render origin([optionKey(plugin.id, option.key)], text(option.label))}
+  />{@render origin(
+    [optionKey(plugin.id, option.key)],
+    text(option.label),
+    plugin.kind === 'extension',
+  )}
 {/snippet}
 
 <!-- Options after a host control in panel settings; with no anchor, the rest of the tab's
@@ -915,8 +924,11 @@
 
 <!-- Each panel extension: whether it shows, where its slot goes, and all its options. -->
 {#snippet extensionSettings()}
+  <!-- In the Extensions tab only what differs from the defaults is named. -->
   {#if extensionPlugins.length}{@render origin(
       ['extensions', 'extensionPlacement'],
+      $t('extensions.settings.title'),
+      true,
       $t('extensions.settings.title'),
     )}{/if}
   {#each extensionPlugins as plugin (plugin.id)}<fieldset class="extension-settings">

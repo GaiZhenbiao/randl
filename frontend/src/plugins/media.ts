@@ -123,9 +123,11 @@ export function create({
         use,
         status: use !== 'peek',
         // A video showing extensions has no browser full-screen button (noFullscreen).
+        // Its play button moves to a corner, off what the extensions draw over the picture.
         onActive: (active) => {
           const video = contentOf(frame).querySelector('video');
           if (video) noFullscreen(video, active);
+          frame.classList.toggle('media-extended', active);
         },
         // An extension that crops the file or sizes its slots gives the item its own aspect.
         // Each site reports its own, as a grid tile, Quick Look and Coverflow may show one file.

@@ -5371,6 +5371,14 @@ aside {
   line-height: 16px;
   color: var(--cds-text-02);
 }
+/* An origin line of its own, not under a control, as the Extensions tab's first line. */
+.setting-origin-captioned {
+  margin-top: 0;
+}
+.setting-origin-caption {
+  color: var(--cds-text-01);
+  font-weight: 600;
+}
 .setting-origin > .bx--btn {
   min-height: 24px;
   padding-block: 0;
@@ -6322,6 +6330,30 @@ aside {
 }
 .media-frame .media-play:hover {
   background-color: var(--cds-hover-ui);
+}
+/* Over an item that extensions draw on, the play button is a small round one in the lower left
+   corner, where the video's own controls put theirs, so it leaves the picture to the extensions;
+   the browser's own centred play button is hidden too. */
+.media-frame.media-extended > .media-box > .media-play {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: rgba(22, 22, 22, 0.6);
+}
+.media-frame.media-extended > .media-box > .media-play:hover {
+  background-color: rgba(22, 22, 22, 0.8);
+}
+.media-frame.media-extended > .media-box > .media-play svg {
+  fill: #ffffff;
+}
+.media-frame.media-extended video::-webkit-media-controls-overlay-play-button {
+  display: none;
 }
 /* Quick Look shows a media panel's file over the whole viewport. */
 .media-quicklook {
