@@ -1,9 +1,7 @@
 import { writable } from 'svelte/store';
-import { mount, unmount } from 'svelte';
-import ExtensionMenu, { type MenuItem } from '../ExtensionMenu.svelte';
 import { pluginModule } from '../plugins/registry';
 import { pluginLocalizer, type Localize } from '../plugins/catalogs';
-import { layersIcon } from '../plugins/icons';
+import { warningIcon } from '../plugins/icons';
 import { resolveOptions, type OptionValue } from '../../../backend/src/plugin-options';
 import { companionDeclarations } from '../../../backend/src/media-items';
 import type { Translator } from '../i18n';
@@ -152,6 +150,8 @@ export type ExtensionContext = {
 export type LayoutRequest = {
   crop?: [number, number, number, number] | null;
   slots?: Record<string, number>;
+  /** Scales the picture up with crisp pixels instead of smoothing them. */
+  pixelated?: boolean;
 };
 /** Whether this browser can show part of a media element with `object-view-box`. */
 const cropSupported =
@@ -245,8 +245,8 @@ export type SiteOptions = {
   /** The item's companion data file, when `/api/media` announces one. */
   companion?: AnnouncedCompanion & { url: string };
   use?: SiteUse;
-  /** Whether the site offers its extensions menu button, which the panel places. */
-  controls?: boolean;
+  /** Whether the site keeps a status element for its notices, which the panel places. */
+  status?: boolean;
   /** Called when extensions start or stop showing here. */
   onActive?: (active: boolean) => void;
   /** Called when the item's aspect with its crop and slots changes, as a request may change it. */
@@ -283,17 +283,11 @@ const dataNotices = {
 export class ExtensionHost {
   private context: HostContext | undefined;
   private sites = new Set<Site>();
-  /** Choices made here that the host has not saved (or cannot save, when read-only). */
-  private chosen: Record<string, boolean | null> = {};
-  private saved: Record<string, boolean | null> | undefined;
   private localizers = new Map<string, Localize>();
   private watchers = new Set<() => void>();
   private layoutKey = '';
   readonly api: ExtensionsAPI;
-  constructor(
-    readonly plugin: string,
-    private save: ((settings: PlotSettings) => void) | undefined,
-  ) {
+  constructor(readonly plugin: string) {
     this.api = {
       has: (point) =>
         applicableExtensions(plugins, this.plugin, point).some((plugin) => plugin.enabled),
@@ -326,14 +320,6 @@ export class ExtensionHost {
   }
   /** The panel's resolved settings and environment; the sites follow every change. */
   update(context: HostContext) {
-    const saved = context.settings.extensions;
-    if (JSON.stringify(saved) !== JSON.stringify(this.saved)) {
-      this.saved = saved;
-      // A saved choice, from this panel or elsewhere, replaces the one made here.
-      this.chosen = Object.fromEntries(
-        Object.entries(this.chosen).filter(([id]) => !saved || !Object.hasOwn(saved, id)),
-      );
-    }
     this.context = context;
     for (const site of this.sites) site.refresh();
     this.changed();
@@ -342,7 +328,7 @@ export class ExtensionHost {
     return this.context;
   }
   choices(): Record<string, boolean | null> {
-    return { ...this.context?.settings.extensions, ...this.chosen };
+    return this.context?.settings.extensions || {};
   }
   /** The edges the viewer chose for slots, by `<extension id>/<slot name>`. */
   placement(): Record<string, Edge> {
@@ -378,13 +364,6 @@ export class ExtensionHost {
     }
     return known;
   }
-  choose(changes: Record<string, boolean>) {
-    this.chosen = { ...this.chosen, ...changes };
-    // The panel's layer takes these choices and keeps inheriting the others.
-    this.save?.({ extensions: changes });
-    for (const site of this.sites) site.refresh();
-    this.changed();
-  }
   forget(site: Site) {
     this.sites.delete(site);
   }
@@ -412,7 +391,11 @@ type Mounted = {
  * One place where extensions show: a panel's plot area (`panel`) or one item of a panel.
  */
 export class Site {
-  readonly control: HTMLButtonElement | null = null;
+  /**
+   * A small warning icon, not a control, that shows while an extension the item's data asks
+   * for cannot show or its data cannot be read; its title lists why. The panel places it.
+   */
+  readonly status: HTMLElement | null = null;
   private overlay = document.createElement('div');
   private mounted = new Map<string, Mounted>();
   private states: ExtensionState[] = [];
@@ -423,11 +406,12 @@ export class Site {
   private shown: HTMLVideoElement | HTMLImageElement | null = null;
   /** The crop in effect, as the first extension that asks for one gets it. */
   private crop: [number, number, number, number] | null = null;
+  /** Whether an extension asked for crisp pixels when the picture is scaled up. */
+  private pixelated = false;
   private reported: number | undefined;
   private data: Promise<unknown> | undefined;
   private dataError: keyof typeof dataNotices | undefined;
   private observer: ResizeObserver;
-  private menu: ReturnType<typeof mount> | undefined;
   private releaseIcon = () => {};
   private destroyed = false;
   private laidOut = false;
@@ -438,14 +422,12 @@ export class Site {
   ) {
     this.overlay.className = 'extension-overlay';
     if (options.companion?.error) this.dataError = options.companion.error;
-    if (options.controls && options.use !== 'peek') {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'extension-toggle bx--btn bx--btn--ghost bx--btn--sm bx--btn--icon-only';
-      button.setAttribute('aria-haspopup', 'dialog');
-      button.setAttribute('aria-expanded', 'false');
-      button.onclick = () => this.toggleMenu();
-      this.control = button;
+    if (options.status && options.use !== 'peek') {
+      const status = document.createElement('span');
+      status.className = 'extension-status';
+      status.setAttribute('role', 'img');
+      status.hidden = true;
+      this.status = status;
     }
     this.observer = new ResizeObserver(() => {
       this.layout();
@@ -466,7 +448,7 @@ export class Site {
     if (this.picture?.width === width && this.picture.height === height && this.fit === fit) return;
     this.picture = { width, height };
     this.fit = fit;
-    this.applyCrop();
+    this.present();
     this.layout();
     for (const mounted of this.mounted.values()) void this.send(mounted);
   }
@@ -477,13 +459,12 @@ export class Site {
   setMedia(element: HTMLVideoElement | HTMLImageElement | null) {
     if (element === this.shown) return;
     this.shown = element;
-    this.applyCrop();
+    this.present();
     for (const mounted of this.mounted.values()) {
       mounted.sent = undefined;
       void this.send(mounted);
     }
   }
-  /** Shows only the crop of the media's picture, through `object-view-box` in percentages. */
   /**
    * The size a crop is given in: the item's own size where its panel knows it (a poster may be
    * smaller than the video), else the picture's.
@@ -492,12 +473,18 @@ export class Site {
     const item = this.options.item;
     return item?.width && item?.height ? { width: item.width, height: item.height } : this.picture;
   }
-  private applyCrop() {
+  /**
+   * Shows only the crop of the media's picture, through `object-view-box` in percentages, and
+   * scales it with crisp pixels where asked.
+   */
+  private present() {
     const crop = this.crop,
       size = this.cropBasis(),
       targets = [this.shown, ...this.options.content.querySelectorAll<HTMLElement>('video, img')];
     for (const target of new Set(targets)) {
       if (!target) continue;
+      if (this.pixelated) target.style.setProperty('image-rendering', 'pixelated');
+      else target.style.removeProperty('image-rendering');
       if (!crop || !size) target.style.removeProperty('object-view-box');
       else {
         const percent = (value: number, of: number) => (100 * value) / of + '%';
@@ -529,7 +516,7 @@ export class Site {
       if (!wanted.some((item) => item.id === id)) this.unmount(id, mounted);
     for (const { id } of wanted) if (!this.mounted.has(id)) this.mountExtension(id);
     this.layout();
-    this.label();
+    this.notify();
     for (const mounted of this.mounted.values()) void this.send(mounted);
     if (this.active !== this.wasActive) {
       this.wasActive = this.active;
@@ -580,7 +567,7 @@ export class Site {
         mounted.instance = instance;
       } catch (error) {
         mounted.failed = (error as Error).message;
-        this.label();
+        this.notify();
       }
     })();
     this.mounted.set(id, mounted);
@@ -606,7 +593,7 @@ export class Site {
       else mounted.instance[method]();
     } catch (error) {
       mounted.failed = (error as Error).message;
-      this.label();
+      this.notify();
     }
   }
   /** The extension's data for this item, loaded on first need. */
@@ -619,13 +606,13 @@ export class Site {
       const declared = companionDeclarations(value);
       if ('error' in declared) {
         this.dataError = declared.error;
-        this.label();
+        this.notify();
         return null;
       }
       return value.extensions[id].data;
     } catch {
       this.dataError = 'load';
-      this.label();
+      this.notify();
       return null;
     }
   }
@@ -672,7 +659,7 @@ export class Site {
       });
     } catch (error) {
       mounted.failed = (error as Error).message;
-      this.label();
+      this.notify();
     }
   }
   private geometry() {
@@ -725,9 +712,12 @@ export class Site {
       asked[3] > 0
         ? asked
         : null;
-    if (JSON.stringify(crop) !== JSON.stringify(this.crop)) {
+    const pixelated =
+      active && [...this.mounted.values()].some((mounted) => mounted.request?.pixelated);
+    if (JSON.stringify(crop) !== JSON.stringify(this.crop) || pixelated !== this.pixelated) {
       this.crop = crop;
-      this.applyCrop();
+      this.pixelated = pixelated;
+      this.present();
     }
     const contentAspect = crop
       ? crop[2] / crop[3]
@@ -778,70 +768,35 @@ export class Site {
       }
     this.laidOut = true;
   }
-  /** Menu rows: every extension that can show here, and the declared ones that cannot. */
-  private items(): MenuItem[] {
-    const env = this.host.environment!;
-    return this.states.flatMap(({ id, state, format }) => {
-      // An extension nothing asks for is turned on in the panel's settings, not here.
-      if (state === 'idle') return [];
-      const plugin = this.host.findPlugin(id),
-        name = plugin?.name || id,
-        failed = this.mounted.get(id)?.failed;
-      const notice =
-        state === 'missing' || state === 'disabled' || state === 'format'
-          ? env.translate(noticeKeys[state], { name: id, format: format ?? 0 })
-          : failed
-            ? env.translate('extensions.notice.failed', { message: failed })
-            : undefined;
-      return [{ id, name, on: state === 'on', ...(notice ? { notice } : {}) }];
-    });
-  }
-  private warning() {
-    return (
-      !!this.dataError ||
-      this.states.some(({ state }) => ['missing', 'disabled', 'format'].includes(state)) ||
-      [...this.mounted.values()].some((mounted) => mounted.failed)
-    );
-  }
-  private label() {
-    const button = this.control,
-      env = this.host.environment;
-    if (!button || !env) return;
-    const warning = this.warning();
-    // The button shows where an extension is on, or the item's data asks for one.
-    button.hidden = !this.items().length && !this.dataError;
-    if (button.dataset.warning !== String(warning) || !button.firstChild) {
-      this.releaseIcon();
-      this.releaseIcon = layersIcon(button, warning);
-      button.dataset.warning = String(warning);
-    }
-    const text = env.translate(warning ? 'extensions.button.warning' : 'extensions.button.label');
-    button.setAttribute('aria-label', text);
-    button.title = text;
-  }
-  private toggleMenu() {
-    if (this.menu) return this.closeMenu();
+  /**
+   * Why extensions the item's data asks for do not show: a missing, disabled or unsupported
+   * extension, one that failed, or data that cannot be read. Choices are made in the panel's
+   * settings, so an extension the panel turned off is not a notice.
+   */
+  notices(): string[] {
     const env = this.host.environment;
-    if (!env || !this.control) return;
-    this.control.setAttribute('aria-expanded', 'true');
-    this.menu = mount(ExtensionMenu, {
-      // Inside the item's dialog, if any, which keeps the rest of the page inert.
-      target: this.control.parentElement || document.body,
-      props: {
-        anchor: this.control,
-        items: this.items(),
-        notice: this.dataError ? env.translate(dataNotices[this.dataError]) : undefined,
-        onchange: (changes: Record<string, boolean>) => this.host.choose(changes),
-        onclose: () => this.closeMenu(),
-      },
+    if (!env) return [];
+    const notices = this.states.flatMap(({ id, state, format }) => {
+      const failed = this.mounted.get(id)?.failed;
+      return state === 'missing' || state === 'disabled' || state === 'format'
+        ? [env.translate(noticeKeys[state], { name: id, format: format ?? 0 })]
+        : failed
+          ? [env.translate('extensions.notice.failed', { name: id, message: failed })]
+          : [];
     });
+    return this.dataError ? [env.translate(dataNotices[this.dataError]), ...notices] : notices;
   }
-  private closeMenu() {
-    if (!this.menu) return;
-    const open = this.menu;
-    this.menu = undefined;
-    this.control?.setAttribute('aria-expanded', 'false');
-    void unmount(open);
+  private notify() {
+    const status = this.status;
+    if (!status) return;
+    const notices = this.notices(),
+      text = notices.join('\n');
+    status.hidden = !notices.length;
+    if (status.title === text) return;
+    status.title = text;
+    if (notices.length) status.setAttribute('aria-label', notices.join(' '));
+    else status.removeAttribute('aria-label');
+    if (notices.length && !status.firstChild) this.releaseIcon = warningIcon(status);
   }
   /** Whether any extension is mounted here, as for hiding a video's own full-screen button. */
   get active() {
@@ -853,9 +808,8 @@ export class Site {
     this.layout();
     this.destroyed = true;
     this.observer.disconnect();
-    this.closeMenu();
     this.releaseIcon();
-    this.control?.remove();
+    this.status?.remove();
     this.overlay.remove();
     this.host.forget(this);
   }

@@ -365,13 +365,18 @@
   let hasAxes = $derived(hasBounds || capabilities.includes('outliers') || optionTabs.has('axes'));
   let hasSmoothing = $derived(capabilities.includes('smoothing') || optionTabs.has('smoothing'));
   let hasGrouping = $derived(capabilities.includes('grouping') || optionTabs.has('grouping'));
+  // Extensions have a tab of their own, which also holds their display options.
   let hasDisplay = $derived(
     capabilities.some((c) =>
       ['legend', 'points', 'lineWidth', 'cellLayout', 'itemLayout'].includes(c),
     ) ||
-      optionTabs.has('display') ||
-      extensionPlugins.length > 0,
+      optionPlugins.some(
+        (p) =>
+          p.kind !== 'extension' &&
+          p.settings.options.some((o) => inScope(o) && o.tab === 'display'),
+      ),
   );
+  let hasExtensions = $derived(extensionPlugins.length > 0);
   // External plugins name their labels in their own catalogs.
   let localizers = $state.raw<Record<string, Localize>>({});
   $effect(() => {
@@ -679,6 +684,7 @@
     ...(hasSmoothing ? (['panelSettings.tabs.smoothing'] as const) : []),
     ...(hasGrouping ? (['panelSettings.tabs.grouping'] as const) : []),
     ...(hasDisplay ? (['panelSettings.tabs.display'] as const) : []),
+    ...(hasExtensions ? (['panelSettings.tabs.extensions'] as const) : []),
   ]);
   // Beside the fields the preview fills its column; stacked above them it keeps a fixed height.
   const stacked = new MediaQuery('max-width: 900px');
@@ -914,9 +920,9 @@
       ['extensions', 'extensionPlacement'],
       $t('extensions.settings.title'),
     )}{/if}
-  {#each extensionPlugins as plugin (plugin.id)}
-    <h3 class="form-subheading">{pluginName(plugin, $t)}</h3>
-    <Select
+  {#each extensionPlugins as plugin (plugin.id)}<fieldset class="extension-settings">
+      <legend class="form-subheading">{pluginName(plugin, $t)}</legend>
+      <Select
       labelText={$t('extensions.settings.shown.label')}
       selected={extensionShown(plugin.id)}
       on:change={(event) => setExtension(plugin.id, (event.target as HTMLSelectElement).value)}
@@ -940,7 +946,7 @@
           text={$t('extensions.settings.placement.right')}
         /></Select
       >{/each}{#if localizers[plugin.id]}{#each optionsAt(plugin.settings.options.filter(inScope), 'display', undefined, noAnchors) as option (option.key)}{@render optionField(plugin, option)}{/each}{/if}
-  {/each}
+    </fieldset>{/each}
 {/snippet}
 
 {#snippet runLimit()}
@@ -1060,7 +1066,9 @@
             label={$t('panelSettings.tabs.smoothing')}
           />{/if}{#if hasGrouping}<Tab
             label={$t('panelSettings.tabs.grouping')}
-          />{/if}{#if hasDisplay}<Tab label={$t('panelSettings.tabs.display')} />{/if}<svelte:fragment slot="content">
+          />{/if}{#if hasDisplay}<Tab label={$t('panelSettings.tabs.display')} />{/if}{#if hasExtensions}<Tab
+            label={$t('panelSettings.tabs.extensions')}
+          />{/if}<svelte:fragment slot="content">
           {#if workspaceScope}<TabContent
               ><div class="form-stack">
                 <Select
@@ -1500,8 +1508,11 @@
                     'itemSize',
                   )}{/if}
                 {@render pluginOptions('display')}
-                {@render extensionSettings()}
               </div></TabContent
+            >
+          {/if}
+          {#if hasExtensions}<TabContent
+              ><div class="form-stack">{@render extensionSettings()}</div></TabContent
             >
           {/if}
         </svelte:fragment></Tabs

@@ -27,8 +27,6 @@ type Tile = {
 type Flow = { key?: string; position: number; tab: number; tabs: boolean; items: Tile[] };
 const newFlow = (): Flow => ({ position: 0, tab: 0, tabs: false, items: [] });
 const captionHeight = 20,
-  /** A caption line that also holds an item's extensions button. */
-  controlCaptionHeight = 28,
   headerHeight = 28,
   tileCap = 200,
   /** Height below Coverflow's current file, for its caption. */
@@ -92,9 +90,11 @@ export function create({
   // it. A video's site follows the frame it shows.
   const point = 'media.item',
     sites = new Map<HTMLElement, Site>();
-  /** Whether items carry an extensions button on their caption line. */
-  let controlsShown = false;
-  const captionSize = () => (controlsShown ? controlCaptionHeight : captionHeight);
+  /**
+   * Whether extensions may show at items, which then keep a status for their notices on the
+   * caption line and fit grid tiles to the panel's height.
+   */
+  let extensionsShown = false;
   const companionOf = (tile: Tile) => (tile.item ? tile.entry.companions?.[tile.item.path] : undefined);
   /** The box inside a frame that holds the file itself, beside the extensions' slots. */
   const contentOf = (frame: HTMLElement) =>
@@ -121,7 +121,7 @@ export function create({
           ? { companion: { ...announced, url: preview(entry, announced.path, announced.digest) } }
           : {}),
         use,
-        controls: use !== 'peek',
+        status: use !== 'peek',
         // A video showing extensions has no browser full-screen button (noFullscreen).
         onActive: (active) => {
           const video = contentOf(frame).querySelector('video');
@@ -530,17 +530,16 @@ export function create({
     caption.title = text;
     return caption;
   }
-  /** A tile's caption line: its caption, and its extensions button outside the file. */
+  /**
+   * A tile's caption line: its caption, and the status of its extensions, a warning icon shown
+   * only while one the file's data asks for cannot show.
+   */
   function captionLine(tile: Tile, frame: HTMLElement, caption = label(tile)) {
-    if (!controlsShown) return caption;
-    const line = document.createElement('div'),
-      control = sites.get(frame)?.control;
+    const status = sites.get(frame)?.status;
+    if (!status) return caption;
+    const line = document.createElement('div');
     line.className = 'media-caption-line';
-    line.append(caption);
-    if (control) {
-      if (frame.closest('.tile-grid')) control.tabIndex = -1;
-      line.append(control);
-    }
+    line.append(caption, status);
     return line;
   }
   function tileName(tile: Tile, named = false) {
@@ -828,9 +827,8 @@ export function create({
         }));
       });
       tiles = groups.flat();
-      // Items have an extensions button where their data asks for an extension or the panel
-      // turns one on.
-      controlsShown =
+      // Extensions may show where items' data ask for one or the panel turns one on.
+      extensionsShown =
         !!extensions &&
         (tiles.some((tile) => !!companionOf(tile)) ||
           (extensions.has(point) &&
@@ -845,7 +843,7 @@ export function create({
           next.panel.settings?.mediaAcross,
           next.data.xAxis,
           next.data.x,
-          controlsShown,
+          extensionsShown,
         ]),
         rebuild = content !== shown;
       shown = content;
@@ -925,10 +923,10 @@ export function create({
         count: tiles.length,
         size: next.panel.settings?.itemSize ?? panelLimits.itemSize.media,
         cap: tileCap,
-        height: (index, width) => frameHeight(index, width) + captionSize(),
+        height: (index, width) => frameHeight(index, width) + captionHeight,
         // Where items carry extension buttons, tiles keep their layout and caption within the
         // panel's height.
-        fitHeight: controlsShown,
+        fitHeight: extensionsShown,
         ...(grouped ? { group: (index: number) => tiles[index].entry.run, headerHeight } : {}),
       };
       layoutGrid(rebuild);

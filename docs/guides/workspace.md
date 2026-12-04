@@ -97,7 +97,7 @@ across its steps. A slider shared by the section steps through the logged media 
 any metric. Video autoplays muted while on screen (both can be turned off) and streams with
 seeking. Enter on a tile opens it full screen. [Panel extensions](../reference/panel-extensions.md)
 can draw over media and beside them, from companion data logged with the media; the
-extensions button under a file and the panel's **Display** settings turn them on or off.
+panel's **Extensions** settings turn them on or off, place their slots and set their options.
 
 Each run keeps at most 500 MiB of media by default. Over the limit, media are thinned evenly
 over steps, keeping the first and the newest of each key; the limit is set in **App settings →

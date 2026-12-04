@@ -5930,7 +5930,7 @@ aside {
 /* A tile's caption line with its extensions button, outside the file. */
 .media-caption-line {
   flex: none;
-  height: 28px;
+  height: 20px;
   display: flex;
   align-items: center;
   gap: var(--cds-spacing-02, 0.25rem);
@@ -5959,38 +5959,30 @@ aside {
 .extension-slot[hidden] {
   display: none;
 }
-.bx--btn.extension-toggle {
-  flex: none;
-  min-height: 0;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  justify-content: center;
-}
-.extension-toggle[hidden] {
-  display: none;
-}
-.extension-toggle[data-warning='true'] svg {
-  fill: var(--cds-support-03);
-}
-.extension-menu ul {
+/* Each extension's settings in the panel editor: a group named by its legend, so its fields
+   (Show, slot positions, options) are told apart from another extension's. */
+.extension-settings {
   display: flex;
   flex-direction: column;
-  gap: var(--cds-spacing-05, 1rem);
+  gap: 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
-.extension-menu-all {
+.extension-settings > legend {
+  margin-bottom: 8px;
+}
+.extension-status {
+  flex: none;
   display: flex;
-  gap: var(--cds-spacing-03, 0.5rem);
-  margin-bottom: var(--cds-spacing-05, 1rem);
+  cursor: help;
 }
-.extension-menu-status {
-  margin-top: var(--cds-spacing-02, 0.25rem);
-  font-size: var(--cds-helper-text-01-font-size, 0.75rem);
-  color: var(--cds-text-secondary);
+.extension-status[hidden] {
+  display: none;
 }
-.extension-menu .bx--inline-notification {
-  margin: 0 0 var(--cds-spacing-05, 1rem);
-  max-width: none;
+.extension-status svg {
+  fill: var(--cds-support-03);
 }
 /* Transparent images sit on a checkerboard of the theme's layers. */
 .media-checker {

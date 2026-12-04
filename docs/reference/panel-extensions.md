@@ -96,8 +96,8 @@ every frame.
 
 `resize()` is called when the layer's size changes; `update` follows with the new `geometry`.
 `destroy()` releases what the extension made; the host then removes `element` and the slots.
-An exception in any method is caught, and named in the item's extensions menu where the item has
-one; the content and other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
+An exception in any method is caught and named in the item's extension status; the content and
+other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
 `devicePixelRatio` keeps strokes sharp.
 
 ### Cropping and slot sizes
@@ -115,6 +115,12 @@ one; the content and other extensions keep working. Draw for the displayed size:
 - `slots: {name: size}` gives this item's slots sizes of their own, as shares like the
   manifest's. A size of 0 gives the slot back, for example while every element it holds is
   switched off.
+- `pixelated: true` scales the item's picture up with crisp pixels (`image-rendering:
+  pixelated` on its video, image or poster) instead of smoothing them, for media logged at
+  native sensor resolution. Chromium keeps the pixels square on a playing and a paused video and
+  on the poster; browsers that ignore the property for video smooth it as usual. An extension
+  that copies the picture onto a canvas sets the canvas's `imageSmoothingEnabled = false`
+  itself.
 
 The host lays the item out again, reports its new aspect to the panel, which sizes its tile
 again, and calls `update`. A request equal to the last one changes nothing, so an extension can
@@ -135,10 +141,13 @@ calls `update` again:
 | `type`   | `label`, `body`, `code` and `heading` of Carbon's productive type scale: `{size, lineHeight, weight, letterSpacing}` in CSS pixels.                                                                                         |
 | `color`  | `background`, `layer`, `layerAlt`, `border`, `borderStrong`, `text`, `textSecondary`, `textInverse`, `interactive`, `focus`, `error`, `success`, `warning`, `info`, `overlay`: the current values of randl's colour tokens. |
 
-Text and marks over media follow the dashboard's rules: text contrasts at least 4.5:1 with what
-is behind it, and marks and controls 3:1. Over a picture, whose colours vary, give text a
-backing (a `layer` chip or the `overlay` colour) or a dark halo, and never carry meaning by
-colour alone. Labels use `type.label`, readouts the mono family so digits keep their width.
+Keep the picture for the data it shows. Draw over it only marks that belong at a place in the
+picture, and put titles, readouts, legends and scales in slots, which stay off the media. In
+slots, separate values by layout and label them with Carbon icons (the dashboard's own icon set,
+from `@carbon/icons`) or short labels rather than with separator characters. Text and marks
+follow the dashboard's rules: text contrasts at least 4.5:1 with what is behind it, and marks
+3:1. Marks over a picture, whose colours vary, need a halo or outline, and meaning never rests
+on colour alone. Labels use `type.label`, readouts the mono family so digits keep their width.
 
 ## Extension points
 
@@ -177,7 +186,7 @@ the `extensions` argument of `create`:
 export function create({ element, extensions }) {
   // For each item the panel shows: a container it lays out, and the panel's own content in it.
   const site = extensions.mount('my-panel.row', { container, content, item: { run: id } });
-  // site.control: an extensions menu button, when asked for with controls: true
+  // site.status: a warning icon listing why extensions do not show, when asked for with status: true
   // site.setPicture(width, height, fit): the content's picture size and object-fit
   // site.time({time, playing, rate}): a time-based item's media time
   // site.destroy()
@@ -191,12 +200,12 @@ export function create({ element, extensions }) {
 }
 ```
 
-| `extensions.`                      | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `has(point)`                       | Whether any enabled extension targets this panel at the point.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `aspect(point, aspect, declared?)` | The aspect of content of `aspect` together with the slots of the extensions on at an item, for sizing items before mounting them. `declared` maps extension IDs to formats, as a companion announces them.                                                                                                                                                                                                                                                                                                                         |
-| `mount(point, options)`            | Mounts a site. `options`: `container` (laid out by the site), `content` (the panel's own element inside it), `item`, `companion` (an announced companion with its `url`), `use`, `controls`, `onActive(active)`, called when extensions start or stop showing there, and `onAspect(aspect)`, called when crops and slot sizes give the item an aspect of its own (undefined when they no longer do). The site's `setPicture(width, height, fit)` and `setMedia(element)` tell it the picture's size and the element that shows it. |
-| `onChange(callback)`               | Calls back when the panel's extension choices or placements change, as items' sizes may; returns the function that stops it.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `extensions.`                      | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `has(point)`                       | Whether any enabled extension targets this panel at the point.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `aspect(point, aspect, declared?)` | The aspect of content of `aspect` together with the slots of the extensions on at an item, for sizing items before mounting them. `declared` maps extension IDs to formats, as a companion announces them.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `mount(point, options)`            | Mounts a site. `options`: `container` (laid out by the site), `content` (the panel's own element inside it), `item`, `companion` (an announced companion with its `url`), `use`, `status` (whether the site keeps a status element for the panel to place), `onActive(active)`, called when extensions start or stop showing there, and `onAspect(aspect)`, called when crops and slot sizes give the item an aspect of its own (undefined when they no longer do). The site's `setPicture(width, height, fit)` and `setMedia(element)` tell it the picture's size and the element that shows it. |
+| `onChange(callback)`               | Calls back when the panel's extension choices or placements change, as items' sizes may; returns the function that stops it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 The site places `content` and the slots inside `container`, which should have a size of its own
 and `position: relative`. `mount` takes `media.item` and the panel's own points; the `panel`
@@ -206,13 +215,13 @@ point belongs to the host. The built-in media panels use this same API for `medi
 
 Whether an extension shows at an item:
 
-| The item's data                                         | Panel setting `extensions[id]` | Shows                                                  |
-| ------------------------------------------------------- | ------------------------------ | ------------------------------------------------------ |
-| declares it, in a format it reads                       | absent or `true`               | yes, with its data                                     |
-| declares it                                             | `false`                        | no                                                     |
-| declares it; not installed, disabled, or another format | absent or `true`               | no; the item's menu names the extension and the format |
-| does not declare it                                     | `true`                         | yes, with `data: null`                                 |
-| does not declare it                                     | absent or `false`              | no                                                     |
+| The item's data                                         | Panel setting `extensions[id]` | Shows                                                    |
+| ------------------------------------------------------- | ------------------------------ | -------------------------------------------------------- |
+| declares it, in a format it reads                       | absent or `true`               | yes, with its data                                       |
+| declares it                                             | `false`                        | no                                                       |
+| declares it; not installed, disabled, or another format | absent or `true`               | no; the item's status names the extension and the format |
+| does not declare it                                     | `true`                         | yes, with `data: null`                                   |
+| does not declare it                                     | absent or `false`              | no                                                       |
 
 Two host settings hold the viewer's choices, in plot settings at the workspace, section and
 panel layers like every [host setting](panel-api.md#host-settings):
@@ -226,17 +235,16 @@ panel layers like every [host setting](panel-api.md#host-settings):
   (shown where the data asks for it, over an inherited choice; the same as absent otherwise).
 - `extensionPlacement`: `<extension id>/<slot name>` to the edge that slot takes instead of the
   manifest's.
-- Both cascade by key: a layer sets some extensions or slots and inherits the others; a panel's
-  own changes merge into its layer.
+- Both cascade by key: a layer sets some extensions or slots and inherits the others.
 - Extension options: `options[<extension id>][<key>]`, checked against the extension's
   descriptors on every view write like a panel's options.
 
-The panel editor's **Display** tab lists each extension that applies to the panel: **Show**
-(when the data asks for it, always, never), the position of each slot, and its options; section and
-workspace settings list the extensions of their panels. Each media item whose data asks for an
-extension, or that shows one, has an extensions button on its caption line, outside the file: a
-switch per extension, which sets the panel's choice for all its items, and the notices of the
-extensions it cannot show. In a read-only dashboard the switches last until the page is left.
+Extensions are chosen in panel settings only. The panel editor's **Extensions** tab lists each
+extension that applies to the panel: **Show** (when the data asks for it, always, never), the
+position of each slot, and its options; section and workspace settings list the extensions of
+their panels. Items carry no extension controls. When an item's data asks for an extension that
+cannot show, or its companion data cannot be read, a small warning icon on its caption line
+lists why in its tooltip; an extension the panel turned off is not a notice.
 
 ## Companion data
 

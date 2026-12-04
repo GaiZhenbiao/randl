@@ -1,11 +1,11 @@
 // A panel extension (docs/reference/panel-extensions.md) that shows synthetic per-frame values,
 // and uses every part of the extension API:
-// - over a media item, the frame shown and its value, and a marker that moves along the top;
-// - in its slot, a line of all values with a cursor at the frame shown;
+// - over a media item, only a marker that moves along the top, so the picture stays clear;
+// - in its slot, the frame shown and its value, and a line of all values with a cursor there;
 // - over any panel's plot area (the `panel` point), the number of series, and their names in
 //   the slot;
 // - its layout requests: with the `left` option the item shows only the left half of its
-//   picture, and with the `strip` option off its slot is given back.
+//   picture with crisp pixels, and with the `strip` option off its slot is given back.
 // Companion data, format 1: {"fps": 30, "values": [number or null, one per frame]}.
 export function extend({ point, element, slots }) {
   const slot = slots.strip;
@@ -68,13 +68,6 @@ export function extend({ point, element, slots }) {
     draw.arc(x, y, 5, 0, 2 * Math.PI);
     if (options.marker === 'ring') draw.stroke();
     else draw.fill();
-    label(
-      draw,
-      localize('overlay.frame', { frame, value: value == null ? '–' : value }),
-      picture.left + 6,
-      picture.top + picture.height - 8,
-      options.color,
-    );
     if (!strip) return;
     const width = slot.clientWidth,
       height = slot.clientHeight,
@@ -98,16 +91,20 @@ export function extend({ point, element, slots }) {
     line.moveTo(x - picture.left, 0);
     line.lineTo(x - picture.left, height);
     line.stroke();
+    line.font = '12px "IBM Plex Sans", sans-serif';
+    line.fillStyle = dark ? '#f4f4f4' : '#161616';
+    line.fillText(localize('strip.frame', { frame, value: value == null ? '–' : value }), 6, 14);
   }
   return {
     update(next) {
       context = next;
-      // The layout this item needs: its left half alone when asked, and the strip only while
-      // it is on (size 0 gives the slot back).
+      // The layout this item needs: its left half alone when asked, scaled up with crisp
+      // pixels, and the strip only while it is on (size 0 gives the slot back).
       const { item, options } = next,
         size = item?.width && item?.height ? [item.width, item.height] : null;
       next.layout({
         crop: options.left && size ? [0, 0, size[0] / 2, size[1]] : null,
+        pixelated: !!options.left,
         slots: { strip: options.strip ? 0.25 : 0 },
       });
       render();

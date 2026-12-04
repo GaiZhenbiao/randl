@@ -27,14 +27,6 @@ export const settingGroups: Key[][] = [
 export const optionKey = (plugin: string, key: string): SettingKey => `options.${plugin}.${key}`;
 /** Host settings that map IDs to values and cascade ID by ID. */
 export const mergedSettings: Key[] = ['extensions', 'extensionPlacement'];
-/** A layer's settings with `changes` applied, the ID maps of `mergedSettings` merged. */
-export function mergeSettings(layer: PlotSettings, changes: PlotSettings): PlotSettings {
-  const next: PlotSettings = { ...layer, ...changes };
-  for (const key of mergedSettings)
-    if (changes[key] && layer[key])
-      Object.assign(next, { [key]: { ...(layer[key] as object), ...(changes[key] as object) } });
-  return next;
-}
 function parseOption(key: SettingKey) {
   if (!key.startsWith('options.')) return;
   const [, plugin, name] = key.split('.');

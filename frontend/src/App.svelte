@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { mergeSettings } from './plot-settings';
   import { installedPlugins } from './extensions/host';
   import { runColors } from './run-name';
   import RunName from './RunName.svelte';
@@ -1900,7 +1899,7 @@
   function changePanelSettings(id: string, settings: PlotSettings) {
     if (!view) return;
     view.body.panels = view.body.panels.map((panel) =>
-      panel.id === id ? { ...panel, settings: mergeSettings(panel.settings || {}, settings) } : panel,
+      panel.id === id ? { ...panel, settings: { ...panel.settings, ...settings } } : panel,
     );
     save();
   }

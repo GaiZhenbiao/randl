@@ -420,7 +420,7 @@ try {
 
   // Panel extensions (docs/reference/panel-extensions.md): the demo extension shows over the
   // reel that sdk_smoke.py logged companion data for, follows its frames, moves its slot,
-  // shows in Coverflow and is turned off from the item's menu. It is installed for this check
+  // shows in Coverflow and is turned off in the panel's settings. It is installed for this check
   // and removed after it.
   const before = (await call('/api/plugins')).plugins.find((p) => p.id === 'frame-marks'),
     installedBefore = !!before;
@@ -445,14 +445,16 @@ try {
     const marked = panel('marked'),
       layer = marked.locator('.extension-layer[data-extension="frame-marks"]');
     await expect(layer).toHaveCount(1);
-    // The slot sits below the picture box, and the menu button on the caption line.
+    // The slot sits below the picture box. The item carries no extension control, and its
+    // status stays hidden while nothing keeps an extension from showing.
     const [box, slot] = await Promise.all(
       ['.media-box', '.extension-slot'].map((selector) =>
         marked.locator(selector).first().evaluate((node) => node.getBoundingClientRect().toJSON()),
       ),
     );
     assert.ok(Math.abs(slot.top - box.bottom) < 1 && Math.abs(slot.height - box.height / 4) < 1, JSON.stringify({ box, slot }));
-    await expect(marked.locator('.media-caption-line .extension-toggle')).toBeVisible();
+    await expect(marked.locator('.media-caption-line button')).toHaveCount(0);
+    await expect(marked.locator('.media-caption-line .extension-status')).toBeHidden();
     // The drawn frame follows seeks of the playing video: 10 frames per second.
     await marked.getByRole('button', { name: /^Play / }).click();
     const markedVideo = marked.locator('video');
@@ -517,32 +519,26 @@ try {
       await new Promise((resolve) => el.addEventListener('seeked', resolve, { once: true }));
     });
     await expect(currentSlide.locator('.extension-layer')).toHaveAttribute('data-frame', '20');
-    // Quick Look: the item's menu opens and switches inside the dialog.
+    // Quick Look shows the extension too.
     await open(extended);
     await expect(layer).toHaveCount(1);
     await marked.getByRole('gridcell').first().focus();
     await page.keyboard.press('Enter');
     const look = page.locator('dialog.media-quicklook');
     await expect(look.locator('.extension-layer')).toHaveCount(1);
-    await look.locator('.extension-toggle').click();
-    const lookMenu = page.getByRole('dialog', { name: 'Extensions' });
-    await lookMenu.getByText('Frame marks').click();
-    await expect(look.locator('.extension-layer')).toHaveCount(0);
-    await lookMenu.getByText('Frame marks').click();
-    await expect(look.locator('.extension-layer')).toHaveCount(1);
-    await lookMenu.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect(lookMenu).toHaveCount(0);
     await look.locator('.media-quicklook-close').click();
     await expect(look).toHaveCount(0);
-    // The panel editor's Display tab sets Show, Slot position and the extension's options.
+    // The panel editor's Extensions tab sets Show, Slot position and the extension's options, in
+    // a group named after the extension.
     const extensionEditor = page.getByRole('dialog', { name: 'Panel settings', exact: true });
     const editExtension = async () => {
       await marked.hover();
       await marked.getByRole('button', { name: 'Panel settings', exact: true }).click();
-      await extensionEditor.getByRole('tab', { name: 'Display', exact: true }).click();
+      await extensionEditor.getByRole('tab', { name: 'Extensions', exact: true }).click();
     };
     await editExtension();
-    await extensionEditor.getByRole('combobox', { name: 'Show', exact: true }).selectOption('on');
+    const marksGroup = extensionEditor.getByRole('group', { name: 'Frame marks' });
+    await marksGroup.getByRole('combobox', { name: 'Show', exact: true }).selectOption('on');
     await extensionEditor.getByRole('combobox', { name: 'Slot position', exact: true }).selectOption('right');
     await extensionEditor.getByText('Ring', { exact: true }).click();
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
@@ -555,10 +551,18 @@ try {
         extensionPlacement: { 'frame-marks/strip': 'right' },
         options: { 'frame-marks': { marker: 'ring' } },
       });
-    // Saving the panel while the extension is disabled keeps its choices and options.
+    // Saving the panel while the extension is disabled keeps its choices and options. The item
+    // whose data asks for it says why it does not show, through its status.
     await call('/api/plugins/frame-marks/disable', {});
     await open(extended);
-    await editExtension();
+    const status = marked.locator('.media-caption-line .extension-status').first();
+    await expect(status).toBeVisible();
+    await expect(status).toHaveAttribute('title', /frame-marks, which is disabled/);
+    await expect(status).toHaveAttribute('role', 'img');
+    // A disabled extension has no Extensions tab; saving the panel still keeps its settings.
+    await marked.hover();
+    await marked.getByRole('button', { name: 'Panel settings', exact: true }).click();
+    await expect(extensionEditor.getByRole('tab', { name: 'Extensions', exact: true })).toHaveCount(0);
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(extensionEditor).toHaveCount(0);
     expect(await markedSettings()).toMatchObject({
@@ -582,20 +586,24 @@ try {
     await expect(layer).toHaveCount(1);
     await expect(marked.locator('.extension-slot')).toBeHidden();
     await expect
-      .poll(() => marked.locator('.media-box img, .media-box video').first().evaluate((node) => node.style.objectViewBox))
-      .toBe('inset(0% 50% 0% 0%)');
+      .poll(() =>
+        marked
+          .locator('.media-box img, .media-box video')
+          .first()
+          .evaluate((node) => [node.style.objectViewBox, node.style.imageRendering]),
+      )
+      .toEqual(['inset(0% 50% 0% 0%)', 'pixelated']);
     const cropBox = await marked.locator('.media-box').evaluate((node) => node.getBoundingClientRect().toJSON());
     assert.ok(Math.abs(cropBox.width / cropBox.height - 160 / 240) < 0.02, JSON.stringify(cropBox));
-    // Turned off from the menu: saved as the panel's choice, and gone after a reload.
+    // Turned off in the panel's settings: saved as the panel's choice, and gone after a reload,
+    // without a notice, since the panel chose it.
     await open(extended);
     await expect(layer).toHaveCount(1);
-    await marked.locator('.extension-toggle').first().click();
-    const extensionMenu = page.getByRole('dialog', { name: 'Extensions' });
-    await extensionMenu.getByText('Frame marks').click();
+    await editExtension();
+    await marksGroup.getByRole('combobox', { name: 'Show', exact: true }).selectOption('off');
+    await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(layer).toHaveCount(0);
-    // The menu stays open, since the panel's items stay and only lay out again.
-    await expect(extensionMenu).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(marked.locator('.extension-status')).toBeHidden();
     await expect
       .poll(async () =>
         (await call('/api/views/' + extended.id)).body.panels.find((p) => p.id === 'marked').settings
@@ -606,7 +614,7 @@ try {
     await expect(marked.locator('.media-frame')).toHaveCount(1);
     await expect(marked.locator('.extension-layer')).toHaveCount(0);
     checks.push(
-      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, menu, editor, crop, slot given back',
+      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, status notices, settings tab, crop, slot given back',
     );
   } finally {
     if (!installedBefore) await call('/api/plugins/frame-marks/remove', {});

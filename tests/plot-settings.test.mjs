@@ -12,7 +12,7 @@ async function load(name, imports = {}) {
     js = js.replaceAll(`'${specifier}'`, `'${url}'`);
   return 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
 }
-const { resolvePlotSettings, sourceOf, groupOf, settingValue, withSetting, mergeSettings } = await import(
+const { resolvePlotSettings, sourceOf, groupOf, settingValue, withSetting } = await import(
   await load('plot-settings', { './chart-math': await load('chart-math') })
 );
 
@@ -301,9 +301,4 @@ test('panel extension choices and placements cascade by extension ID', () => {
   assert.deepEqual(settings.extensions, { gauge: null, marks: false });
   assert.deepEqual(settings.extensionPlacement, { 'marks/strip': 'right' });
   assert.equal(sources.extensions, 'panel');
-  // A panel's own changes merge into its layer instead of replacing its other choices.
-  assert.deepEqual(
-    mergeSettings({ extensions: { gauge: false }, itemSize: 200 }, { extensions: { marks: true } }),
-    { extensions: { gauge: false, marks: true }, itemSize: 200 },
-  );
 });

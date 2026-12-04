@@ -667,12 +667,9 @@
       return;
     }
     renderError = '';
-    // Each mounted renderer has its panel's extension host (docs/reference/panel-extensions.md);
-    // choices made in the panel are saved at its layer, or kept in the page when read-only.
-    const host = new ExtensionHost(
-      current.id,
-      untrack(() => readonly) ? undefined : (settings) => onsettings?.(settings),
-    );
+    // Each mounted renderer has its panel's extension host (docs/reference/panel-extensions.md),
+    // which follows the extension choices of the panel's settings.
+    const host = new ExtensionHost(current.id);
     extensionHost = host;
     if (cellMode) {
       const grid = new CellGrid(
