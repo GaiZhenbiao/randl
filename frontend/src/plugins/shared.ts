@@ -437,6 +437,54 @@ export function addMarks(option: any, ctx: PanelContext) {
   };
 }
 let overlays = 0;
+type Box = { x: number; y: number; width: number; height: number };
+// Calls a chart's `rendered` after each ECharts render, before the canvas is painted.
+const renderHooks = new WeakMap<HTMLElement, () => void>(),
+  lifecycles = new WeakSet<object>();
+function onRender(echarts: Host['echarts'], dom: HTMLElement, rendered: () => void) {
+  if (!lifecycles.has(echarts.registerUpdateLifecycle)) {
+    lifecycles.add(echarts.registerUpdateLifecycle);
+    echarts.registerUpdateLifecycle('series:afterupdate', ((_model: unknown, api: any) =>
+      renderHooks.get(api.getDom())?.()) as any);
+  }
+  renderHooks.set(dom, rendered);
+}
+/**
+ * How far past the plot ECharts lets a series draw: its clip widens the plot by half the line
+ * width, and points on the edge are drawn whole, with their outline (2 px on hollow points).
+ */
+function seriesReach(series: any) {
+  const line = (series.get(['lineStyle', 'width']) || 0) / 2,
+    size = series.get('symbolSize'),
+    outline = Math.max(1, series.get(['itemStyle', 'borderWidth']) || 0) / 2;
+  return {
+    line,
+    marks: series.get('showSymbol')
+      ? Math.max(line, (typeof size === 'number' ? size : 4) / 2 + outline)
+      : line,
+  };
+}
+/** An SVG path from a zrender path's data, or '' for shapes with arcs. */
+function svgPath(proxy: any) {
+  const n = (value: number) => +value.toFixed(2);
+  let d = '',
+    supported = true;
+  proxy.rebuildPath(
+    {
+      moveTo: (x: number, y: number) => (d += `M${n(x)} ${n(y)}`),
+      lineTo: (x: number, y: number) => (d += `L${n(x)} ${n(y)}`),
+      bezierCurveTo: (...p: number[]) => (d += 'C' + p.map(n).join(' ')),
+      quadraticCurveTo: (...p: number[]) => (d += 'Q' + p.map(n).join(' ')),
+      rect: (x: number, y: number, w: number, h: number) =>
+        (d += `M${n(x)} ${n(y)}h${n(w)}v${n(h)}h${n(-w)}Z`),
+      closePath: () => (d += 'Z'),
+      arc: () => (supported = false),
+      ellipse: () => (supported = false),
+    },
+    1,
+  );
+  return supported ? d : '';
+}
 export function renderer(
   host: Host,
   build: (ctx: PanelContext) => any,
@@ -450,6 +498,9 @@ export function renderer(
     renderer: 'canvas',
     devicePixelRatio: Math.min(devicePixelRatio, 2),
   });
+  // Counts ECharts renders, so a hover measures the plot and copies its axes only after one.
+  let renders = 0;
+  onRender(host.echarts, canvas, () => renders++);
   // A hovered run, here or elsewhere (the run list, another chart), is shown over a line chart
   // rather than by ECharts: a veil over the plot and the run's lines on top, in SVG. ECharts'
   // emphasis redraws the whole canvas at device resolution, in every chart, on each change of
@@ -461,19 +512,102 @@ export function renderer(
   overlay.setAttribute('aria-hidden', 'true');
   overlay.style.display = 'none';
   canvas.after(overlay);
-  // The clip and the veil stay; only the lines change as the hovered run does.
+  // The clip and the veil stay; only the lines change as the hovered run does. Both reach as
+  // far past the plot as ECharts draws there, so a dimmed run differs from one in focus only
+  // in its colour. The axis and split lines are drawn again over the veil, so it dims only the
+  // runs.
   const clip = document.createElementNS(svg, 'clipPath'),
     clipRect = document.createElementNS(svg, 'rect'),
     veil = document.createElementNS(svg, 'rect'),
+    axes = document.createElementNS(svg, 'g'),
     lines = document.createElementNS(svg, 'g');
   clip.id = 'chart-linked-clip-' + overlayId;
   clip.append(clipRect);
   veil.setAttribute('class', 'chart-linked-veil');
+  axes.setAttribute('class', 'chart-linked-axes');
   lines.setAttribute('clip-path', `url(#${clip.id})`);
-  overlay.append(clip, veil, lines);
+  overlay.append(clip, veil, axes, lines);
   let overlayIndices: number[] = [],
     overlayFrame = '',
+    overlayAxes = -1,
+    overlayRender = -1,
+    reach = { line: 0, marks: 0 },
+    // A path proxy without a context: an element's own may still draw on the chart's canvas.
+    axisPath: any,
     plainLines = false;
+  // Copies the stroked paths ECharts drew for the axes (axis lines, split lines, ticks) that
+  // touch the plot, with their transforms and styles, so they match the canvas exactly. Axes
+  // change with the data while the plot keeps its size, so they are copied after each render.
+  function drawAxes(rect: Box) {
+    if (overlayAxes === renders) return;
+    overlayAxes = renders;
+    const model = (chart as any).getModel(),
+      paths: string[][] = [];
+    if (!axisPath) {
+      const scratch = new host.echarts.graphic.Rect() as any;
+      scratch.createPathProxy();
+      axisPath = scratch.path;
+    }
+    const path = axisPath;
+    for (const type of ['xAxis', 'yAxis'])
+      model.eachComponent(type, (axis: any) =>
+        (chart as any).getViewOfComponentModel(axis)?.group.traverse((el: any) => {
+          const style = el.style;
+          if (
+            !el.buildPath ||
+            el.ignore ||
+            el.invisible ||
+            typeof style?.stroke !== 'string' ||
+            style.stroke === 'none' ||
+            (style.fill && style.fill !== 'none')
+          )
+            return;
+          path.beginPath();
+          el.buildPath(path, el.shape, false);
+          const box = path.getBoundingRect(),
+            transform = el.getComputedTransform();
+          if (transform) box.applyTransform(transform);
+          if (
+            box.x > rect.x + rect.width ||
+            box.x + box.width < rect.x ||
+            box.y > rect.y + rect.height ||
+            box.y + box.height < rect.y
+          )
+            return;
+          const d = svgPath(path);
+          if (d)
+            paths.push([
+              d,
+              style.stroke,
+              String(style.lineWidth ?? 1),
+              String((style.opacity ?? 1) * (style.strokeOpacity ?? 1)),
+              Array.isArray(style.lineDash) ? style.lineDash.join(' ') : '',
+              style.lineCap || 'butt',
+              transform ? `matrix(${transform.join(' ')})` : '',
+              style.strokeNoScale ? 'non-scaling-stroke' : '',
+            ]);
+        }),
+      );
+    axes.replaceChildren(
+      ...paths.map((values) => {
+        const path = document.createElementNS(svg, 'path');
+        values.forEach((value, index) => {
+          const name = [
+            'd',
+            'stroke',
+            'stroke-width',
+            'stroke-opacity',
+            'stroke-dasharray',
+            'stroke-linecap',
+            'transform',
+            'vector-effect',
+          ][index];
+          if (value) path.setAttribute(name, value);
+        });
+        return path;
+      }),
+    );
+  }
   function drawOverlay(indices: number[]) {
     overlayIndices = indices;
     if (!indices.length) {
@@ -486,21 +620,50 @@ export function renderer(
     const model = (chart as any).getModel(),
       rect = model.getComponent('grid', 0)?.coordinateSystem?.getRect?.();
     if (!rect) return;
+    if (overlayRender !== renders) {
+      overlayRender = renders;
+      reach = { line: 0, marks: 0 };
+      model.eachSeries((series: any) => {
+        if (model.isSeriesFiltered(series) || series.coordinateSystem?.type !== 'cartesian2d')
+          return;
+        const { line, marks } = seriesReach(series);
+        reach = { line: Math.max(reach.line, line), marks: Math.max(reach.marks, marks) };
+      });
+    }
+    // The veil covers whatever the series may draw, with a pixel for anti-aliasing; the lines
+    // are clipped as ECharts clips them.
     const width = chart.getWidth(),
       height = chart.getHeight(),
-      frame = [rect.x, rect.y, rect.width, rect.height, width, height].join(' ');
-    if (overlayFrame !== frame) {
-      overlayFrame = frame;
+      veiled = {
+        x: Math.floor(rect.x - reach.marks - 1),
+        y: Math.floor(rect.y - reach.marks - 1),
+        width: 0,
+        height: 0,
+      },
+      clipped = { x: rect.x - reach.line, y: rect.y - reach.line, width: 0, height: 0 },
+      frame = [rect.x, rect.y, rect.width, rect.height, width, height, reach.line, reach.marks];
+    veiled.width = Math.ceil(rect.x + rect.width + reach.marks + 1) - veiled.x;
+    veiled.height = Math.ceil(rect.y + rect.height + reach.marks + 1) - veiled.y;
+    // As in ECharts' grid clip: the width rounds up, and a fractional left edge rounds down.
+    clipped.width = Math.ceil(rect.width + reach.line * 2);
+    clipped.height = rect.height + reach.line * 2;
+    if (clipped.x !== Math.floor(clipped.x)) {
+      clipped.x = Math.floor(clipped.x);
+      clipped.width++;
+    }
+    if (overlayFrame !== frame.join(' ')) {
+      overlayFrame = frame.join(' ');
       overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
       overlay.setAttribute('width', String(width));
       overlay.setAttribute('height', String(height));
-      for (const target of [clipRect, veil]) {
-        target.setAttribute('x', String(rect.x));
-        target.setAttribute('y', String(rect.y));
-        target.setAttribute('width', String(rect.width));
-        target.setAttribute('height', String(rect.height));
-      }
+      for (const [target, box] of [
+        [clipRect, clipped],
+        [veil, veiled],
+      ] as const)
+        for (const key of ['x', 'y', 'width', 'height'] as const)
+          target.setAttribute(key, String(box[key]));
     }
+    drawAxes(veiled);
     let drawn = 0;
     for (const index of indices.slice(0, 24)) {
       const series = model.getSeriesByIndex(index);
@@ -554,6 +717,9 @@ export function renderer(
       path.dataset.key = String(series.get('randlKey') ?? series.name);
       path.setAttribute('stroke', String(style.stroke ?? style.fill ?? '#0f62fe'));
       path.setAttribute('stroke-width', String(series.get(['lineStyle', 'width']) ?? 1.5));
+      // Ends and corners as ECharts draws them, so the line reaches exactly as far.
+      path.setAttribute('stroke-linecap', series.get(['lineStyle', 'cap']) || 'butt');
+      path.setAttribute('stroke-linejoin', series.get(['lineStyle', 'join']) || 'bevel');
       drawn++;
     }
     while (lines.children.length > drawn) lines.lastChild!.remove();
@@ -993,6 +1159,7 @@ export function renderer(
       clearTimeout(emphasisTimer);
       host.onCursor?.(null);
       ready = false;
+      renderHooks.delete(canvas);
       inspector.destroy();
       brush.destroy();
       canvas.removeEventListener('wheel', wheel, true);

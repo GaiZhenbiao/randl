@@ -235,6 +235,38 @@ try {
     'PUT',
   );
 
+  // Lines that leave the plot at the top and bottom, drawn wide, for the hover fade.
+  const edgeView = await call('/api/tools/view_create', { project: scope, name: 'Plot edges' });
+  edgeView.body.visible = runs.map((run) => scope + '/' + run.name);
+  edgeView.body.generation = 'manual';
+  edgeView.body.sections = [{ id: 'edges', name: 'Plot edges' }];
+  edgeView.body.sectionLayouts = { edges: { width: 600, height: 300, rows: 1 } };
+  edgeView.body.panels = ['line', 'area'].map((plugin) => ({
+    id: 'edge-' + plugin,
+    plugin,
+    metric: 'loss',
+    metrics: ['loss'],
+    section: 'edges',
+    settings: {
+      smoothingMethod: 'none',
+      legend: false,
+      yMin: 2,
+      yMax: 6,
+      lineWidth: 4,
+      showPoints: plugin === 'line',
+    },
+  }));
+  await call(
+    '/api/views/' + edgeView.id,
+    {
+      name: edgeView.name,
+      project: edgeView.project,
+      version: edgeView.version,
+      body: edgeView.body,
+    },
+    'PUT',
+  );
+
   browser = await launchBrowser();
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
@@ -682,7 +714,9 @@ try {
     return { gap: note.left - title.right, toolsGap: tools ? tools.left - note.right : null };
   });
   assert.ok(
-    trailing.gap >= 0 && trailing.gap <= 12 && (trailing.toolsGap === null || trailing.toolsGap > 24),
+    trailing.gap >= 0 &&
+      trailing.gap <= 12 &&
+      (trailing.toolsGap === null || trailing.toolsGap > 24),
     'The run count trails the panel title, not the panel tools: ' + JSON.stringify(trailing),
   );
   await page.setViewportSize({ width: 390, height: 844 });
@@ -719,6 +753,174 @@ try {
   }
   checked.push(
     'run limits: every visible run by default; an explicit limit is stated; drawers reload per scope',
+  );
+
+  // Hovering a run fades the others in colour only: past the plot's edges they reach no
+  // further than in focus and are dimmed there too, and the axis and split lines keep their
+  // colour. Dark mode runs at twice the pixel density.
+  for (const { dark, scale } of [
+    { dark: false, scale: 1 },
+    { dark: true, scale: 2 },
+  ]) {
+    const edgePage = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: scale,
+      colorScheme: dark ? 'dark' : 'light',
+    });
+    edgePage.on('pageerror', (error) => errors.push(error.message));
+    await edgePage.goto(baseURL + '/' + scope + '/workspace?view=' + edgeView.id);
+    await expect(edgePage.locator('html')).toHaveAttribute('theme', dark ? 'g100' : 'g10');
+    for (const id of ['edge-line', 'edge-area'])
+      await expect(edgePage.locator(`[data-panel-id="${id}"] canvas`).first()).toBeVisible();
+    await expect(edgePage.locator('[data-panel-id^="edge-"][aria-busy="false"]')).toHaveCount(2);
+    await edgePage.evaluate(async () => {
+      const url = performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .find((name) => /\/assets\/engine-[^/]+\.js(?:\?|$)/.test(name));
+      const echarts = Object.values(await import(url)).find((v) => v?.getInstanceByDom);
+      window.edgeChart = (id) =>
+        echarts.getInstanceByDom(
+          document.querySelector(`[data-panel-id="${id}"] [_echarts_instance_]`),
+        );
+      // Series drawn faded by ECharts' blur state (areas) rather than under the veil.
+      window.blurred = (id) => {
+        const chart = window.edgeChart(id);
+        let count = 0;
+        chart.getModel().eachSeries((series) =>
+          chart.getViewOfSeriesModel(series).group.traverse((el) => {
+            if (el.type === 'ec-polyline' && el.currentStates.includes('blur')) count++;
+          }),
+        );
+        return count;
+      };
+    });
+    const capture = async (id) => {
+      const frame = await edgePage.evaluate((id) => {
+        const chart = window.edgeChart(id),
+          model = chart.getModel(),
+          box = chart.getDom().getBoundingClientRect();
+        return {
+          rect: model.getComponent('grid', 0).coordinateSystem.getRect(),
+          box: { x: box.x, y: box.y, width: box.width, height: box.height },
+          ticks: model
+            .getComponent('yAxis', 0)
+            .axis.scale.getTicks()
+            .map((tick) => chart.convertToPixel({ yAxisIndex: 0 }, tick.value)),
+        };
+      }, id);
+      const shot = await edgePage.screenshot({ clip: frame.box });
+      return edgePage.evaluate(
+        async ({ data, rect, ticks, scale }) => {
+          const image = new Image();
+          image.src = data;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext('2d');
+          context.drawImage(image, 0, 0);
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          // Coordinates are CSS pixels in the chart; each covers scale² device pixels.
+          const at = (x, y) => {
+            const offset = (Math.round(y * scale) * canvas.width + Math.round(x * scale)) * 4;
+            return [...pixels.slice(offset, offset + 3)];
+          };
+          const left = rect.x,
+            right = rect.x + rect.width,
+            top = rect.y,
+            bottom = rect.y + rect.height;
+          // Run colours (not the neutral axis lines and ticks) in a band of `depth` pixels past
+          // an edge: how far they reach and how strong the strongest is.
+          const depth = 6,
+            band = (pixel) => {
+              let reach = 0,
+                strength = 0;
+              for (let d = 1; d <= depth * scale; d++)
+                for (let along = 0; ; along++) {
+                  const point = pixel(d / scale, along / scale);
+                  if (!point) break;
+                  const [r, g, b] = at(...point),
+                    chroma = Math.max(r, g, b) - Math.min(r, g, b);
+                  if (chroma > 12) {
+                    reach = Math.max(reach, d / scale);
+                    strength = Math.max(strength, chroma);
+                  }
+                }
+              return { reach, strength };
+            },
+            along = (length, point) => (d, t) => (t <= length ? point(d, t) : null);
+          const background = at((left + right) / 2, top - 12),
+            light = background[0] > 128,
+            // A one-pixel line's strongest pixel; the median across the plot skips crossings.
+            sum = (c) => c[0] + c[1] + c[2],
+            strongest = (list) =>
+              list.reduce((a, b) => ((light ? sum(a) < sum(b) : sum(a) > sum(b)) ? a : b)),
+            median = (list) => list.sort((a, b) => sum(a) - sum(b))[list.length >> 1],
+            across = Array.from({ length: 15 }, (_, i) => left + 8 + ((rect.width - 16) * i) / 14),
+            down = Array.from({ length: 15 }, (_, i) => top + 8 + ((rect.height - 16) * i) / 14),
+            line = (points) =>
+              median(points.map((p) => strongest([-1, -0.5, 0, 0.5, 1].map((d) => p(d))))).join();
+          return {
+            outside: {
+              top: band(along(rect.width, (d, t) => [left + t, top - d])),
+              bottom: band(along(rect.width, (d, t) => [left + t, bottom + d])),
+              left: band(along(rect.height, (d, t) => [left - d, top + t])),
+              right: band(along(rect.height, (d, t) => [right + d, top + t])),
+            },
+            splitLines: ticks
+              .filter((y) => y > top + 2 && y < bottom - 2)
+              .map((y) => line(across.map((x) => (d) => at(x, y + d)))),
+            xAxisLine: line(across.map((x) => (d) => at(x, bottom + d))),
+            yAxisLine: line(down.map((y) => (d) => at(left + d, y))),
+          };
+        },
+        { data: 'data:image/png;base64,' + shot.toString('base64'), ...frame, scale },
+      );
+    };
+    const rest = {
+      line: await capture('edge-line'),
+      area: await capture('edge-area'),
+    };
+    await edgePage
+      .locator(`[data-color-id="${scope}/a"]`)
+      .locator('xpath=ancestor::*[contains(@class,"run-row")]')
+      .hover();
+    await expect(
+      edgePage.locator('[data-panel-id="edge-line"] .chart-linked-overlay .chart-linked-line'),
+    ).toHaveCount(1);
+    await expect.poll(() => edgePage.evaluate(() => window.blurred('edge-area'))).toBe(2);
+    const faded = {
+      line: await capture('edge-line'),
+      area: await capture('edge-area'),
+    };
+    const theme = dark ? 'dark' : 'light';
+    for (const id of ['line', 'area']) {
+      for (const [edge, focused] of Object.entries(rest[id].outside))
+        assert.ok(
+          faded[id].outside[edge].reach <= focused.reach + 1 / scale,
+          `${theme} ${id}: faded runs reach no further past the ${edge} edge than in focus: ` +
+            JSON.stringify({ focused, faded: faded[id].outside[edge] }),
+        );
+      // Only faded runs (B and C, not the hovered A) leave the top of the plot.
+      const top = { focused: rest[id].outside.top, faded: faded[id].outside.top };
+      assert.ok(top.focused.reach > 0 && top.focused.strength > 60, JSON.stringify(top));
+      assert.ok(
+        top.faded.strength < top.focused.strength * 0.6,
+        `${theme} ${id}: faded runs are dimmed past the plot too: ` + JSON.stringify(top),
+      );
+    }
+    assert.ok(rest.line.splitLines.length >= 2, 'The plot has split lines to compare');
+    for (const key of ['splitLines', 'xAxisLine', 'yAxisLine'])
+      assert.deepEqual(
+        faded.line[key],
+        rest.line[key],
+        `${theme}: ${key} keep their colour while runs fade`,
+      );
+    await edgePage.close();
+  }
+  checked.push(
+    'hover fade: faded runs reach as far past the plot as in focus, dimmed there too; axes and split lines unchanged, in both themes',
   );
 
   await page

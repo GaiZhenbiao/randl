@@ -4052,10 +4052,11 @@ aside {
   fill: var(--cds-ui-01);
   opacity: 0.72;
 }
+.chart-linked-axes {
+  fill: none;
+}
 .chart-linked-line {
   fill: none;
-  stroke-linejoin: round;
-  stroke-linecap: round;
 }
 .plot-inspector-cursor {
   position: absolute;
