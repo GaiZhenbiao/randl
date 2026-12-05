@@ -520,13 +520,16 @@ export function renderer(
     clipRect = document.createElementNS(svg, 'rect'),
     veil = document.createElementNS(svg, 'rect'),
     axes = document.createElementNS(svg, 'g'),
-    lines = document.createElementNS(svg, 'g');
+    lines = document.createElementNS(svg, 'g'),
+    // A run's points (a lone point, or every point with Show points), drawn whole as ECharts
+    // draws them, so outside the lines' clip.
+    marks = document.createElementNS(svg, 'g');
   clip.id = 'chart-linked-clip-' + overlayId;
   clip.append(clipRect);
   veil.setAttribute('class', 'chart-linked-veil');
   axes.setAttribute('class', 'chart-linked-axes');
   lines.setAttribute('clip-path', `url(#${clip.id})`);
-  overlay.append(clip, veil, axes, lines);
+  overlay.append(clip, veil, axes, lines, marks);
   let overlayIndices: number[] = [],
     overlayFrame = '',
     overlayAxes = -1,
@@ -613,6 +616,7 @@ export function renderer(
     if (!indices.length) {
       if (overlay.style.display !== 'none') {
         lines.replaceChildren();
+        marks.replaceChildren();
         overlay.style.display = 'none';
       }
       return;
@@ -664,11 +668,13 @@ export function renderer(
           target.setAttribute(key, String(box[key]));
     }
     drawAxes(veiled);
-    let drawn = 0;
+    let drawn = 0,
+      dots = 0;
     for (const index of indices.slice(0, 24)) {
       const series = model.getSeriesByIndex(index);
       if (!series || model.isSeriesFiltered(series) || !series.coordinateSystem) continue;
       const data = series.getData(),
+        key = String(series.get('randlKey') ?? series.name),
         system = series.coordinateSystem,
         style = data.getVisual('style') ?? {},
         dims = data.mapDimensionsAll('x').concat(data.mapDimensionsAll('y')),
@@ -708,13 +714,35 @@ export function renderer(
             d += 'L' + x + ' ' + low.toFixed(1) + 'L' + x + ' ' + high.toFixed(1);
           d += 'L' + x + ' ' + last.toFixed(1);
         }
+      // The points ECharts drew for this series, copied from its symbols with their style.
+      if (series.get('showSymbol'))
+        for (let i = 0; i < count; i++) {
+          const symbol = data.getItemGraphicEl(i) as any,
+            shape = symbol?.childAt?.(0);
+          if (!shape || symbol.ignore || symbol.invisible || shape.invisible) continue;
+          const size = data.getItemVisual(i, 'symbolSize'),
+            radius = (Array.isArray(size) ? Math.max(size[0], size[1]) : Number(size) || 4) / 2,
+            dot =
+              (marks.children[dots] as SVGCircleElement | undefined) ??
+              marks.appendChild(document.createElementNS(svg, 'circle')),
+            mark = shape.style ?? {};
+          dot.setAttribute('class', 'chart-linked-mark');
+          dot.dataset.key = key;
+          dot.setAttribute('cx', symbol.x.toFixed(1));
+          dot.setAttribute('cy', symbol.y.toFixed(1));
+          dot.setAttribute('r', String(radius));
+          dot.setAttribute('fill', typeof mark.fill === 'string' ? mark.fill : 'none');
+          dot.setAttribute('stroke', typeof mark.stroke === 'string' ? mark.stroke : 'none');
+          dot.setAttribute('stroke-width', String(mark.lineWidth ?? 0));
+          dots++;
+        }
       if (!d) continue;
       const path =
         (lines.children[drawn] as SVGPathElement | undefined) ??
         lines.appendChild(document.createElementNS(svg, 'path'));
       if (path.getAttribute('d') !== d) path.setAttribute('d', d);
       path.setAttribute('class', 'chart-linked-line');
-      path.dataset.key = String(series.get('randlKey') ?? series.name);
+      path.dataset.key = key;
       path.setAttribute('stroke', String(style.stroke ?? style.fill ?? '#0f62fe'));
       path.setAttribute('stroke-width', String(series.get(['lineStyle', 'width']) ?? 1.5));
       // Ends and corners as ECharts draws them, so the line reaches exactly as far.
@@ -723,6 +751,7 @@ export function renderer(
       drawn++;
     }
     while (lines.children.length > drawn) lines.lastChild!.remove();
+    while (marks.children.length > dots) marks.lastChild!.remove();
     if (overlay.style.display === 'none') overlay.style.display = '';
   }
   const legend = scrollLegend(

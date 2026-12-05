@@ -694,6 +694,59 @@ try {
   assert.deepEqual(shownLabels(single), [2], 'A lone step is labeled with whole numbers only');
   checked.push('single-point series: shown as markers centered on the X axis');
 
+  // A highlighted run's lone point is drawn over the veil, where and as ECharts drew it.
+  const singlePanel = page.locator('[data-panel-id="single-point"]');
+  await runDot('a').locator('xpath=ancestor::*[contains(@class,"run-row")]').hover();
+  const singleMarks = singlePanel.locator('.chart-linked-overlay .chart-linked-mark');
+  await expect(singleMarks).toHaveCount(1);
+  await expect(singlePanel.locator('.chart-linked-overlay')).toBeVisible();
+  const lone = await page.evaluate(
+    async ({ run }) => {
+      const url = performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .find((name) => /\/assets\/engine-[^/]+\.js(?:\?|$)/.test(name));
+      const echarts = Object.values(await import(url)).find((v) => v?.getInstanceByDom);
+      const panel = document.querySelector('[data-panel-id="single-point"]'),
+        chart = echarts.getInstanceByDom(panel.querySelector('[_echarts_instance_]')),
+        series = chart
+          .getModel()
+          .getSeries()
+          .find((item) => item.get('randlRunIds')?.includes(run)),
+        symbol = series.getData().getItemGraphicEl(0),
+        style = symbol.childAt(0).style,
+        mark = panel.querySelector('.chart-linked-mark'),
+        veil = panel.querySelector('.chart-linked-veil').getBBox();
+      return {
+        expected: { x: symbol.x, y: symbol.y, fill: style.fill, stroke: style.stroke ?? 'none' },
+        drawn: {
+          x: +mark.getAttribute('cx'),
+          y: +mark.getAttribute('cy'),
+          fill: mark.getAttribute('fill'),
+          stroke: mark.getAttribute('stroke'),
+        },
+        key: mark.dataset.key,
+        inside:
+          symbol.x > veil.x &&
+          symbol.x < veil.x + veil.width &&
+          symbol.y > veil.y &&
+          symbol.y < veil.y + veil.height,
+      };
+    },
+    { run: scope + '/a' },
+  );
+  assert.ok(lone.inside, 'The lone point lies under the veil: ' + JSON.stringify(lone));
+  assert.ok(
+    Math.abs(lone.drawn.x - lone.expected.x) <= 0.1 &&
+      Math.abs(lone.drawn.y - lone.expected.y) <= 0.1 &&
+      lone.drawn.fill === lone.expected.fill &&
+      lone.drawn.stroke === lone.expected.stroke,
+    'The highlighted lone point matches the one ECharts drew: ' + JSON.stringify(lone),
+  );
+  await page.mouse.move(2, 2);
+  await expect(singleMarks).toHaveCount(0);
+  checked.push('single-point series: a highlighted run shows its lone point over the veil');
+
   const limited = await inspect('limited');
   assert.equal(limited.series.length, 2);
   const note = (id) => page.locator(`[data-panel-id="${id}"] .chart-limit`);
