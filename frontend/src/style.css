@@ -7291,9 +7291,6 @@ th.findings-col-citations .findings-sort {
   height: 26px;
   border-bottom: 1px solid color-mix(in srgb, var(--cds-ui-03) 45%, transparent);
 }
-.occupancy-row.unlogged {
-  background: color-mix(in srgb, var(--cds-ui-03) 18%, transparent);
-}
 /* GPUs the inventory keeps out of plans. */
 .occupancy-row.reserved {
   background: repeating-linear-gradient(
@@ -7334,6 +7331,8 @@ th.findings-col-citations .findings-sort {
   border: 1px solid transparent;
   border-left-width: 3px;
   font: inherit;
+  /* Room below the baseline, so the label's cut edge does not clip g, p or y. */
+  line-height: 1rem;
   white-space: nowrap;
   text-align: left;
   cursor: pointer;

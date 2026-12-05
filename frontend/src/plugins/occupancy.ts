@@ -170,11 +170,9 @@ export function span(data: OccupancyData) {
     to: Math.max(data.now + 24 * hour, ...ends) + 6 * hour,
   };
 }
-/** The name, or its part before the first `_` when the whole would not fit `width` px. */
-export function shortName(name: string, width: number) {
-  const fits = Math.floor(width / 6.5),
-    head = name.split(/[_\s]/)[0];
-  return name.length <= fits || head.length >= name.length ? name : head;
+/** A name's part before its first `_` (such as v657), for lists of names in one line. */
+export function shortName(name: string) {
+  return name.split(/[_\s]/)[0];
 }
 /** The tick spacing (hours) that keeps labels at least 72 px apart at `scale` px per hour. */
 export function tickStep(scale: number) {
@@ -417,7 +415,7 @@ export function create({
               other.end > bar.start &&
               other.rows.some((row) => bar.rows.includes(row)),
           )
-          .map((other) => shortName(other.name, 0)),
+          .map((other) => shortName(other.name)),
       ),
     ];
     if (sharing.length) lines.push(t('occupancy.tooltip.sharing', { names: sharing.join(', ') }));
@@ -516,8 +514,7 @@ export function create({
         if (row.gpu === null) item.title = t('occupancy.unloggedHelp');
         labelItems.push(item);
         const line = document.createElement('div');
-        line.className =
-          'occupancy-row' + (row.gpu === null ? ' unlogged' : '') + (reserved ? ' reserved' : '');
+        line.className = 'occupancy-row' + (reserved ? ' reserved' : '');
         line.style.top = rowTop + 'px';
         trackItems.push(line);
       }
@@ -575,10 +572,10 @@ export function create({
         if ((bar.lanes ?? 1) > 1) item.classList.add('lane');
         if (tint) item.style.setProperty('--run-color', tint);
         item.dataset.id = bar.id;
-        // A running run's estimate continues its bar, so only the first part is named; a short
-        // bar shows the name's first part (such as v657) when the whole name does not fit.
+        // A running run's estimate continues its bar, so only the first part is named. The
+        // whole name shows, cut with an ellipsis where the bar ends.
         // A run's bar starts with its colour swatch, as run names do everywhere.
-        const label = bar.kind === 'remaining' ? '' : shortName(bar.name, span - 26);
+        const label = bar.kind === 'remaining' ? '' : bar.name;
         if (label && span > 28) {
           if (bar.run && span > 40) item.append(swatch(bar.run));
           const text = document.createElement('span');
@@ -632,13 +629,13 @@ export function create({
       data?.unplaced.length
         ? t('occupancy.unplaced', {
             count: data.unplaced.length,
-            names: data.unplaced.map((run) => shortName(run.name, 0)).join(', '),
+            names: data.unplaced.map((run) => shortName(run.name)).join(', '),
           })
         : '',
       data?.unfit?.length
         ? t('occupancy.unfit', {
             count: data.unfit.length,
-            names: data.unfit.map((plan) => shortName(plan.name, 0)).join(', '),
+            names: data.unfit.map((plan) => shortName(plan.name)).join(', '),
           })
         : '',
     ].filter(Boolean);
