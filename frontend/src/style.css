@@ -7346,43 +7346,38 @@ th.findings-col-citations .findings-sort {
   outline: 2px solid var(--cds-focus);
   outline-offset: 1px;
 }
+/* A run's bars are tinted with its colour (--run-color, set per bar); the legend's swatches,
+   which name no run, fall back to the kind's own colour. */
 .occupancy-bar.kind-past {
   color: var(--cds-text-01);
-  background: color-mix(in srgb, var(--cds-ui-03) 70%, var(--cds-ui-01));
-  border-left-color: var(--cds-text-02);
+  background: color-mix(in srgb, var(--run-color, var(--cds-ui-04)) 24%, var(--cds-ui-01));
+  border-left-color: var(--run-color, var(--cds-text-02));
 }
+/* A verdict marks the bar's start. */
 .occupancy-bar.kind-past.verdict-adopted {
-  background: color-mix(in srgb, var(--cds-support-02) 22%, var(--cds-ui-01));
   border-left-color: var(--cds-support-02);
 }
 .occupancy-bar.kind-past.verdict-rejected {
   border-left-color: var(--cds-support-01);
-}
-.occupancy-bar.kind-past.ended-crashed,
-.occupancy-bar.kind-past.ended-failed {
-  border-right: 2px solid var(--cds-support-01);
 }
 /* Too short for a label: no padding and a thin left border, so its box is its time span. */
 .occupancy-bar.bare.bare {
   padding: 0;
   border-left-width: 1px;
 }
-/* Stopped on purpose: ends on the stopped colour. */
-.occupancy-bar.kind-past.ended-killed {
-  border-right: 3px solid var(--run-stopped);
-}
+/* Running: a stronger tint than a past run, its estimate hatched in the same colour. */
 .occupancy-bar.kind-running {
-  color: #fff;
-  background: var(--cds-interactive-04);
-  border-left-color: color-mix(in srgb, var(--cds-interactive-04) 60%, #000);
+  color: var(--cds-text-01);
+  background: color-mix(in srgb, var(--run-color, var(--cds-interactive-04)) 55%, var(--cds-ui-01));
+  border-left-color: color-mix(in srgb, var(--run-color, var(--cds-interactive-04)) 70%, #000);
 }
 .occupancy-bar.kind-remaining {
   color: var(--cds-text-01);
-  border: 1px dashed var(--cds-interactive-04);
+  border: 1px dashed var(--run-color, var(--cds-interactive-04));
   border-left-width: 1px;
   background: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--cds-interactive-04) 22%, transparent) 0 4px,
+    color-mix(in srgb, var(--run-color, var(--cds-interactive-04)) 30%, transparent) 0 4px,
     transparent 4px 8px
   );
 }
@@ -7581,11 +7576,7 @@ th.findings-col-citations .findings-sort {
   position: absolute;
   width: 3px;
   pointer-events: none;
-  background: var(--cds-text-02);
-}
-.occupancy-spine.kind-running,
-.occupancy-spine.kind-remaining {
-  background: var(--cds-interactive-04);
+  background: var(--run-color, var(--cds-text-02));
 }
 .occupancy-spine.kind-planned {
   background: #8a3ffc;

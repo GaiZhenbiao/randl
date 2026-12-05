@@ -535,12 +535,15 @@ export function create({
       line.style.left = x(day.getTime() / 1000) + 'px';
       trackItems.push(line);
     }
-    for (const bar of data.bars)
+    for (const bar of data.bars) {
+      // A run's bars are tinted with its colour; plans keep the planned colour.
+      const tint = bar.run ? color(bar.run, ctx.colors ?? {}, ctx.dark) : '';
       for (const block of pieces(bar, rows)) {
         // A run on several GPUs whose rows have lanes: its pieces joined by a spine.
         if (block.join !== undefined) {
           const spine = document.createElement('div');
           spine.className = 'occupancy-spine kind-' + bar.kind;
+          if (tint) spine.style.setProperty('--run-color', tint);
           spine.style.left = x(bar.start) + 'px';
           spine.style.top = block.join + 'px';
           spine.style.height = block.top - block.join + 'px';
@@ -554,7 +557,6 @@ export function create({
           bar.verdict ? 'verdict-' + bar.verdict : '',
           bar.unknownLength ? 'unknown-length' : '',
           bar.claimed ? 'claimed' : '',
-          bar.kind === 'past' && bar.state !== 'finished' ? 'ended-' + bar.state : '',
         ]
           .filter(Boolean)
           .join(' ');
@@ -571,6 +573,7 @@ export function create({
         item.style.top = block.top + 'px';
         item.style.height = Math.max(3, block.height - ((bar.lanes ?? 1) > 1 ? 1 : 0)) + 'px';
         if ((bar.lanes ?? 1) > 1) item.classList.add('lane');
+        if (tint) item.style.setProperty('--run-color', tint);
         item.dataset.id = bar.id;
         // A running run's estimate continues its bar, so only the first part is named; a short
         // bar shows the name's first part (such as v657) when the whole name does not fit.
@@ -593,6 +596,7 @@ export function create({
         });
         trackItems.push(item);
       }
+    }
     const now = document.createElement('div');
     now.className = 'occupancy-now';
     now.style.left = x(data.now) + 'px';

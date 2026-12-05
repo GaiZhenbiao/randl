@@ -211,7 +211,8 @@ Claims are atomic: two agents never get the same plan or GPU.
 
 The **GPU occupancy** timeline has a row per GPU, grouped by host. It shows past runs, running
 runs up to now and on to their estimated end, claimed plans, and waiting plans where the
-allocator would start them (hatched).
+allocator would start them (hatched). A run's bars are tinted with its run colour, stronger
+while it runs.
 
 GPUs not for plans are hidden, and so is a host whose GPUs all are. A hidden GPU's row still
 shows while a run occupies it anywhere in the part of the timeline in view, such as an audit or
