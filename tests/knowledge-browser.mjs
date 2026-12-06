@@ -253,7 +253,16 @@ try {
   assert.equal(replaced.validity, 'superseded');
   assert.equal(replaced.superseded_by, 'c5-2');
   await expect(row('c5')).toHaveCount(0);
-  checks.push('Supersede creates the replacement and marks the old claim superseded');
+  // Made current again, the old claim no longer points at its replacement.
+  await page.goto(url('?claim=c5'));
+  await reader.getByLabel('Validity').selectOption({ value: 'current' });
+  await expect(reader.getByRole('note')).toHaveCount(0);
+  const restored = (await call('claim_get', { project, id: 'c5' })).claim;
+  assert.equal(restored.validity, 'current');
+  assert.equal(restored.superseded_by, null);
+  checks.push(
+    'Supersede creates the replacement and marks the old claim superseded; making it current again clears the link',
+  );
 
   // One chart for every cited run, each cited update marked.
   await page.goto(url('?claim=both-runs'));

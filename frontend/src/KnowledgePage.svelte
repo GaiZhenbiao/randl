@@ -310,10 +310,16 @@
   }
   const setValidity = (next: ClaimValidity) =>
     bulk((claim) =>
-      claim.validity === next
-        ? Promise.resolve()
-        : tool('claim_save', { project, id: claim.id, validity: next, version: claim.version }),
+      claim.validity === next ? Promise.resolve() : tool('claim_save', validityChange(claim, next)),
     );
+  /** A validity change; a claim made current again no longer points at a replacement. */
+  const validityChange = (claim: Claim, next: ClaimValidity) => ({
+    project,
+    id: claim.id,
+    validity: next,
+    ...(next === 'current' && claim.superseded_by ? { superseded_by: null } : {}),
+    version: claim.version,
+  });
   async function deleteChecked() {
     confirmDelete = false;
     const removed = new Set(checkedShown.map((claim) => claim.id));
@@ -422,7 +428,7 @@
     validityError = '';
     validityConflict = false;
     try {
-      await tool('claim_save', { project, id: claim.id, validity: next, version: claim.version });
+      await tool('claim_save', validityChange(claim, next));
       await load();
     } catch (reason) {
       validityError = apiMessage(reason);
@@ -448,6 +454,8 @@
     validity: ClaimValidity;
     study: string;
     citations: DraftCitation[];
+    /** Whether the saved claim points at a replacement. */
+    superseded: boolean;
     version: number | null;
   };
   let draft = $state<Draft | null>(null),
@@ -462,6 +470,7 @@
     status: claim.status,
     validity: claim.validity,
     study: claim.study_id ?? '',
+    superseded: !!claim.superseded_by,
     citations: claim.citations.map((citation) => ({
       run: citation.run,
       update: citation.update === undefined ? '' : String(citation.update),
@@ -506,6 +515,8 @@
         body: draft.body,
         status: draft.status,
         validity: draft.validity,
+        // A claim made current again no longer points at a replacement.
+        ...(draft.validity === 'current' && draft.superseded ? { superseded_by: null } : {}),
         study_id: draft.study || null,
         citations: draft.citations
           .filter((citation) => citation.run)
