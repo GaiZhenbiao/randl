@@ -1,8 +1,8 @@
 <script lang="ts">
-  // A project's current state (docs/guides/planning.md): the best recipe and how it
-  // got there, the GPUs of each host over time with the queue's projected future (the
-  // `gpu-occupancy` panel), the queue every host takes plans from, and the ideas not yet
-  // planned (PlanIdeas.svelte).
+  // Execution and GPU scheduling (docs/guides/planning.md): the best recipe and how it got
+  // there, the GPUs of each host over time with the queue's projected future (the
+  // `gpu-occupancy` panel), and the queue every host takes plans from. Each plan names the
+  // study it is an arm of; `?queue=<study>` opens the editor on a new plan for that study.
   import RunName from './RunName.svelte';
   import { onMount, tick } from 'svelte';
   import {
@@ -24,7 +24,8 @@
   import ArrowUp from 'carbon-icons-svelte/lib/ArrowUp.svelte';
   import ArrowDown from 'carbon-icons-svelte/lib/ArrowDown.svelte';
   import ChevronRight from 'carbon-icons-svelte/lib/ChevronRight.svelte';
-  import PlanIdeas from './PlanIdeas.svelte';
+  import StudyChip from './StudyChip.svelte';
+  import Microscope from 'carbon-icons-svelte/lib/Microscope.svelte';
   import SideDrawer from './SideDrawer.svelte';
   import StarFilled from 'carbon-icons-svelte/lib/StarFilled.svelte';
   import RecentlyViewed from 'carbon-icons-svelte/lib/RecentlyViewed.svelte';
@@ -39,15 +40,17 @@
   import { tool, apiMessage } from './api';
   import { t, number, date, locale, type Message, type MessageKey } from './i18n';
   import { filterChoice, interceptLink, resultCount, runChoices, runURL } from './ui';
+  import { pageURL } from './routes';
   import type { OpenTarget, Plugin, Run } from './types';
   import type {
     ConfigChange,
     GpuRequest,
-    Idea,
     InventoryGpu,
     Plan,
     RecipeEvent,
     StartsFrom,
+    StudyDetail,
+    StudySummary,
   } from './lineage-graph';
   import type { OccupancyData } from './plugins/occupancy';
 
@@ -79,31 +82,32 @@
     occupants = $state<{ id: string; host: string; slot: string; name: string }[]>([]),
     occupancy = $state<Occupancy | null>(null),
     inventory = $state<{ host: string; gpus: InventoryGpu[] }[]>([]),
-    ideas = $state<Idea[] | null>(null),
-    findings = $state<{ id: string; title: string; status: string }[]>([]),
+    studies = $state<StudySummary[]>([]),
     error = $state<Message>(''),
     // Reloads the timeline panel after a change here.
     refresh = $state(0);
   const runById = $derived(new Map(runs.map((run) => [run.id, run])));
+  const studyById = $derived(new Map(studies.map((study) => [study.id, study])));
+  /** Backlog studies whose waits are all met, ready to queue from the Studies page. */
+  const backlogReady = $derived(
+    studies.filter((study) => study.status === 'backlog' && study.ready).length,
+  );
+  const openStudy = (id: string) => onPage('studies', { study: id });
+  const backlogURL = $derived(pageURL(project, 'studies') + '?status=backlog');
+  const openBacklog = () => onPage('studies', { status: 'backlog' });
 
   async function load() {
     try {
-      const [planned, best, timeline, backlog, notes, gpus] = await Promise.all([
+      const [planned, best, timeline, listed, gpus] = await Promise.all([
         tool('plans_list', { project }),
         tool('recipe_get', { project }),
         tool('project_occupancy', { project }),
-        tool('idea_list', { project }),
-        tool('findings_list', { project }),
+        tool('studies_list', { project }),
         tool('gpus_list', { project }),
       ]);
       plans = planned.plans;
       inventory = gpus.hosts;
-      ideas = backlog.ideas;
-      findings = notes.findings.map((finding: { id: string; title: string; status: string }) => ({
-        id: finding.id,
-        title: finding.title,
-        status: finding.status,
-      }));
+      studies = listed.studies;
       recipe = best;
       occupants = planned.running;
       occupancy = timeline;
@@ -116,9 +120,18 @@
     await load();
     refresh++;
   }
-  // Progress and estimates move while runs train.
+  // Progress and estimates move while runs train. `?queue=<study>` opens the editor on a
+  // new plan for that study once, and leaves the URL.
   onMount(() => {
-    void load();
+    const url = new URL(location.href),
+      queueStudy = url.searchParams.get('queue');
+    if (queueStudy !== null) {
+      url.searchParams.delete('queue');
+      history.replaceState(history.state, '', url);
+    }
+    void load().then(() => {
+      if (queueStudy) void queueFrom(queueStudy);
+    });
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void load();
     }, 60_000);
@@ -557,7 +570,7 @@
     shouldFilterItem: filterChoice,
   };
 
-  // Editing one plan, or a new one, or one promoted from an idea.
+  // Editing one plan, or a new one, perhaps queued from a study.
   type Draft = {
     id: string;
     name: string;
@@ -581,12 +594,12 @@
     /** The config file as loaded: sent again only when edited, so its bytes stay as they are. */
     configYamlLoaded: string;
     resume_run: string;
+    /** The study it is an arm of. */
+    study: string;
     status: Plan['status'];
     /** Claimed by a host agent, its run not logged yet. */
     claimed: boolean;
     created: boolean;
-    /** Promoting this idea: saving makes the plan from it. */
-    fromIdea: string | null;
   };
   /** What randl derives for the plan being edited (plan_derive). */
   type Derived = {
@@ -622,7 +635,7 @@
         : typeof value === 'string'
           ? value
           : JSON.stringify(value);
-  /** A draft from a plan, or from the plan fields an idea keeps. */
+  /** A draft from a plan, or from the plan fields a study keeps for its next plan. */
   function draftOf(plan: Partial<Plan> & Record<string, unknown>, created: boolean): Draft {
     const yaml = text(plan.config_yaml),
       request = (plan.resources as GpuRequest | null | undefined) ?? null;
@@ -645,10 +658,10 @@
       config_yaml: yaml,
       configYamlLoaded: created ? yaml : '',
       resume_run: text(plan.resume_run),
+      study: text(plan.study),
       status: plan.status ?? 'planned',
       claimed: !!plan.claim && !plan.run,
       created,
-      fromIdea: null,
     };
   }
   /**
@@ -672,6 +685,8 @@
       rest = latest.name.slice(at + match[0].length - match[1].length);
     return latest.name.slice(0, at) + 'v' + (top + 1) + (/^[-_]/.test(rest) ? rest[0] : '');
   }
+  /** An existing plan's fields as the editor opened them: saving sends only what changed. */
+  let loaded: Fields | null = null;
   function edit(plan?: Plan) {
     editError = '';
     planDerived = null;
@@ -679,32 +694,48 @@
       historyOpen = false;
       reopenHistory = true;
     }
-    draft = draftOf(plan ?? {}, !!plan);
+    const next = draftOf(plan ?? {}, !!plan);
+    loaded = plan ? fieldsOf(next, next.id) : null;
+    draft = next;
   }
   // A new plan's name is the next free version until it is edited; it follows the plans and
   // runs as they load.
   $effect(() => {
-    if (!draft || draft.created || draft.fromIdea || draft.name !== draft.proposed) return;
+    if (!draft || draft.created || draft.name !== draft.proposed) return;
     const next = nextName();
     if (next !== draft.proposed) draft.name = draft.proposed = next;
   });
-  /** Opens the editor on a plan made from an idea; saving promotes the idea. */
-  function promote(idea: Idea) {
-    editError = '';
-    planDerived = null;
-    const kept = idea.draft ?? {};
-    draft = {
-      ...draftOf(
+  /**
+   * Opens the editor on a new plan for a study: the plan fields its draft keeps, with the
+   * study's baseline and hypothesis (else the draft's). A kept name that is already a plan's
+   * ID gives way to the next free version, so the plan is new.
+   */
+  async function queueFrom(id: string) {
+    try {
+      const { study } = (await tool('study_get', { project, id })) as StudyDetail,
+        kept = study.draft ?? {},
+        name = text(kept.name),
+        taken = !!name && !!plans?.some((plan) => plan.id === idOf(name));
+      editError = '';
+      planDerived = null;
+      loaded = null;
+      draft = draftOf(
         {
           ...kept,
-          id: text(kept.from_plan) || idea.id,
-          name: text(kept.name) || idea.id,
-          hypothesis: text(kept.hypothesis) || idea.hypothesis,
+          id: '',
+          name: taken ? '' : name,
+          status: 'planned',
+          claim: null,
+          run: null,
+          study: study.id,
+          baseline: study.baseline || text(kept.baseline),
+          hypothesis: study.hypothesis || text(kept.hypothesis),
         } as Partial<Plan> & Record<string, unknown>,
         false,
-      ),
-      fromIdea: idea.id,
-    };
+      );
+    } catch (reason) {
+      error = apiMessage(reason);
+    }
   }
   const numberOrNull = (text: string) => (text.trim() ? Number(text) : null);
   let countValid = $derived(
@@ -821,42 +852,56 @@
         ]
       : [],
   );
+  /** The plan fields the editor states, as plan_save takes them (but the config file). */
+  function fieldsOf(value: Draft, id: string) {
+    return {
+      name: value.name.trim() || id,
+      hypothesis: value.hypothesis,
+      change: value.change,
+      baseline: value.baseline || null,
+      rule: value.rule,
+      resources: requestOf(value),
+      queue: numberOrNull(value.queue),
+      after: value.after.trim() || null,
+      estimated_hours: numberOrNull(value.estimatedHours),
+      resume_run: value.resume_run || null,
+      study: value.study || null,
+    };
+  }
+  type Fields = ReturnType<typeof fieldsOf>;
+  /** The studies a plan can belong to; a study no longer listed still shows its ID. */
+  let studyItems = $derived([
+    ...studies.map((study) => ({ id: study.id, text: study.title || study.id, note: study.id })),
+    ...(draft?.study && !studyById.has(draft.study) ? [{ id: draft.study, text: draft.study }] : []),
+  ]);
   async function save(status?: Plan['status']) {
     if (!draft) return;
     saving = true;
     editError = '';
     const id = draftId,
-      fields = {
-        name: draft.name.trim() || id,
-        hypothesis: draft.hypothesis,
-        change: draft.change,
-        baseline: draft.baseline || null,
-        rule: draft.rule,
-        resources: requestOf(draft),
-        queue: numberOrNull(draft.queue),
-        after: draft.after.trim() || null,
-        estimated_hours: numberOrNull(draft.estimatedHours),
-        // Sent only when edited, as typed: the supervisor writes it byte for byte.
-        ...(draft.config_yaml !== draft.configYamlLoaded
-          ? { config_yaml: draft.config_yaml ? draft.config_yaml : null }
-          : {}),
-        resume_run: draft.resume_run || null,
-      };
+      stated = fieldsOf(draft, id) as Partial<Fields>;
+    // An existing plan gets only what was edited, so a claimed or running plan keeps its
+    // claim, allocation and status; a change summary drafted for a started plan that had
+    // none stays a suggestion.
+    if (draft.created && loaded) {
+      for (const key of Object.keys(stated) as (keyof Fields)[])
+        if (JSON.stringify(stated[key]) === JSON.stringify(loaded[key])) delete stated[key];
+      if (draft.status === 'started' && !loaded.change && draft.change === draft.drafted)
+        delete stated.change;
+    }
+    const fields = {
+      ...stated,
+      // Sent only when edited, as typed: the supervisor writes it byte for byte.
+      ...(draft.config_yaml !== draft.configYamlLoaded
+        ? { config_yaml: draft.config_yaml ? draft.config_yaml : null }
+        : {}),
+      // A new plan is planned; an existing one changes status only by its buttons (cancel,
+      // plan again, release the claim). The server keeps started, done and stopped.
+      ...(status ? { status } : draft.created ? {} : { status: draft.status }),
+    };
     try {
-      if (draft.fromIdea)
-        await tool('idea_promote', { project, id: draft.fromIdea, plan: id, ...fields });
-      else
-        await tool('plan_save', {
-          project,
-          id,
-          ...fields,
-          // Callers set planned or cancelled; the server keeps started, done and stopped.
-          ...(status
-            ? { status }
-            : draft.status === 'planned' || draft.status === 'cancelled'
-              ? { status: draft.status }
-              : {}),
-        });
+      if (!draft.created || Object.keys(fields).length)
+        await tool('plan_save', { project, id, ...fields });
       draft = null;
       await changed();
     } catch (reason) {
@@ -919,6 +964,7 @@
     {#if plan.run && plan.status !== 'planned'}<p class="plan-when">
         {@render runLink(plan.run)}
       </p>{/if}
+    {#if plan.study}<p class="plan-when">{@render studyChip(plan.study)}</p>{/if}
     {#if plan.change}<p class="plan-change">{plan.change}</p>{/if}
     <dl class="plan-facts">
       {#if plan.hypothesis}<div>
@@ -957,6 +1003,12 @@
     </footer>
   </li>
 {/snippet}
+
+{#snippet studyChip(id: string)}<StudyChip
+    {id}
+    title={studyById.get(id)?.title}
+    onopen={openStudy}
+  />{/snippet}
 
 {#snippet startsFrom(start: StartsFrom)}{#if start.run}{@render runLink(start.run)}{:else}<code
       class="plan-checkpoint">{start.checkpoint}</code
@@ -1010,9 +1062,9 @@
             })}
           </dd>
         </div>{/if}
-      {#if plan.idea}<div>
-          <dt>{$t('plans.lane.idea')}</dt>
-          <dd>{ideas?.find((idea) => idea.id === plan.idea)?.title ?? plan.idea}</dd>
+      {#if plan.study}<div>
+          <dt>{$t('plans.study.label')}</dt>
+          <dd>{@render studyChip(plan.study)}</dd>
         </div>{/if}
       <div>
         <dt>{$t('plans.lane.configFile')}</dt>
@@ -1043,6 +1095,7 @@
     <td class="queue-col-pos"><span class="plan-live" aria-hidden="true"></span></td>
     <td class="queue-col-run">
       <span class="queue-run-name">{@render runLink(item.id)}</span>
+      {#if plan?.study}<span class="queue-study">{@render studyChip(plan.study)}</span>{/if}
       {#if bar && total !== null}<span class="queue-progress"
           ><ProgressBar
             size="sm"
@@ -1140,6 +1193,7 @@
         onclick={() => toggle(plan.id)}
         ><ChevronRight size={16} class="queue-chevron" /><span>{plan.name}</span></button
       >
+      {#if plan.study}<span class="queue-study">{@render studyChip(plan.study)}</span>{/if}
     </td>
     <td class="queue-col-purpose">
       <span class="queue-purpose">{plan.change || plan.hypothesis}</span>
@@ -1225,7 +1279,24 @@
 
 <PageRail target={rail} label={$t('plans.controls')}>
   <span class="page-rail-end"
-    >{#if narrow}<Button
+    >{#if backlogReady}{#if narrow}<Button
+          kind="ghost"
+          size="small"
+          icon={Microscope}
+          href={backlogURL}
+          iconDescription={$t('plans.backlog.openCount', { count: backlogReady })}
+          tooltipPosition="bottom"
+          on:click={(event) => interceptLink(event, openBacklog)}
+        />{:else}<Button
+          kind="ghost"
+          size="small"
+          icon={Microscope}
+          href={backlogURL}
+          on:click={(event) => interceptLink(event, openBacklog)}
+          >{$t('plans.backlog.open')}<span class="plan-history-count"
+            >{$number(backlogReady)}</span
+          ></Button
+        >{/if}{/if}{#if narrow}<Button
         kind="ghost"
         size="small"
         icon={Chip}
@@ -1508,22 +1579,6 @@
         </table>{/if}
     {/if}
   </section>
-
-  <PlanIdeas
-    {project}
-    {ideas}
-    plans={plans ?? []}
-    {runs}
-    {findings}
-    {narrow}
-    onchanged={changed}
-    onpromote={promote}
-    onplan={(id) => {
-      const plan = plans?.find((item) => item.id === id);
-      if (plan) open({ plan: plan.id });
-    }}
-    {onRun}
-  />
 </div>
 
 {#if historyOpen}<Modal
@@ -1659,16 +1714,8 @@
     hasScrollingContent
     iconDescription={$t('common.action.close')}
     class="plan-editor"
-    modalHeading={draft.fromIdea
-      ? $t('plans.edit.promoteTitle')
-      : draft.created
-        ? $t('plans.edit.title')
-        : $t('plans.edit.new')}
-    primaryButtonText={saving
-      ? $t('common.status.saving')
-      : draft.fromIdea
-        ? $t('plans.edit.promote')
-        : $t('plans.edit.save')}
+    modalHeading={draft.created ? $t('plans.edit.title') : $t('plans.edit.new')}
+    primaryButtonText={saving ? $t('common.status.saving') : $t('plans.edit.save')}
     primaryButtonDisabled={saving || !validDraft}
     secondaryButtonText={$t('common.action.cancel')}
     on:click:button--secondary={() => (draft = null)}
@@ -1683,18 +1730,15 @@
           title={$t('plans.errors.failed')}
           subtitle={$t(editError)}
         />{/if}
-      {#if draft.fromIdea}<p class="plan-form-note">
-          {$t('plans.edit.fromIdea', {
-            idea: ideas?.find((idea) => idea.id === draft!.fromIdea)?.title ?? draft.fromIdea,
-          })}
-        </p>{/if}
       <fieldset class="plan-form-section">
         <legend>{$t('plans.edit.section.run')}</legend>
         <div class="plan-form-grid">
           <div class="span-8">
             <TextInput
               labelText={$t('plans.edit.name')}
-              helperText={draft.created ? '' : $t('plans.edit.nameHelp')}
+              helperText={draft.created || draft.name !== draft.proposed
+                ? ''
+                : $t('plans.edit.nameHelp')}
               bind:value={draft.name}
             />
           </div>
@@ -1814,6 +1858,7 @@
             {planDerived?.estimate
               ? $t('plans.edit.estimatedHoursPace', {
                   hours: $number(Number(planDerived.estimate.hours.toFixed(1))),
+                  updates: $number(planDerived.updates ?? 0),
                   host: planDerived.estimate.host,
                 })
               : $t('plans.edit.estimatedHoursHelp')}
@@ -1823,6 +1868,22 @@
       <fieldset class="plan-form-section">
         <legend>{$t('plans.edit.section.test')}</legend>
         <div class="plan-form-grid">
+          <div class="span-12">
+            <Choice
+              {...choice}
+              labelText={$t('plans.study.label')}
+              helperText={$t('plans.study.help')}
+              placeholder={$t('plans.study.none')}
+              selectionClearedText={$t('common.combobox.selectionCleared')}
+              filterResultsText={(count) => resultCount(count, $t)}
+              translateWithId={(id) =>
+                $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+              items={studyItems}
+              selectedId={draft.study || undefined}
+              on:select={(event) => (draft!.study = String(event.detail.selectedId))}
+              on:clear={() => (draft!.study = '')}
+            />
+          </div>
           <div class="span-12">
             <TextInput
               labelText={$t('plans.edit.change')}
@@ -1958,3 +2019,17 @@
         </div>{/if}
     </div>
   </Modal>{/if}
+
+<style>
+  /* A heading's actions wrap below it on phones rather than widening the page. */
+  .plans-heading,
+  .plans-heading-actions {
+    flex-wrap: wrap;
+  }
+  /* The study a queued or running plan is an arm of, under its name. */
+  .queue-study {
+    display: block;
+    margin-top: 4px;
+    min-width: 0;
+  }
+</style>
