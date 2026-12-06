@@ -146,10 +146,10 @@ test('hosts: a rename moves randl records to the new name and keeps the old one 
     resources: { gpus: 1, hosts: ['old-a', 'gpu-b'] },
   });
   await call('plan_claim', { project: 'e/p', host: 'old-a', free_gpus: [0], by: 'agent' });
-  await call('idea_save', {
+  await call('study_save', {
     project: 'e/p',
     id: 'i1',
-    title: 'Idea',
+    title: 'Study',
     draft: { resources: { gpus: 1, hosts: ['old-a'] } },
   });
   await call('connector_save', { host: 'old-a', destination: 'user@node-a' });
@@ -167,8 +167,8 @@ test('hosts: a rename moves randl records to the new name and keeps the old one 
   assert.deepEqual(byId.p1.allocation.host, 'gpu-a');
   assert.deepEqual(byId.p1.claim.host, 'gpu-a');
   assert.deepEqual(byId.p2.resources.hosts, ['gpu-a', 'gpu-b']);
-  const { ideas } = await call('idea_list', { project: 'e/p' });
-  assert.deepEqual(ideas[0].draft.resources.hosts, ['gpu-a']);
+  const { studies } = await call('studies_list', { project: 'e/p' });
+  assert.deepEqual(studies[0].draft.resources.hosts, ['gpu-a']);
   assert.equal((await call('connector_list')).connectors[0].host, 'gpu-a');
   // The run that logged old-a holds GPU 3 of gpu-a.
   const gpus = (await call('gpus_list', { project: 'e/p' })).hosts.find(

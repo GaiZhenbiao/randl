@@ -504,11 +504,13 @@ test("a plan's estimated hours travel with it and set its run's end while progre
     Math.abs(remaining.end - (claim.allocation.at + 5 * 3600)) < 5,
     JSON.stringify(remaining),
   );
-  // An idea's draft or the promote request carries it to the plan.
-  await call('idea_save', { project: 'e/p', id: 'later', title: 'Later' });
-  await call('idea_promote', { project: 'e/p', id: 'later', estimated_hours: 1.5 });
-  const plans = (await call('plans_list', { project: 'e/p' })).plans;
-  assert.equal(plans.find((plan) => plan.id === 'later').estimated_hours, 1.5);
+  // A plan of a study keeps its estimate beside the study it names.
+  await call('study_save', { project: 'e/p', id: 'later', title: 'Later' });
+  await call('plan_save', { project: 'e/p', id: 'later', study: 'later', estimated_hours: 1.5 });
+  const later = (await call('plans_list', { project: 'e/p' })).plans.find(
+    (plan) => plan.id === 'later',
+  );
+  assert.deepEqual([later.estimated_hours, later.study], [1.5, 'later']);
   await call('plan_save', { project: 'e/p', id: 'bad', estimated_hours: 0 }, 400);
 });
 
@@ -889,9 +891,13 @@ test('stored plans take the current shape at startup; the queue moves as one', a
     },
   });
   await server.app.close();
-  // Plans and an idea stored with a host, slot, GPU list, starting point, config object and
-  // updates: the host and GPUs become the GPU request, the rest is derived from config_yaml.
+  // Plans and an idea (from before studies) stored with a host, slot, GPU list, starting point,
+  // config object and updates: the host and GPUs become the GPU request, the rest is derived
+  // from config_yaml; the idea becomes a study whose draft takes the same shape.
   const raw = new Database(join(directory, 'randl.sqlite3'));
+  raw.exec(
+    'CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id))',
+  );
   const insert = raw.prepare(
     'INSERT INTO planned_runs(project,id,record,created,updated,by) VALUES(?,?,?,?,?,?)',
   );
@@ -944,10 +950,8 @@ test('stored plans take the current shape at startup; the queue moves as one', a
     for (const key of ['host', 'slot', 'gpus', 'parent', 'parentUpdate', 'config', 'updates'])
       assert.equal(key in record, false, key);
   assert.equal('slot' in records.a3.claim, false);
-  const idea = (await again('idea_list', { project: 'e/p' })).ideas.find(
-    (item) => item.id === 'i1',
-  );
-  assert.deepEqual(idea.draft, { from_plan: 'old', change: 'kept' });
+  const study = (await again('study_get', { project: 'e/p', id: 'i1' })).study;
+  assert.deepEqual(study.draft, { from_plan: 'old', change: 'kept' });
   const order = async () =>
     (await again('plan_queue', { project: 'e/p' })).plans.map((item) => [item.id, item.queue]);
   await again('plan_move', { project: 'e/p', id: 'a3', before: 'a1', by: 'me' });

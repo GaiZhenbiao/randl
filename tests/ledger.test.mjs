@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from '../backend/dist/server.js';
 
-// The experiment ledger with synthetic records: findings, recipe, planned runs and journals.
+// The experiment ledger with synthetic records: claims, recipe, planned runs and journals.
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'randl-ledger-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -31,62 +31,80 @@ async function fixture(t) {
   return { server, call };
 }
 
-test('findings save by id, keep versions, refuse stale saves and list by cited run', async (t) => {
+test('claims save by id, keep versions, refuse stale saves and list by cited run', async (t) => {
   const { server, call } = await fixture(t);
-  const finding = {
+  await call('project_areas_update', { id: 'e/p', areas: ['Control'] });
+  await call('recipe_set', { project: 'e/p', run: 'e/p/base', reason: 'best so far' });
+  const claim = {
     project: 'e/p',
     id: 'rate-limit',
-    topic: 'Control',
+    area: 'Control',
     title: 'Rate limits help',
     body: 'Limiting the command rate **holds** more boxes.',
     citations: [{ run: 'e/p/arm', update: 500, note: 'arm beats base' }],
     by: 'tester',
   };
-  assert.equal((await call('finding_save', finding)).status, 'created');
-  assert.equal((await call('finding_save', finding)).status, 'unchanged');
-  const updated = await call('finding_save', {
+  const created = await call('claim_save', claim);
+  assert.equal(created.status, 'created');
+  // A new claim records the recipe it was made under, and who wrote it.
+  assert.deepEqual(
+    [
+      created.claim.status,
+      created.claim.validity,
+      created.claim.recipe_run,
+      created.claim.created_by,
+    ],
+    ['established', 'current', 'e/p/base', 'tester'],
+  );
+  assert.equal((await call('claim_save', claim)).status, 'unchanged');
+  const updated = await call('claim_save', {
     project: 'e/p',
     id: 'rate-limit',
     status: 'ruled_out',
     version: 1,
+    by: 'curator',
   });
   assert.equal(updated.status, 'updated');
-  assert.equal(updated.finding.version, 2);
-  assert.equal(updated.finding.body, finding.body, 'omitted fields keep their value');
+  assert.equal(updated.claim.version, 2);
+  assert.equal(updated.claim.body, claim.body, 'omitted fields keep their value');
+  assert.deepEqual([updated.claim.by, updated.claim.created_by], ['curator', 'tester']);
   const stale = await call(
-    'finding_save',
+    'claim_save',
     { project: 'e/p', id: 'rate-limit', title: 'x', version: 1 },
     409,
   );
-  assert.equal(stale.code, 'FINDING_CONFLICT');
-  const { versions } = await call('finding_get', { project: 'e/p', id: 'rate-limit' });
+  assert.equal(stale.code, 'CLAIM_CONFLICT');
+  assert.equal(
+    (await call('claim_save', { project: 'e/p', id: 'x', area: 'Nowhere' }, 400)).code,
+    'AREA_UNKNOWN',
+  );
+  const { versions } = await call('claim_get', { project: 'e/p', id: 'rate-limit' });
   assert.deepEqual(
     versions.map((item) => [item.version, item.record.status]),
     [
       [2, 'ruled_out'],
-      [1, 'finding'],
+      [1, 'established'],
     ],
   );
+  assert.equal((await call('knowledge_list', { project: 'e/p', run: 'e/p/arm' })).claims.length, 1);
   assert.equal(
-    (await call('findings_list', { project: 'e/p', run: 'e/p/arm' })).findings.length,
-    1,
-  );
-  assert.equal(
-    (await call('findings_list', { project: 'e/p', run: 'e/p/base' })).findings.length,
+    (await call('knowledge_list', { project: 'e/p', run: 'e/p/base' })).claims.length,
     0,
   );
-  await call('finding_delete', { project: 'e/p', id: 'rate-limit' });
-  assert.equal((await call('findings_list', { project: 'e/p' })).findings.length, 0);
+  await call('claim_delete', { project: 'e/p', id: 'rate-limit' });
+  assert.equal((await call('knowledge_list', { project: 'e/p' })).claims.length, 0);
   // Saving the id again continues its versions.
-  assert.equal((await call('finding_save', finding)).finding.version, 3);
+  assert.equal((await call('claim_save', claim)).claim.version, 3);
   assert.equal(
-    (await call('finding_get', { project: 'e/p', id: 'nope' }, 404)).code,
+    (await call('claim_get', { project: 'e/p', id: 'nope' }, 404)).code,
     'LEDGER_NOT_FOUND',
   );
   const audit = await server.db.call('auditList');
   assert.ok(
-    audit.some((entry) => entry.tool === 'finding_save' && entry.arguments.includes('tester')),
+    audit.some((entry) => entry.tool === 'claim_save' && entry.arguments.includes('tester')),
   );
+  // A repeat is not audited.
+  assert.equal(audit.filter((entry) => entry.tool === 'claim_save').length, 3);
 });
 
 test('the recipe keeps its history; plans and journal entries are idempotent', async (t) => {
@@ -176,7 +194,9 @@ test('the recipe keeps its history; plans and journal entries are idempotent', a
 
 test('deleting a project deletes its ledger', async (t) => {
   const { server, call } = await fixture(t);
-  await call('finding_save', { project: 'e/p', id: 'f', title: 'F' });
+  await call('project_areas_update', { id: 'e/p', areas: ['Model'] });
+  await call('study_save', { project: 'e/p', id: 's', title: 'S', area: 'Model' });
+  await call('claim_save', { project: 'e/p', id: 'f', title: 'F', area: 'Model' });
   await call('recipe_set', { project: 'e/p', run: 'e/p/base', reason: 'r' });
   await call('plan_save', { project: 'e/p', id: 'p' });
   await call('journal_add', { run: 'e/p/base', text: 't' });
@@ -188,13 +208,15 @@ test('deleting a project deletes its ledger', async (t) => {
   });
   // A new project with the same id starts with an empty ledger.
   await server.db.call('upsert', { entity: 'e', project: 'p', name: 'base' });
-  assert.deepEqual((await call('findings_list', { project: 'e/p' })).findings, []);
+  assert.deepEqual((await call('knowledge_list', { project: 'e/p' })).claims, []);
+  assert.deepEqual((await call('studies_list', { project: 'e/p' })).studies, []);
+  assert.deepEqual((await call('project_areas_get', { id: 'e/p' })).areas, []);
   assert.deepEqual((await call('recipe_get', { project: 'e/p' })).history, []);
   assert.deepEqual((await call('plans_list', { project: 'e/p' })).plans, []);
   assert.deepEqual((await call('journal_list', { project: 'e/p' })).entries, []);
 });
 
-test('the CLI saves findings, sets the recipe, plans runs and adds journal entries', async (t) => {
+test('the CLI saves claims, sets the recipe, plans runs and adds journal entries', async (t) => {
   const { server } = await fixture(t);
   await server.app.listen({ host: '127.0.0.1', port: 0 });
   const url = 'http://127.0.0.1:' + server.app.server.address().port;
@@ -212,8 +234,9 @@ test('the CLI saves findings, sets the recipe, plans runs and adds journal entri
         )
       ).stdout,
     );
+  await cli('areas', 'set', '--project', 'e/p', '--areas', 'Model, Data');
   const saved = await cli(
-    'findings',
+    'knowledge',
     'save',
     '--project',
     'e/p',
@@ -221,7 +244,7 @@ test('the CLI saves findings, sets the recipe, plans runs and adds journal entri
     'f1',
     '--title',
     'Wide heads help',
-    '--topic',
+    '--area',
     'Model',
     '--body',
     'Text',
@@ -230,7 +253,8 @@ test('the CLI saves findings, sets the recipe, plans runs and adds journal entri
     '--by',
     'cli',
   );
-  assert.deepEqual(saved.finding.citations, [{ run: 'e/p/arm', update: 500 }, { run: 'e/p/base' }]);
+  assert.deepEqual(saved.claim.citations, [{ run: 'e/p/arm', update: 500 }, { run: 'e/p/base' }]);
+  assert.equal(saved.claim.area, 'Model');
   assert.equal(
     (await cli('recipe', 'set', '--project', 'e/p', '--run', 'e/p/arm', '--reason', 'best')).current
       .run,
@@ -256,7 +280,7 @@ test('the CLI saves findings, sets the recipe, plans runs and adds journal entri
   );
   assert.equal((await cli('journal', 'list', '--run', 'e/p/arm')).entries.length, 1);
   assert.equal(
-    (await cli('findings', 'list', '--project', 'e/p', '--run', 'e/p/arm')).findings.length,
+    (await cli('knowledge', 'list', '--project', 'e/p', '--run', 'e/p/arm')).claims.length,
     1,
   );
 });
@@ -350,17 +374,22 @@ test('plans know the run that carried them out; the graph carries evidence and r
 
 test('ledger writes carry their source, plans queue after a run, and dry runs write nothing', async (t) => {
   const { server, call } = await fixture(t);
-  const source = { document: 'handbook', lines: [120, 135], quote: 'Wide heads won.' };
-  const finding = { project: 'e/p', id: 'f', title: 'F', source };
-  assert.deepEqual(await call('finding_save', { ...finding, dryRun: true }), {
+  const source = {
+    document: 'handbook',
+    lines: [120, 135],
+    quote: 'Wide heads won.',
+    section: 'Results > Width',
+  };
+  const claim = { project: 'e/p', id: 'f', title: 'F', source };
+  assert.deepEqual(await call('claim_save', { ...claim, dryRun: true }), {
     status: 'created',
     dryRun: true,
   });
-  assert.equal((await call('findings_list', { project: 'e/p' })).findings.length, 0);
-  assert.deepEqual((await call('finding_save', finding)).finding.source, source);
-  assert.equal((await call('finding_save', { ...finding, dryRun: true })).status, 'unchanged');
+  assert.equal((await call('knowledge_list', { project: 'e/p' })).claims.length, 0);
+  assert.deepEqual((await call('claim_save', claim)).claim.source, source);
+  assert.equal((await call('claim_save', { ...claim, dryRun: true })).status, 'unchanged');
   assert.equal(
-    (await call('finding_save', { ...finding, title: 'G', dryRun: true })).status,
+    (await call('claim_save', { ...claim, title: 'G', dryRun: true })).status,
     'updated',
   );
   assert.equal(
