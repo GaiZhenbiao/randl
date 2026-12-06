@@ -567,6 +567,7 @@
   "knowledge.errors.conflict": "打开后此论断已被更改。加载已保存的版本可查看更改；在此之前，你的草稿会保留在这里。",
   "knowledge.errors.loadFailed": "无法加载知识",
   "knowledge.errors.saveFailed": "无法保存论断",
+  "knowledge.errors.supersedeCycle": "该论断已直接或间接被这条论断取代，反过来取代会形成循环。",
   "knowledge.errors.supersedeFailed": "无法取代该论断",
   "knowledge.errors.supersedeSelf": "论断不能取代自身。请为新论断使用其他 ID。",
   "knowledge.filter.allAreas": "所有领域",

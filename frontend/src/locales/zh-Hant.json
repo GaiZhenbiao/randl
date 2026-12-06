@@ -567,6 +567,7 @@
   "knowledge.errors.conflict": "開啟後此論斷已被變更。載入已儲存的版本可查看變更；在此之前，你的草稿會保留在這裡。",
   "knowledge.errors.loadFailed": "無法載入知識",
   "knowledge.errors.saveFailed": "無法儲存論斷",
+  "knowledge.errors.supersedeCycle": "該論斷已直接或間接被這條論斷取代，反過來取代會形成循環。",
   "knowledge.errors.supersedeFailed": "無法取代該論斷",
   "knowledge.errors.supersedeSelf": "論斷不能取代自己。請為新論斷使用其他 ID。",
   "knowledge.filter.allAreas": "所有領域",

@@ -567,6 +567,7 @@
   "knowledge.errors.conflict": "This claim changed since you opened it. Load the saved version to see the change; your draft stays here until you do.",
   "knowledge.errors.loadFailed": "Unable to load Knowledge",
   "knowledge.errors.saveFailed": "Unable to save the claim",
+  "knowledge.errors.supersedeCycle": "That claim is already replaced, directly or in turn, by this one. Superseding it back would make a loop.",
   "knowledge.errors.supersedeFailed": "Unable to supersede the claim",
   "knowledge.errors.supersedeSelf": "A claim cannot supersede itself. Give the new claim another ID.",
   "knowledge.filter.allAreas": "All areas",

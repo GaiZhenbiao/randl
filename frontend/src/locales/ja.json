@@ -567,6 +567,7 @@
   "knowledge.errors.conflict": "開いた後にこの主張が変更されました。保存済みのバージョンを読み込むと変更を確認できます。それまで下書きはここに残ります。",
   "knowledge.errors.loadFailed": "ナレッジを読み込めません",
   "knowledge.errors.saveFailed": "主張を保存できません",
+  "knowledge.errors.supersedeCycle": "その主張はすでに直接または間接的にこの主張に置き換えられています。逆に置き換えると循環になります。",
   "knowledge.errors.supersedeFailed": "主張を置き換えられません",
   "knowledge.errors.supersedeSelf": "主張は自分自身を置き換えられません。新しい主張には別の ID を付けてください。",
   "knowledge.filter.allAreas": "すべての領域",

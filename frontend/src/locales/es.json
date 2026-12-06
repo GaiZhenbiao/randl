@@ -567,6 +567,7 @@
   "knowledge.errors.conflict": "Esta afirmación cambió desde que la abriste. Carga la versión guardada para ver el cambio; tu borrador se queda aquí hasta entonces.",
   "knowledge.errors.loadFailed": "No se pudo cargar Saberes",
   "knowledge.errors.saveFailed": "No se pudo guardar la afirmación",
+  "knowledge.errors.supersedeCycle": "Esa afirmación ya la reemplaza esta, directa o indirectamente. Reemplazarla a su vez crearía un ciclo.",
   "knowledge.errors.supersedeFailed": "No se pudo reemplazar la afirmación",
   "knowledge.errors.supersedeSelf": "Una afirmación no puede reemplazarse a sí misma. Dale otro ID a la nueva afirmación.",
   "knowledge.filter.allAreas": "Todas las áreas",

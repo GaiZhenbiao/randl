@@ -45,6 +45,7 @@ const apiMessages: Record<string, MessageKey> = {
   RUN_NOT_FOUND: 'runs.errors.notFound',
   CLAIM_CONFLICT: 'knowledge.errors.conflict',
   CLAIM_SUPERSEDE_SELF: 'knowledge.errors.supersedeSelf',
+  CLAIM_SUPERSEDE_CYCLE: 'knowledge.errors.supersedeCycle',
   AREA_UNKNOWN: 'projects.areas.errors.unknown',
   AREA_IN_USE: 'projects.areas.errors.inUse',
   STUDY_CONFLICT: 'studies.errors.conflict',

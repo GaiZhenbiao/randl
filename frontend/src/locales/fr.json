@@ -567,6 +567,7 @@
   "knowledge.errors.conflict": "Cette affirmation a changé depuis son ouverture. Chargez la version enregistrée pour voir la modification ; votre brouillon reste ici jusque-là.",
   "knowledge.errors.loadFailed": "Impossible de charger la page Savoir",
   "knowledge.errors.saveFailed": "Impossible d’enregistrer l’affirmation",
+  "knowledge.errors.supersedeCycle": "Cette affirmation est déjà remplacée par celle-ci, directement ou par étapes. La remplacer en retour créerait une boucle.",
   "knowledge.errors.supersedeFailed": "Impossible de remplacer l’affirmation",
   "knowledge.errors.supersedeSelf": "Une affirmation ne peut pas se remplacer elle-même. Donnez un autre ID à la nouvelle affirmation.",
   "knowledge.filter.allAreas": "Tous les domaines",
