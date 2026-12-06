@@ -51,14 +51,6 @@ try {
       });
     return run.id;
   };
-  await call('project_areas_update', { id: project, areas: ['Model', 'Optimizer'] });
-  await call('project_lineage_settings_update', {
-    id: project,
-    metric,
-    goal: 'max',
-    window: 2,
-    progressKey: 'update',
-  });
   const base = await seed('v1_base', { lineage: { parent: null }, values: [0.4, 0.5, 0.6] });
   const wide = await seed('v2_wide', {
     lineage: { parent: { run_id: 'v1_base', update: 300 }, study: 'wider-heads', width: 2 },
@@ -70,6 +62,15 @@ try {
     state: 'running',
   });
   const audit = await seed('eval_v2', { jobType: 'evaluation' });
+  // Settings need the project, which its first run creates.
+  await call('project_areas_update', { id: project, areas: ['Model', 'Optimizer'] });
+  await call('project_lineage_settings_update', {
+    id: project,
+    metric,
+    goal: 'max',
+    window: 2,
+    progressKey: 'update',
+  });
   await call('study_save', {
     project,
     id: 'wider-heads',
@@ -197,7 +198,7 @@ try {
   await dossier.getByRole('button', { name: 'Pinned metrics' }).click();
   const pins = page.getByRole('dialog', { name: 'Pinned metrics' });
   await pins.getByRole('combobox', { name: 'Pin a metric' }).fill('loss');
-  await pins.getByRole('option', { name: 'loss' }).click();
+  await page.getByRole('option', { name: 'loss' }).click();
   await expect(dossier.locator('.studies-chart').getByRole('tab', { name: 'loss' })).toBeVisible();
   assert.deepEqual((await call('study_get', { project, id: 'wider-heads' })).study.metrics, [
     metric,
@@ -232,7 +233,7 @@ try {
   await dossier.getByRole('button', { name: 'Attach run or diagnostic' }).click();
   const picker = page.getByRole('dialog', { name: 'Attach a run or diagnostic' });
   await picker.getByRole('combobox', { name: 'Run' }).fill('eval');
-  await picker.getByRole('option', { name: 'eval_v2' }).click();
+  await page.getByRole('option', { name: 'eval_v2' }).click();
   await picker.getByRole('button', { name: 'Attach run' }).click();
   await expect(picker).toBeHidden();
   await expect(evidence).toHaveCount(1);
@@ -340,7 +341,10 @@ try {
   );
   checks.push('At phone width the filters fold into a popover and the dossier has a Back button');
 
-  assert.deepEqual(errors, []);
+  // The refused notes save is the only failed request.
+  assert.deepEqual(errors, [
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+  ]);
   console.log(JSON.stringify({ checks }, null, 2));
 } finally {
   await browser?.close();

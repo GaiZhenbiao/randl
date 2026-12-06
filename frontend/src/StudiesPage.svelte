@@ -1929,6 +1929,8 @@
     max-width: 100%;
   }
   .studies-section-head :global(.studies-metric-switch .bx--content-switcher-btn) {
+    flex: 0 1 auto;
+    width: auto;
     max-width: 14rem;
     overflow: hidden;
     text-overflow: ellipsis;
