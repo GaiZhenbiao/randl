@@ -372,6 +372,9 @@ try {
   // Narrow windows: the reader takes the page; phones open the filters from an icon.
   await controls.getByLabel('Validity').selectOption({ value: 'current' });
   await page.setViewportSize({ width: 900, height: 900 });
+  // Below 1056 px the three filters open from an icon so the header keeps one row.
+  await expect(controls.getByRole('button', { name: 'Filter claims' })).toBeVisible();
+  await expect(controls.getByLabel('Validity')).toHaveCount(0);
   await rows.first().click();
   await expect(page.locator('.knowledge-list')).toBeHidden();
   await page.getByRole('button', { name: 'Close claim' }).click();
@@ -425,17 +428,24 @@ try {
   assert.ok((await call('project_areas_get', { id: project })).areas.includes('Model'));
   await page.getByRole('button', { name: 'Remove “Safety”' }).click();
   await expect(list.getByRole('listitem')).toHaveCount(areas.length);
+  // Reorder by dragging a row's handle onto another row.
+  await list
+    .locator(`[data-area="${areas[3]}"] .areas-handle`)
+    .dragTo(list.locator('[data-area="Optimizer"]'));
+  await expect
+    .poll(async () => (await call('project_areas_get', { id: project })).areas)
+    .toEqual([areas[3], 'Optimizer', 'Model', 'Rewards']);
   // Knowledge follows: the renamed area's group and the new order.
   await page.goto(url());
   await expect(page.locator('.knowledge-group-name')).toHaveText([
+    areas[3],
     'Optimizer',
     'Model',
     'Rewards',
-    areas[3],
     'Unassigned',
   ]);
   checks.push(
-    'Project settings add, rename (everywhere), reorder by keyboard and remove unused areas; in-use areas are refused',
+    'Project settings add, rename (everywhere), reorder by keyboard and by drag, and remove unused areas; in-use areas are refused',
   );
 
   assert.deepEqual(errors, []);

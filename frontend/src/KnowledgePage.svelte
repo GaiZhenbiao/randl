@@ -272,6 +272,8 @@
   let rows = $derived(
     groups.filter((group) => !collapsed.has(group.area)).flatMap((group) => group.claims),
   );
+  // The row Tab reaches: the open claim when it is listed, else the first row.
+  let tabStop = $derived(rows.some((claim) => claim.id === open) ? open : rows[0]?.id);
   let current = $derived(open ? (claimById.get(open) ?? null) : null);
 
   // Selection for bulk actions.
@@ -342,6 +344,15 @@
     event.preventDefault();
   }
   let filtersAnchor = $state<HTMLElement | null>(null);
+  // Below Carbon's large breakpoint the three filters no longer fit the header beside the page
+  // name and actions, so they open from an icon as on phones.
+  const compactQuery = matchMedia('(max-width: 1055px)');
+  let compact = $state(compactQuery.matches);
+  onMount(() => {
+    const change = () => (compact = compactQuery.matches);
+    compactQuery.addEventListener('change', change);
+    return () => compactQuery.removeEventListener('change', change);
+  });
   function pageKey(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
@@ -908,7 +919,7 @@
   bind:search
   searchLabel={$t('knowledge.search')}
 >
-  {#if narrow}<Button
+  {#if narrow || compact}<Button
       kind="ghost"
       size="small"
       icon={Filter}
@@ -918,7 +929,7 @@
       aria-expanded={!!filtersAnchor}
       on:click={(event) =>
         (filtersAnchor = filtersAnchor ? null : (event.currentTarget as HTMLElement))}
-    />{:else}{@render filterSelects(true)}{/if}
+    />{:else}<span class="knowledge-filters">{@render filterSelects(true)}</span>{/if}
   <span class="page-rail-end"
     >{#if narrow}<Button
         size="small"
@@ -1031,7 +1042,7 @@
                   {#if !closed}{#each group.claims as claim (claim.id)}{@const recipe =
                         claim.recipe_run ? runById.get(claim.recipe_run) : undefined}<tr
                         data-claim={claim.id}
-                        tabindex={claim.id === (open || rows[0]?.id) ? 0 : -1}
+                        tabindex={claim.id === tabStop ? 0 : -1}
                         aria-selected={claim.id === open}
                         class:checked={checked.has(claim.id)}
                         class:ruled-out={claim.status === 'ruled_out'}
@@ -1383,6 +1394,21 @@
     padding: 0 16px;
     border-bottom: 1px solid var(--cds-ui-03);
     font-size: 14px;
+  }
+  /* Inline filters shrink with an ellipsis rather than spilling under each other's chevrons. */
+  .knowledge-filters {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .knowledge-filters :global(.bx--select-input__wrapper) {
+    min-width: 0;
+  }
+  .knowledge-filters :global(.bx--select-input) {
+    width: 100%;
+    min-width: 5rem;
   }
   /* Carbon's batch actions: the bar turns into the actions while claims are checked. */
   .knowledge-list-bar.active {
