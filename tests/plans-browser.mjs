@@ -6,9 +6,9 @@ import Database from 'better-sqlite3';
 import { expect as baseExpect } from '@playwright/test';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
-// The Plans page with synthetic hosts, runs and plans: the recipe and its history, the queue
-// of every host, and the GPU occupancy timeline (a `gpu-occupancy` panel) that scrolls and zooms
-// through time and opens the run or plan behind a bar.
+// The Plans page with synthetic hosts, runs, plans and studies: the recipe and its history, the
+// queue of every host, the GPU occupancy timeline (a `gpu-occupancy` panel) that scrolls and
+// zooms through time and opens the run or plan behind a bar, and each plan's study.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-plans-browser-'));
 let server, browser;
@@ -386,47 +386,132 @@ try {
   await expect(history).toHaveCount(0);
   checks.push('The queue reorders and shows claims and plans that fit nowhere; history opens');
 
-  // Ideas: the backlog by priority with what each waits on; promoting one opens the plan
-  // editor, and saving puts the plan in the queue linked to the idea.
-  await call('idea_save', {
+  // Studies: a plan names the study it is an arm of, as a chip that opens the study; the
+  // header rail counts the backlog studies ready to queue.
+  await call('study_save', {
+    project: 'test/plans',
+    id: 'act',
+    title: 'Active study',
+    status: 'active',
+    by: 'test',
+  });
+  await call('study_save', {
     project: 'test/plans',
     id: 'wide',
     title: 'Wider floor',
     hypothesis: 'A wider floor helps.',
+    baseline: done,
     priority: 'high',
-    waits_on: [{ kind: 'run', id: live }],
+    draft: {
+      name: 'wide_v9',
+      change: 'Widen the floor',
+      rule: 'Stop if the audit falls below p1.',
+      resources: { gpus: 2, hosts: ['hostA'] },
+      estimated_hours: 4,
+      config_yaml: 'train:\n  budget: 800\n',
+    },
+    by: 'test',
   });
+  // Waits on a running run, so it is not ready.
+  await call('study_save', {
+    project: 'test/plans',
+    id: 'blocked',
+    title: 'Blocked study',
+    waits_on: [{ kind: 'run', id: live }],
+    by: 'test',
+  });
+  await call('plan_save', { project: 'test/plans', id: 'q4', study: 'act' });
   await page.reload();
-  const ideas = page.locator('.plan-ideas');
-  const ideaRow = ideas.locator('#idea-wide');
-  await expect(ideaRow.locator('.idea-priority')).toHaveText('High');
-  await expect(ideaRow.locator('.idea-link')).toContainText('p2_live');
-  await expect(ideaRow.locator('.idea-link.met')).toHaveCount(0);
-  await ideas.getByRole('button', { name: 'New idea' }).click();
-  const ideaEditor = page.getByRole('dialog', { name: 'New idea' });
-  await ideaEditor.getByLabel('Title').fill('Cold start');
-  await ideaEditor.getByRole('button', { name: 'Save idea' }).click();
-  await expect(ideas.locator('#idea-cold-start')).toBeVisible();
-  await expect(ideas.locator('.idea-row').first()).toHaveAttribute('id', 'idea-wide');
-  await ideaRow.getByRole('button', { name: 'Promote', exact: true }).click();
-  const promote = page.getByRole('dialog', { name: 'Promote idea to a plan' });
-  await expect(promote).toContainText('Wider floor');
-  await promote.getByLabel('GPUs', { exact: true }).fill('2');
-  await promote.getByRole('checkbox', { name: 'hostA' }).check({ force: true });
-  await promote.getByRole('button', { name: 'Promote to plan' }).click();
-  await expect(promote).toHaveCount(0);
-  await expect(queue.locator('#plan-wide')).toBeVisible();
-  await expect(ideas.locator('#idea-wide')).toHaveCount(0);
-  await ideas.getByRole('button', { name: /^Promoted/ }).click();
-  await expect(ideas.locator('#idea-wide')).toContainText('Plan wide');
-  const made = (await call('plans_list', { project: 'test/plans' })).plans.find(
-    (plan) => plan.id === 'wide',
+  const backlog = page.locator('.page-rail-controls').getByRole('link', { name: /Backlog ready/ });
+  await expect(backlog).toContainText('1');
+  await expect(backlog).toHaveAttribute('href', '/test/plans/studies?status=backlog');
+  const chip = queue.locator('#plan-q4 .study-chip');
+  await expect(chip).toHaveText('Active study');
+  await queue.locator('#plan-q4').getByRole('button', { name: 'q4_next' }).click();
+  await expect(queue.locator('#plan-details-q4 .study-chip')).toHaveText('Active study');
+  await chip.click();
+  await expect(page).toHaveURL(/\/test\/plans\/studies\?study=act$/);
+  await page.goto(`${origin}/test/plans/plans`);
+  await backlog.click();
+  await expect(page).toHaveURL(/\/test\/plans\/studies\?status=backlog$/);
+  await page.goto(`${origin}/test/plans/plans`);
+  checks.push('Plans show their study as a chip; the rail counts ready backlog studies');
+
+  // The study picker: giving the claimed plan a study sends the study alone, so its claim,
+  // allocation and status stay as they are.
+  const claimedBefore = (await call('plans_list', { project: 'test/plans' })).plans.find(
+    (plan) => plan.id === 'q5',
+  );
+  await queue.locator('#plan-q5').getByRole('button', { name: 'Edit plan' }).click();
+  const studyEditor = page.getByRole('dialog', { name: 'Edit plan' });
+  await studyEditor.getByRole('combobox', { name: 'Study' }).fill('Wider');
+  await studyEditor.getByRole('option', { name: /Wider floor/ }).click();
+  const request = page.waitForRequest((item) => item.url().endsWith('/api/tools/plan_save'));
+  await studyEditor.getByRole('button', { name: 'Save plan' }).click();
+  assert.deepEqual((await request).postDataJSON(), {
+    project: 'test/plans',
+    id: 'q5',
+    study: 'wide',
+  });
+  await expect(studyEditor).toBeHidden();
+  const claimedAfter = (await call('plans_list', { project: 'test/plans' })).plans.find(
+    (plan) => plan.id === 'q5',
+  );
+  assert.equal(claimedAfter.study, 'wide');
+  for (const key of ['status', 'claim', 'allocation', 'events', 'run'])
+    assert.deepEqual(claimedAfter[key], claimedBefore[key], key);
+  await expect(queue.locator('#plan-q5 .study-chip')).toHaveText('Wider floor');
+  checks.push('The study picker changes only the study of a claimed plan');
+
+  // ?queue=<study> opens the editor on a new plan from the study's draft, its baseline and
+  // hypothesis, and leaves the URL.
+  await page.goto(`${origin}/test/plans/plans?queue=wide`);
+  const fromStudy = page.getByRole('dialog', { name: 'Plan a run' });
+  await expect(fromStudy).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/test/plans/plans`);
+  await expect(fromStudy.getByLabel('Run name')).toHaveValue('wide_v9');
+  await expect(fromStudy.getByLabel('GPUs', { exact: true })).toHaveValue('2');
+  await expect(fromStudy.getByRole('checkbox', { name: 'hostA' })).toBeChecked();
+  await expect(fromStudy.getByLabel('Estimated hours')).toHaveValue('4');
+  await expect(fromStudy.getByLabel('What it changes')).toHaveValue('Widen the floor');
+  await expect(fromStudy.getByLabel('Hypothesis')).toHaveValue('A wider floor helps.');
+  await expect(fromStudy.getByLabel('Stop or decision rule')).toHaveValue(
+    'Stop if the audit falls below p1.',
+  );
+  await expect(fromStudy.getByLabel('Config file (exact text)')).toHaveValue(
+    'train:\n  budget: 800\n',
+  );
+  await expect(fromStudy.getByRole('combobox', { name: 'Study' })).toHaveValue('Wider floor');
+  await expect(fromStudy.getByRole('combobox', { name: 'Baseline' })).toHaveValue('p1_done');
+  await fromStudy.getByRole('button', { name: 'Save plan' }).click();
+  await expect(fromStudy).toHaveCount(0);
+  await expect(queue.locator('#plan-wide_v9 .study-chip')).toHaveText('Wider floor');
+  const queuedFromStudy = (await call('plans_list', { project: 'test/plans' })).plans.find(
+    (plan) => plan.id === 'wide_v9',
   );
   assert.deepEqual(
-    [made.idea, made.hypothesis, made.resources],
-    ['wide', 'A wider floor helps.', { gpus: 2, hosts: ['hostA'] }],
+    [
+      queuedFromStudy.study,
+      queuedFromStudy.baseline,
+      queuedFromStudy.hypothesis,
+      queuedFromStudy.change,
+      queuedFromStudy.resources,
+      queuedFromStudy.estimated_hours,
+      queuedFromStudy.config_yaml,
+      queuedFromStudy.status,
+    ],
+    [
+      'wide',
+      done,
+      'A wider floor helps.',
+      'Widen the floor',
+      { gpus: 2, hosts: ['hostA'] },
+      4,
+      'train:\n  budget: 800\n',
+      'planned',
+    ],
   );
-  checks.push('Ideas list by priority; promoting one makes a plan asking for its GPUs');
+  checks.push('?queue= opens a new plan from the study and its draft');
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks }, null, 2));

@@ -7936,15 +7936,6 @@ col.queue-col-state {
 col.queue-col-actions {
   width: 120px;
 }
-col.idea-col-priority {
-  width: 96px;
-}
-col.idea-col-waits {
-  width: 34%;
-}
-col.idea-col-actions {
-  width: 200px;
-}
 .queue-table th {
   overflow: hidden;
   padding: 8px 12px;
@@ -7998,8 +7989,7 @@ td.queue-col-pos .plan-position {
 .queue-progress .bx--progress-bar__track {
   min-width: 0;
 }
-.queue-purpose,
-.idea-summary {
+.queue-purpose {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;
@@ -8047,8 +8037,7 @@ td.queue-col-when > span:first-child {
 td.queue-col-state .bx--tag {
   margin: 0;
 }
-td.queue-col-actions,
-td.idea-col-actions {
+td.queue-col-actions {
   padding: 4px 8px;
   text-align: right;
   white-space: nowrap;
@@ -8107,83 +8096,7 @@ td.idea-col-actions {
   margin-top: 12px;
   font-size: 12px;
 }
-/* Ideas: the backlog, by priority, with what each waits on and whether it is in. */
-.plan-ideas .plans-heading {
-  flex-wrap: wrap;
-}
-.plan-ideas .plans-heading > h2 {
-  margin-bottom: 0;
-}
-.plan-ideas .plans-heading > .bx--btn {
-  margin-left: auto;
-}
-.plan-ideas > .queue-table {
-  border: 1px solid var(--cds-ui-03);
-  background: var(--cds-ui-01);
-}
-.idea-priority {
-  display: inline-block;
-  padding: 0 8px;
-  border: 1px solid var(--cds-ui-04);
-  border-radius: 10px;
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.idea-priority.priority-high {
-  border-color: #da1e28;
-  background: color-mix(in srgb, #da1e28 14%, transparent);
-}
-.idea-priority.priority-medium {
-  border-color: #ff832b;
-  background: color-mix(in srgb, #ff832b 14%, transparent);
-}
-.idea-links {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.idea-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  font-size: 13px;
-}
-.idea-link-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.idea-link-state {
-  flex: none;
-  font-size: 12px;
-  color: var(--cds-text-02);
-}
-.idea-link-icon {
-  flex: none;
-  fill: var(--cds-text-02);
-}
-.idea-link.met .idea-link-icon {
-  fill: var(--cds-support-02);
-}
-.idea-link-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.idea-link-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.idea-link-list li > .idea-link {
-  flex: 1;
-}
-/* Plan and idea editors: grouped sections on a 12-column grid, labels above inputs. */
+/* The plan editor: grouped sections on a 12-column grid, labels above inputs. */
 .plan-form {
   display: flex;
   flex-direction: column;
@@ -8356,12 +8269,6 @@ td.idea-col-actions {
   line-height: 16px;
   color: var(--cds-text-error);
 }
-.plan-form-note {
-  padding: 8px 12px;
-  border-left: 3px solid var(--cds-interactive-04);
-  font-size: 14px;
-  background: var(--cds-ui-02);
-}
 .plan-form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -8369,7 +8276,7 @@ td.idea-col-actions {
   padding-top: 12px;
   border-top: 1px solid var(--cds-ui-03);
 }
-/* Phones: each queue or idea row stacks its cells; the editor goes to one column. */
+/* Phones: each queue row stacks its cells; the editor goes to one column. */
 @media (max-width: 800px) {
   .queue-table,
   .queue-table > tbody,
@@ -8381,8 +8288,7 @@ td.idea-col-actions {
   .queue-table > thead {
     display: none;
   }
-  .queue-table > tbody > tr.queue-row,
-  .queue-table > tbody > tr.idea-row {
+  .queue-table > tbody > tr.queue-row {
     display: grid;
     grid-template-columns: 28px minmax(0, 1fr) auto;
     grid-template-areas:
@@ -8406,18 +8312,15 @@ td.idea-col-actions {
     background: color-mix(in srgb, var(--cds-interactive-04) 6%, transparent);
     box-shadow: inset 3px 0 0 var(--cds-interactive-04);
   }
-  .queue-table > tbody > tr > td.queue-col-pos,
-  .queue-table > tbody > tr > td.idea-col-priority {
+  .queue-table > tbody > tr > td.queue-col-pos {
     grid-area: pos;
     padding: 0;
     box-shadow: none;
   }
-  td.queue-col-run,
-  td.idea-col-idea {
+  td.queue-col-run {
     grid-area: run;
   }
-  td.queue-col-purpose,
-  td.idea-col-waits {
+  td.queue-col-purpose {
     grid-area: purpose;
   }
   td.queue-col-gpus {
@@ -8436,19 +8339,11 @@ td.idea-col-actions {
   td.queue-col-state {
     grid-area: state;
   }
-  .queue-table > tbody > tr > td.queue-col-actions,
-  .queue-table > tbody > tr > td.idea-col-actions {
+  .queue-table > tbody > tr > td.queue-col-actions {
     grid-area: actions;
     margin-left: -8px;
     padding: 0;
     text-align: left;
-  }
-  .queue-table > tbody > tr.idea-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'run pos'
-      'purpose purpose'
-      'actions actions';
   }
   .queue-table > tbody > tr.queue-details-row {
     padding: 0 12px 12px 48px;
