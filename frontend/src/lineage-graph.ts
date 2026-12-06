@@ -65,7 +65,13 @@ export type LineageSettings = {
   ignoreKeys: string[];
   window: number;
 };
-export type Source = { document: string; lines?: [number, number]; quote?: string };
+export type Source = {
+  document: string;
+  /** The heading path in the document. */
+  section?: string;
+  lines?: [number, number];
+  quote?: string;
+};
 export type EvidenceFile = {
   name: string;
   path?: string;
@@ -106,7 +112,9 @@ export type Plan = {
   resume_run?: string | null;
   /** The host agent that took it from the queue, while its run has not appeared. */
   claim?: { by: string; host: string; at: number } | null;
-  /** The idea it was promoted from. */
+  /** The study it belongs to. */
+  study?: string | null;
+  /** The idea it was promoted from (removed with the Ideas backlog). */
   idea?: string | null;
   /** The GPUs it asks for. */
   resources?: GpuRequest | null;
@@ -722,6 +730,105 @@ export type Idea = {
   plan: string | null;
   draft: Record<string, Json> | null;
   source: Source | null;
+  created: number;
+  updated: number;
+  by: string;
+};
+
+/** What a study waits on; `met` and `state` come from study_get (live completion status). */
+export type StudyLink = { kind: 'run' | 'plan' | 'study' | 'claim'; id: string };
+export type StudyStatus = 'backlog' | 'active' | 'parked' | 'concluded';
+export type StudyOutcome = 'adopted' | 'ruled_out' | 'inconclusive';
+export type StudyPriority = 'high' | 'medium' | 'low';
+/** A multi-arm investigation (docs/guides/ledger.md, tmp/studies-design.md). */
+export type Study = {
+  id: string;
+  title: string;
+  /** '' (unassigned) or one of the project's areas. */
+  area: string;
+  status: StudyStatus;
+  /** Set while concluded. */
+  outcome: StudyOutcome | null;
+  /** The decision summary (Markdown). */
+  decision: string;
+  priority: StudyPriority;
+  hypothesis: string;
+  /** Living Markdown notes. */
+  notes: string;
+  /** The full ID of the run its arms are compared with. */
+  baseline: string | null;
+  /** Up to four pinned metric keys; empty means the project's primary metric. */
+  metrics: string[];
+  waits_on: StudyLink[];
+  /** Runs and diagnostics attached by hand (full run IDs). */
+  runs: { run: string; note?: string }[];
+  /** Plan fields kept for the next plan queued from it. */
+  draft: Record<string, Json> | null;
+  source: Source | null;
+  version: number;
+  created: number;
+  updated: number;
+  by: string;
+};
+/** A study as studies_list returns it, with its live activity. */
+export type StudySummary = Study & {
+  activity: { running: number; queued: number; arms: number; finished: number };
+  /** Every waits_on item is met. */
+  ready: boolean;
+  /** Active, with arms, none running or queued. */
+  needs_verdict: boolean;
+  baseline_name: string | null;
+  metrics_effective: string[];
+};
+/** One run of a study, as study_get returns it. */
+export type StudyArm = {
+  id: string;
+  display_name: string;
+  state: string;
+  job_type: string;
+  role: 'baseline' | 'arm' | 'evidence';
+  via: ('lineage' | 'plan' | 'attached')[];
+  plan: string | null;
+  verdict: string | null;
+  progress: number | null;
+  budget: number | null;
+  values: Record<string, number | null>;
+  deltas: Record<string, number | null>;
+  changes: { count: number; keys: string[] };
+  note?: string;
+};
+export type StudyDetail = {
+  study: Study;
+  versions: { version: number; by: string; time: number }[];
+  arms: StudyArm[];
+  plans: Plan[];
+  waits_on: (StudyLink & { label: string; state: string; met: boolean })[];
+  claims: { id: string; title: string; status: ClaimStatus; validity: ClaimValidity }[];
+  metrics: string[];
+};
+export type ClaimStatus = 'established' | 'ruled_out';
+export type ClaimValidity = 'current' | 'superseded' | 'historical';
+/** A distilled, evergreen claim of the project's Knowledge. */
+export type Claim = {
+  id: string;
+  area: string;
+  title: string;
+  body: string;
+  status: ClaimStatus;
+  validity: ClaimValidity;
+  superseded_by: string | null;
+  /** Claims this one supersedes (derived from their superseded_by). */
+  supersedes: string[];
+  /** The study it was distilled from. */
+  study_id: string | null;
+  /** The recipe run active when it was verified. */
+  recipe_run: string | null;
+  citations: { run: string; update?: number; note?: string }[];
+  source: Source | null;
+  /** The free-text topic it had before areas (read only). */
+  legacy_topic: string;
+  created_by: string;
+  version: number;
   created: number;
   updated: number;
   by: string;
