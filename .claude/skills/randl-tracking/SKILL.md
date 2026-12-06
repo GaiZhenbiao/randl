@@ -173,7 +173,7 @@ with new ones with `randl runs rename-metrics --id RUN --rename old=new --by me`
 
 - [ ] `randl status` answers, against the server the user named (never guess a production one).
 - [ ] Each change carries `--by`.
-- [ ] Arms of a study log `lineage.study`, carry out one of its plans, or are attached.
+- [ ] Arms of a study log `lineage.study`, are bound to one of its plans, or are attached.
 - [ ] A concluded study has its outcome and decision, and its claims cite runs.
 - [ ] Verified by reading back (`randl studies get`, `randl knowledge get`,
       `randl journal list --run RUN`, `randl runs show --id RUN`).

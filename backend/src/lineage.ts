@@ -88,7 +88,7 @@ export type LineageNode = {
   recent: number | null;
   /** The planned run this run carries out (`lineage.plan`). */
   plan: string | null;
-  /** The study it belongs to: `lineage.study` as logged, else that of the plan it carries out. */
+  /** The study it belongs to: `lineage.study` as logged, else its logged plan's, else that of any plan bound to it. */
   study: string | null;
   /** The runs this one examines (`lineage.examines`), as evaluations and diagnostics do. */
   examines: string[];

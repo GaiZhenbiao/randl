@@ -43,11 +43,11 @@ randl select --view ID [--visible run1,run2 | --visible-file PATH] [--solo run1,
 randl plugins list|install|update|enable|disable|remove [--source PATH_OR_GITHUB_URL] [--id ID]
 randl artifacts list|show|log|download|alias [--id ID] [--path PATH] [--name NAME] [--project entity/project] [--type dataset] [--alias latest] [--output DIR]
 randl areas get|set --project entity/project [--areas 'A,B,C'] [--rename old=new] [--by NAME] [--dry-run]
-  The project's areas, which studies and claims are filed under; --rename renames one everywhere.
+  The project's areas, which studies and claims are filed under; --rename renames one everywhere. An area name holding , or = needs randl tool project_areas_update --json.
 randl studies list|get|save|attach|detach|delete --project entity/project [--id ID] [--status backlog|active|parked|concluded] [--area A] [--run RUN] [--title T] [--priority high|medium|low] [--outcome adopted|ruled_out|inconclusive] [--baseline RUN] [--metrics a,b] [--runs r1,r2] [--note TEXT] [--notes TEXT | --notes-file PATH|-] [--json '{"hypothesis":"…","waits_on":[{"kind":"run","id":"…"}]}'] [--version N] [--by NAME] [--dry-run]
   attach and detach add or remove --runs (full run IDs) with an optional --note; list --run lists the studies a run belongs to.
 randl knowledge list|get|save|supersede|delete --project entity/project [--id ID] [--new-id ID] [--validity current|superseded|historical|all] [--area A] [--status established|ruled_out] [--run RUN] [--study ID] [--title T] [--body TEXT | --body-file PATH|-] [--cite RUN[@UPDATE],…] [--superseded-by ID] [--recipe-run RUN] [--json '{…}'] [--version N] [--by NAME] [--dry-run]
-  Claims: what was established or ruled out. supersede replaces --id with --new-id (created from --title and --body unless it exists).
+  Claims: what was established or ruled out. list shows every validity unless --validity names one (all is the default). supersede replaces --id (at --version, when given) with --new-id (created from --title and --body unless it exists).
 randl recipe get|set --project entity/project [--run RUN --reason TEXT [--since DATE]] [--by NAME]
 randl plans list|save|delete --project entity/project [--id ID] [--name NAME] [--json '{"resources":{"gpus":2,"min_memory_gb":48},"queue":1,"resume_run":"…","study":"ID"}'] [--config-yaml-file PATH|-] [--by NAME]
 randl plans derive --project entity/project [--id ID] [--config-yaml-file PATH|-] [--json '{"baseline":"RUN","resources":{"gpus":2}}']

@@ -40,7 +40,7 @@ run.config.update({"lineage": {
 | `extends`    | object[]           | Config bases, each `{kind, reference}`. Entries of kind `run` draw a weaker config-base link.                                                                                                        |
 | `recipe`     | string             | The recipe name the run follows.                                                                                                                                                                     |
 | `plan`       | string             | The ID of the [plan](../guides/planning.md) this run carries out. Binds the run to the plan.                                                                                                         |
-| `study`      | string             | The ID of the [study](../guides/ledger.md#studies) this run is an arm of. A run that carries out a plan also belongs to the plan's study.                                                            |
+| `study`      | string             | The ID of the [study](../guides/ledger.md#studies) this run is an arm of. A run bound to a plan also belongs to that plan's study.                                                                   |
 | `examines`   | string[]           | For evaluation and diagnostic runs: the full IDs of the runs they examine. Those runs list them as evidence.                                                                                         |
 | `compute`    | object             | Where the run trains; see below.                                                                                                                                                                     |
 

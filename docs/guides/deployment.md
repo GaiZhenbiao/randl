@@ -200,7 +200,10 @@ guessing.
 1. Stop the server.
 2. Check out and build the previous version (or restore the previous dashboard copy).
 3. If the newer version converted stored data, restore the backup taken before the upgrade;
-   added tables and columns alone do not stop an older build from running.
+   added tables and columns alone do not stop an older build from running. The move of the
+   ledger to studies and claims is such a conversion
+   ([ledger migration](../contributing/storage.md#rolling-back)): an older build run on the
+   converted database cannot see the studies and claims, and drops plans' studies.
 4. Start the server and verify as above.
 
 Changes made between the upgrade and the restore are lost with the restore; export anything you

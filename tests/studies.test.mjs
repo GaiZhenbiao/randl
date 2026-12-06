@@ -66,10 +66,10 @@ test('ideas and findings become studies and claims at startup, once and losing n
   await server.db.call('upsert', { entity: 'e', project: 'p', name: 'seed', state: 'finished' });
   await server.app.close();
   // The ledger as the release before studies kept it: findings with topics, finding versions,
-  // ideas, and a plan promoted from an idea.
+  // ideas, and plans naming ideas, as that release's plan_save wrote them.
   const raw = new Database(join(directory, 'randl.sqlite3'));
   raw.exec(`
-    DROP TABLE claims; DROP TABLE claim_versions;
+    DROP TABLE claims; DROP TABLE claim_versions; DROP TABLE studies; DROP TABLE study_versions;
     CREATE TABLE findings(project TEXT NOT NULL,id TEXT NOT NULL,topic TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,citations TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,deleted REAL,PRIMARY KEY(project,id));
     CREATE TABLE finding_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
     CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
@@ -107,6 +107,13 @@ test('ideas and findings become studies and claims at startup, once and losing n
     11,
     'bob',
   );
+  // An id reused after a delete: the version before its creation was the earlier claim's.
+  finding.run('e/p', 'reused', '', 'Reused', 'Text', 'finding', '[]', 'null', 2, 50, 60, 'dan');
+  const findingVersion = raw.prepare(
+    'INSERT INTO finding_versions(project,id,version,record,by,time) VALUES(?,?,?,?,?,?)',
+  );
+  findingVersion.run('e/p', 'reused', 1, '{}', 'old', 5);
+  findingVersion.run('e/p', 'reused', 2, '{}', 'eve', 50);
   const oldVersion = {
     project: 'e/p',
     id: 'width',
@@ -168,6 +175,32 @@ test('ideas and findings become studies and claims at startup, once and losing n
       5,
       '',
     );
+  // Every key that release's plan_save wrote, the idea between binding and claim.
+  raw
+    .prepare('INSERT INTO planned_runs(project,id,record,created,updated,by) VALUES(?,?,?,?,?,?)')
+    .run(
+      'e/p',
+      'v2',
+      JSON.stringify({
+        name: 'v2',
+        hypothesis: 'h',
+        change: 'c',
+        baseline: null,
+        rule: 'r',
+        queue: 2,
+        after: null,
+        status: 'cancelled',
+        source: null,
+        estimated_hours: 3,
+        config_yaml: 'a: 1\n',
+        resources: { gpus: 1, same_host: true },
+        idea: 'open1',
+        events: [{ at: 6, status: 'cancelled', by: 'me' }],
+      }),
+      6,
+      6,
+      'me',
+    );
   raw.close();
 
   let { server: reopened, call } = await open(t, directory);
@@ -228,7 +261,10 @@ test('ideas and findings become studies and claims at startup, once and losing n
     (item) => item.id === 'v1',
   );
   assert.deepEqual([plan.study, 'idea' in plan], ['prom', false]);
-  // Findings became claims: topics kept as legacy topics, authors as created_by.
+  // A plan moved over is stored as plan_save stores it: saving it unchanged changes nothing.
+  assert.equal((await call('plan_save', { project: 'e/p', id: 'v2' })).status, 'unchanged');
+  // Findings became claims: topics kept as legacy topics, the first author (who wrote the
+  // earliest version) as created_by, else the last.
   const { claims } = await call('knowledge_list', { project: 'e/p' });
   assert.deepEqual(
     claims.map((claim) => [
@@ -240,7 +276,8 @@ test('ideas and findings become studies and claims at startup, once and losing n
       claim.validity,
     ]),
     [
-      ['width', 'established', '', 'Model/width', 'curator', 'current'],
+      ['reused', 'established', '', '', 'eve', 'current'],
+      ['width', 'established', '', 'Model/width', 'alice', 'current'],
       ['lr', 'ruled_out', '', 'Optimizer', 'bob', 'current'],
     ],
   );
@@ -283,29 +320,119 @@ test('ideas and findings become studies and claims at startup, once and losing n
   await call('studies_list', { project: 'e/p' });
   assert.deepEqual(dump(), before);
   check.close();
+  // A finding kept fewer versions than its number (lr is at 1 with none kept, width at 2 with
+  // one): the next version passes both, so the number read before an edit is stale after it.
+  for (const [id, version] of [
+    ['lr', 1],
+    ['width', 2],
+  ]) {
+    const saved = await call('claim_save', { project: 'e/p', id, body: 'Edited', version });
+    assert.equal(saved.claim.version, version + 1, id);
+    assert.equal(
+      (await call('claim_save', { project: 'e/p', id, body: 'Again', version }, 409)).code,
+      'CLAIM_CONFLICT',
+      id,
+    );
+  }
 });
 
-test('an idea whose id another study holds stops the move instead of being lost', async (t) => {
+test('tables an earlier release recreated after the move stop startup while they hold rows', async (t) => {
   const { directory, server, call } = await fixture(t);
-  await call('study_save', { project: 'e/p', id: 'dup', title: 'A study made since' });
+  await call('study_save', { project: 'e/p', id: 's1', title: 'A study' });
+  await call('claim_save', { project: 'e/p', id: 'c1', title: 'A claim', body: 'B' });
   await server.app.close();
+  // That release creates its tables at startup and writes findings and ideas into them.
   const raw = new Database(join(directory, 'randl.sqlite3'));
-  raw.exec(
-    'CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id))',
-  );
-  const idea = raw.prepare('INSERT INTO ideas VALUES(?,?,?,?,?,?)');
-  idea.run('e/p', 'dup', JSON.stringify({ title: 'An idea', status: 'open' }), 1, 1, '');
-  idea.run('e/p', 'other', JSON.stringify({ title: 'Other', status: 'open' }), 1, 1, '');
+  raw.exec(`
+    CREATE TABLE findings(project TEXT NOT NULL,id TEXT NOT NULL,topic TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,citations TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,deleted REAL,PRIMARY KEY(project,id));
+    CREATE TABLE finding_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
+    CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
+  `);
+  raw
+    .prepare('INSERT INTO findings VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)')
+    .run('e/p', 'f1', '', 'Logged since', 'B', 'finding', '[]', 'null', 1, 1, 1, 'old');
   raw.close();
-  await assert.rejects(createServer(directory), /e\/p dup already name other studies/);
-  // Nothing moved: both ideas are still there, and no study was added.
-  const check = new Database(join(directory, 'randl.sqlite3'), { readonly: true });
-  t.after(() => check.close());
-  assert.deepEqual(check.prepare('SELECT id FROM ideas ORDER BY id').pluck().all(), [
-    'dup',
-    'other',
-  ]);
-  assert.deepEqual(check.prepare('SELECT id FROM studies').pluck().all(), ['dup']);
+  const tables = () => {
+    const check = new Database(join(directory, 'randl.sqlite3'), { readonly: true });
+    try {
+      return check
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        .pluck()
+        .all();
+    } finally {
+      check.close();
+    }
+  };
+  await assert.rejects(
+    createServer(directory),
+    /The table findings holds 1 rows beside claims.*Restore the snapshot taken before the migration/,
+  );
+  // Nothing was dropped or moved.
+  for (const table of ['findings', 'finding_versions', 'ideas'])
+    assert.ok(tables().includes(table), table);
+  const edit = new Database(join(directory, 'randl.sqlite3'));
+  edit.exec('DELETE FROM findings');
+  edit
+    .prepare('INSERT INTO ideas VALUES(?,?,?,?,?,?)')
+    .run('e/p', 'i1', JSON.stringify({ title: 'Idea since', status: 'open' }), 1, 1, '');
+  edit.close();
+  await assert.rejects(createServer(directory), /The table ideas holds 1 rows beside studies/);
+  const versions = new Database(join(directory, 'randl.sqlite3'));
+  versions.exec(
+    "DELETE FROM ideas; INSERT INTO finding_versions VALUES('e/p','f1',1,'{}','old',1)",
+  );
+  versions.close();
+  await assert.rejects(
+    createServer(directory),
+    /The table finding_versions holds 1 rows beside claim_versions/,
+  );
+  const clear = new Database(join(directory, 'randl.sqlite3'));
+  clear.exec('DELETE FROM finding_versions');
+  clear.close();
+  // Empty, they are only what that release created, and go.
+  const { call: again } = await open(t, directory);
+  for (const table of ['findings', 'finding_versions', 'ideas'])
+    assert.ok(!tables().includes(table), table);
+  assert.deepEqual(
+    (await again('studies_list', { project: 'e/p' })).studies.map((study) => study.id),
+    ['s1'],
+  );
+  assert.deepEqual(
+    (await again('knowledge_list', { project: 'e/p' })).claims.map((claim) => claim.id),
+    ['c1'],
+  );
+});
+
+test('an unreadable idea stops the move and names its project and id', async (t) => {
+  const { directory, server } = await fixture(t);
+  await server.app.close();
+  for (const record of ['{not json', '[1]']) {
+    const raw = new Database(join(directory, 'randl.sqlite3'));
+    raw.exec(`
+      DROP TABLE IF EXISTS studies; DROP TABLE IF EXISTS study_versions; DROP TABLE IF EXISTS ideas;
+      CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
+    `);
+    const idea = raw.prepare('INSERT INTO ideas VALUES(?,?,?,?,?,?)');
+    idea.run('e/p', 'fine', JSON.stringify({ title: 'Fine', status: 'open' }), 1, 1, '');
+    idea.run('e/p', 'broken', record, 1, 1, '');
+    raw.close();
+    await assert.rejects(
+      createServer(directory),
+      /The idea broken of project e\/p has an unreadable record/,
+      record,
+    );
+    // Nothing moved.
+    const check = new Database(join(directory, 'randl.sqlite3'), { readonly: true });
+    assert.deepEqual(check.prepare('SELECT id FROM ideas ORDER BY id').pluck().all(), [
+      'broken',
+      'fine',
+    ]);
+    assert.ok(
+      !check.prepare("SELECT name FROM sqlite_master WHERE name='studies'").get(),
+      'no studies table',
+    );
+    check.close();
+  }
 });
 
 test('a study gathers its runs and compares its arms with its baseline', async (t) => {
@@ -486,8 +613,227 @@ test('a plan names its study without touching its claim, and plan_claim passes i
   assert.equal(timeline.bars.find((bar) => bar.plan === 'waiting').study, 's2');
 });
 
-test('study saves are versioned, refuse stale versions and need an outcome to conclude', async (t) => {
+test('a resumed run stays in the study of the plan it first carried out', async (t) => {
   const { server, call } = await fixture(t);
+  for (const id of ['s1', 's2']) await call('study_save', { project: 'e/p', id, title: id });
+  await call('gpus_save', { project: 'e/p', host: 'h', gpus: [0], memory_gb: 24 });
+  await call('plan_save', { project: 'e/p', id: 'p1', study: 's1' });
+  await run(server, 'r', { config: { lineage: { plan: 'p1' } } });
+  const plan = async (id) =>
+    (await call('plans_list', { project: 'e/p' })).plans.find((item) => item.id === id);
+  assert.deepEqual([(await plan('p1')).status, (await plan('p1')).run], ['done', 'e/p/r']);
+  // A plan resuming the run without a study takes the run's: plan_claim hands it to the agent.
+  const resumed = await call('plan_save', { project: 'e/p', id: 'p2', resume_run: 'r', queue: 1 });
+  assert.equal(resumed.plan.study, 's1');
+  const claimed = await call('plan_claim', { project: 'e/p', host: 'h', free_gpus: [0], by: 'a' });
+  assert.deepEqual([claimed.plan.id, claimed.plan.study], ['p2', 's1']);
+  await call('plan_save', { project: 'e/p', id: 'p2', status: 'cancelled' });
+  // The plan editor sends null for no study, which inherits too; saving null again afterwards
+  // leaves the plan without one, also when saved once more.
+  const p3 = await call('plan_save', {
+    project: 'e/p',
+    id: 'p3',
+    resume_run: 'e/p/r',
+    study: null,
+  });
+  assert.equal(p3.plan.study, 's1');
+  await call('plan_save', { project: 'e/p', id: 'p3', study: null });
+  await call('plan_save', { project: 'e/p', id: 'p3', hypothesis: 'h', study: null });
+  assert.equal((await plan('p3')).study ?? null, null);
+  // A plan whose resume_run changes to a run of a study takes it then.
+  await call('plan_save', { project: 'e/p', id: 'p6', study: null });
+  assert.equal(
+    (await call('plan_save', { project: 'e/p', id: 'p6', resume_run: 'r' })).plan.study,
+    's1',
+  );
+  await call('plan_save', { project: 'e/p', id: 'p6', status: 'cancelled' });
+  // The run resumes under a plan of another study: it belongs to both, each arm showing the
+  // study's own plan, while the lineage graph gives the study of the plan it logs.
+  await call('plan_save', { project: 'e/p', id: 'p4', resume_run: 'r', study: 's2' });
+  await server.db.call('upsert', {
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { lineage: { value: { plan: 'p4' } } },
+    state: 'running',
+  });
+  const [p1, p4] = [await plan('p1'), await plan('p4')];
+  assert.deepEqual([p1.status, p1.run, p4.status, p4.run], ['done', 'e/p/r', 'started', 'e/p/r']);
+  const arms = async (id) =>
+    (await call('study_get', { project: 'e/p', id })).arms.map((arm) => [
+      arm.id,
+      arm.via,
+      arm.plan,
+    ]);
+  assert.deepEqual(await arms('s1'), [['e/p/r', ['plan'], 'p1']]);
+  assert.deepEqual(await arms('s2'), [['e/p/r', ['plan'], 'p4']]);
+  assert.deepEqual(
+    (await call('studies_list', { project: 'e/p', run: 'e/p/r' })).studies
+      .map((study) => study.id)
+      .sort(),
+    ['s1', 's2'],
+  );
+  const node = async () =>
+    (await call('project_lineage', { id: 'e/p' })).nodes.find((item) => item.id === 'e/p/r');
+  assert.equal((await node()).study, 's2');
+  // Logging a plan without a study, it keeps the study of the plan bound to it.
+  await call('plan_save', { project: 'e/p', id: 'p4', study: null });
+  assert.equal((await node()).study, 's1');
+  assert.deepEqual(await arms('s1'), [['e/p/r', ['plan'], 'p1']]);
+  // A logged study comes first.
+  await server.db.call('upsert', {
+    entity: 'e',
+    project: 'p',
+    name: 'r',
+    config: { lineage: { value: { plan: 'p4', study: 's2' } } },
+  });
+  assert.equal((await node()).study, 's2');
+  assert.deepEqual(
+    (await call('plan_save', { project: 'e/p', id: 'p5', resume_run: 'r' })).plan.study,
+    's2',
+  );
+});
+
+test('the lineage graph binds plans as plans_list does, from the runs it read', async (t) => {
+  const { server, call } = await fixture(t);
+  await call('study_save', { project: 'e/p', id: 's1', title: 'S' });
+  await call('plan_save', { project: 'e/p', id: 'named', name: 'by-name', study: 's1' });
+  await call('plan_save', { project: 'e/p', id: 'logged', study: 's1' });
+  // Neither run has been seen by a plans read before the graph is drawn.
+  await run(server, 'by-name', { state: 'running' });
+  await run(server, 'by-plan', { config: { lineage: { plan: 'logged' } } });
+  const graph = await call('project_lineage', { id: 'e/p' });
+  const study = (id) => graph.nodes.find((node) => node.id === id).study;
+  assert.deepEqual(
+    [study('e/p/by-name'), study('e/p/by-plan'), study('e/p/seed')],
+    ['s1', 's1', null],
+  );
+  // The plans were brought up to date as plans_list would, so it finds nothing left to change.
+  const stored = (await call('plans_list', { project: 'e/p' })).plans.map(
+    ({ id, status, run, binding, events, updated }) => ({
+      id,
+      status,
+      run,
+      binding,
+      events,
+      updated,
+    }),
+  );
+  assert.deepEqual(
+    stored.map(({ id, status, run, binding }) => [id, status, run, binding ?? null]),
+    [
+      ['named', 'started', 'e/p/by-name', null],
+      ['logged', 'done', 'e/p/by-plan', 'lineage'],
+    ],
+  );
+  await call('project_lineage', { id: 'e/p' });
+  assert.deepEqual(
+    (await call('plans_list', { project: 'e/p' })).plans.map(
+      ({ id, status, run, binding, events, updated }) => ({
+        id,
+        status,
+        run,
+        binding,
+        events,
+        updated,
+      }),
+    ),
+    stored,
+  );
+});
+
+test('a run attached twice is attached once', async (t) => {
+  const { directory, server, call } = await fixture(t);
+  await run(server, 'other');
+  const saved = await call('study_save', {
+    project: 'e/p',
+    id: 's',
+    runs: [
+      { run: 'e/p/seed', note: 'first' },
+      { run: 'e/p/other' },
+      { run: 'e/p/seed', note: 'again' },
+    ],
+  });
+  assert.deepEqual(saved.study.runs, [{ run: 'e/p/seed', note: 'first' }, { run: 'e/p/other' }]);
+  assert.equal(
+    (await call('study_save', { project: 'e/p', id: 's', runs: saved.study.runs })).status,
+    'unchanged',
+  );
+  // A study stored with a repeat lists the run once, as first attached.
+  const raw = new Database(join(directory, 'randl.sqlite3'));
+  const record = JSON.parse(raw.prepare("SELECT record FROM studies WHERE id='s'").pluck().get());
+  record.runs.push({ run: 'e/p/seed', note: 'stored twice' });
+  raw.prepare("UPDATE studies SET record=? WHERE id='s'").run(JSON.stringify(record));
+  raw.close();
+  const { arms, study } = await call('study_get', { project: 'e/p', id: 's' });
+  assert.deepEqual(
+    arms.map((arm) => [arm.id, arm.via, arm.note]),
+    [
+      ['e/p/seed', ['attached'], 'first'],
+      ['e/p/other', ['attached'], null],
+    ],
+  );
+  assert.equal(study.activity.arms, 2);
+});
+
+test('a claim is never replaced through a chain that leads back to it', async (t) => {
+  const { call } = await fixture(t);
+  for (const id of ['a', 'b', 'c'])
+    await call('claim_save', { project: 'e/p', id, title: id, body: id });
+  await call('claim_save', { project: 'e/p', id: 'a', superseded_by: 'b' });
+  await call('claim_save', { project: 'e/p', id: 'b', superseded_by: 'c' });
+  for (const [id, by] of [
+    ['b', 'a'],
+    ['c', 'a'],
+  ]) {
+    const refused = await call('claim_save', { project: 'e/p', id, superseded_by: by }, 400);
+    assert.equal(refused.code, 'CLAIM_SUPERSEDE_CYCLE', id);
+  }
+  // claim_supersede is refused the same way, and leaves both claims as they were.
+  const before = (await call('claim_get', { project: 'e/p', id: 'c' })).claim;
+  assert.equal(
+    (await call('claim_supersede', { project: 'e/p', id: 'c', new_id: 'a', title: 'A2' }, 400))
+      .code,
+    'CLAIM_SUPERSEDE_CYCLE',
+  );
+  assert.deepEqual((await call('claim_get', { project: 'e/p', id: 'c' })).claim, before);
+  assert.equal((await call('claim_get', { project: 'e/p', id: 'a' })).claim.title, 'a');
+  // Cleared, a superseded claim holds again; another validity stays as it is.
+  const cleared = await call('claim_save', { project: 'e/p', id: 'a', superseded_by: null });
+  assert.deepEqual([cleared.claim.superseded_by, cleared.claim.validity], [null, 'current']);
+  await call('claim_save', { project: 'e/p', id: 'b', validity: 'historical' });
+  const kept = await call('claim_save', { project: 'e/p', id: 'b', superseded_by: null });
+  assert.deepEqual([kept.claim.superseded_by, kept.claim.validity], [null, 'historical']);
+  // A stale version of the replaced claim refuses the whole step; the new claim's recipe run
+  // can be given.
+  assert.equal(
+    (
+      await call(
+        'claim_supersede',
+        { project: 'e/p', id: 'c', new_id: 'd', title: 'D', body: 'D', version: 0 },
+        409,
+      )
+    ).code,
+    'CLAIM_CONFLICT',
+  );
+  assert.equal(
+    (await call('claim_get', { project: 'e/p', id: 'd' }, 404)).code,
+    'LEDGER_NOT_FOUND',
+  );
+  const done = await call('claim_supersede', {
+    project: 'e/p',
+    id: 'c',
+    new_id: 'd',
+    title: 'D',
+    body: 'D',
+    version: before.version,
+    recipe_run: 'e/p/seed',
+  });
+  assert.deepEqual([done.claim.recipe_run, done.superseded.superseded_by], ['e/p/seed', 'd']);
+});
+
+test('study saves are versioned, refuse stale versions and need an outcome to conclude', async (t) => {
+  const { directory, server, call } = await fixture(t);
   const created = await call('study_save', { project: 'e/p', id: 's', title: 'S', by: 'me' });
   assert.deepEqual(
     [created.status, created.study.version, created.study.status],
@@ -541,10 +887,22 @@ test('study saves are versioned, refuse stale versions and need an outcome to co
     'LEDGER_NOT_FOUND',
   );
   assert.equal((await call('study_save', { project: 'e/p', id: 's' })).study.version, 4);
+  // A record numbered past its kept versions: the next version passes both.
+  const raw = new Database(join(directory, 'randl.sqlite3'));
+  raw.prepare("UPDATE studies SET version=9 WHERE id='s'").run();
+  raw.close();
+  assert.equal(
+    (await call('study_save', { project: 'e/p', id: 's', notes: 'n', version: 9 })).study.version,
+    10,
+  );
+  assert.equal(
+    (await call('study_save', { project: 'e/p', id: 's', notes: 'm', version: 9 }, 409)).code,
+    'STUDY_CONFLICT',
+  );
   const audited = (await server.db.call('auditList')).map((entry) => entry.tool);
   assert.deepEqual(
     audited.filter((tool) => tool.startsWith('study_')),
-    ['study_save', 'study_delete', 'study_save', 'study_save', 'study_save'],
+    ['study_save', 'study_save', 'study_delete', 'study_save', 'study_save', 'study_save'],
   );
 });
 
@@ -819,4 +1177,50 @@ test('randl areas, studies and knowledge from the command line', async (t) => {
   );
   await cli('studies', 'delete', '--project', 'e/p', '--id', 's1');
   assert.deepEqual((await cli('studies', 'list', '--project', 'e/p')).studies, []);
+  // An unknown or missing action is refused with the actions there are, and supersede refuses
+  // the flags it has no use for.
+  const fails = async (...args) => {
+    const error = await cli(...args).then(
+      () => assert.fail('expected ' + args.join(' ') + ' to fail'),
+      (failure) => failure,
+    );
+    return error.stderr.trim();
+  };
+  assert.equal(
+    await fails('studies', 'show', '--project', 'e/p'),
+    'Unknown studies action: show; use one of list, get, save, attach, detach, delete',
+  );
+  assert.equal(
+    await fails('knowledge', '--project', 'e/p'),
+    'randl knowledge needs an action; use one of list, get, save, supersede, delete',
+  );
+  assert.match(await fails('areas', 'rename', '--project', 'e/p'), /use one of get, set$/);
+  const supersede = ['knowledge', 'supersede', '--project', 'e/p', '--id', 'c2', '--new-id', 'c3'];
+  assert.equal(
+    await fails(...supersede, '--title', 'T3', '--body', 'B3', '--validity', 'historical'),
+    'knowledge supersede does not take --validity',
+  );
+  // --version is the replaced claim's; --recipe-run reaches the new claim.
+  assert.match(
+    await fails(...supersede, '--title', 'T3', '--body', 'B3', '--version', '7'),
+    /changed since it was read/,
+  );
+  const version = (await cli('knowledge', 'get', '--project', 'e/p', '--id', 'c2')).claim.version;
+  const third = await cli(
+    ...supersede,
+    '--title',
+    'T3',
+    '--body',
+    'B3',
+    '--version',
+    String(version),
+    '--recipe-run',
+    'e/p/seed',
+  );
+  assert.deepEqual([third.claim.recipe_run, third.superseded.validity], ['e/p/seed', 'superseded']);
+  // Without --validity every validity is listed.
+  assert.deepEqual(
+    (await cli('knowledge', 'list', '--project', 'e/p')).claims.map((claim) => claim.id),
+    ['c3', 'c2', 'c1'],
+  );
 });

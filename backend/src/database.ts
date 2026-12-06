@@ -2726,15 +2726,24 @@ export class Store {
     return this.ledger.studyDelete(a.project, a.id);
   }
   /**
-   * The plan a run carries out: the plan it logs as `lineage.plan`, else the plan syncPlans
-   * bound to it (by its id or name). Every run logging a plan's id counts, not only the one
-   * syncPlans keeps.
+   * The plans bound to a run: the plan it logs as `lineage.plan` first, then every plan whose
+   * run syncPlans set to it (by its id or name). A resumed run logs its resume plan while the
+   * plan it first carried out keeps it as its run, so it is bound to both. Every run logging a
+   * plan's id counts, not only the one syncPlans keeps.
    */
-  private planOfRun(plans: Row[]) {
+  private plansOfRun(plans: Row[]) {
     const byId = new Map(plans.map((plan) => [plan.id, plan])),
-      byRun = new Map(plans.filter((plan) => plan.run).map((plan) => [plan.run, plan]));
-    return (run: string, logged: unknown): Row | undefined =>
-      (typeof logged === 'string' ? byId.get(logged) : undefined) ?? byRun.get(run);
+      byRun = new Map<string, Row[]>();
+    for (const plan of plans) if (plan.run) byRun.set(plan.run, [...(byRun.get(plan.run) ?? []), plan]);
+    return (run: string, logged: unknown): Row[] => {
+      const named = typeof logged === 'string' ? byId.get(logged) : undefined;
+      return [...(named ? [named] : []), ...(byRun.get(run) ?? []).filter((plan) => plan !== named)];
+    };
+  }
+  /** A run's study: the one it logs, else its logged plan's, else that of any plan bound to it. */
+  private static studyOfRun(logged: unknown, bound: Row[]): string | null {
+    if (typeof logged === 'string' && logged) return logged;
+    return (bound.find((plan) => typeof plan.study === 'string' && plan.study)?.study as string) ?? null;
   }
   /**
    * What studies_list and study_get read once per call: the project's plans (synced), its runs
@@ -2744,7 +2753,7 @@ export class Store {
   private studyIndex(project: string) {
     const [entity, name] = project.split('/'),
       { plans } = this.syncPlans(project),
-      planOf = this.planOfRun(plans),
+      plansOf = this.plansOfRun(plans),
       columns =
         "id,display_name,name,state,job_type,tags,created,json_extract(config,'$.lineage.value') lineage";
     const entry = (row: Row) => {
@@ -2763,7 +2772,7 @@ export class Store {
         created: row.created as number,
         verdict: verdictOf(JSON.parse(row.tags || '[]'), lineage),
         study: typeof lineage?.study === 'string' && lineage.study ? (lineage.study as string) : null,
-        plan: planOf(row.id, lineage?.plan) ?? null,
+        plans: plansOf(row.id, lineage?.plan),
       };
     };
     const runs = (
@@ -2790,19 +2799,27 @@ export class Store {
    * when an evaluation, diagnostic or calibration attached only by hand, else arm).
    */
   private studyMembers(study: Row, index: ReturnType<Store['studyIndex']>) {
-    const members = new Map<string, { via: string[]; note: string | null }>(),
+    const members = new Map<string, { via: string[]; note: string | null; plan: string | null }>(),
       add = (id: string, via: string, note: string | null = null) => {
-        const member = members.get(id) ?? { via: [], note: null };
-        member.via.push(via);
+        const member = members.get(id) ?? { via: [], note: null, plan: null };
+        if (!member.via.includes(via)) member.via.push(via);
         if (note !== null) member.note = note;
         members.set(id, member);
+        return member;
       };
     for (const run of index.runs) {
       if (run.study === study.id) add(run.id, 'lineage');
-      if (run.plan?.study === study.id) add(run.id, 'plan');
+      // Any plan bound to the run puts it in that plan's study; the arm shows that plan.
+      const plan = run.plans.find((item) => item.study === study.id);
+      if (plan) add(run.id, 'plan').plan = plan.id;
     }
+    // A run attached twice (stored before saves dropped repeats) counts once, as first attached.
+    const attached = new Set<string>();
     for (const item of study.runs as Row[])
-      if (index.run(item.run)) add(item.run, 'attached', item.note ?? null);
+      if (!attached.has(item.run) && index.run(item.run)) {
+        attached.add(item.run);
+        add(item.run, 'attached', item.note ?? null);
+      }
     const evidence = new Set(['evaluation', 'diagnostic', 'calibration']),
       baseline = study.baseline ? index.run(study.baseline) : undefined,
       listed = [...members]
@@ -2821,7 +2838,15 @@ export class Store {
         .sort((x, y) => x.run.created - y.run.created || (x.run.id < y.run.id ? -1 : 1));
     return [
       ...(baseline
-        ? [{ run: baseline, role: 'baseline', via: members.get(baseline.id)?.via ?? [], note: members.get(baseline.id)?.note ?? null }]
+        ? [
+            {
+              run: baseline,
+              role: 'baseline',
+              via: members.get(baseline.id)?.via ?? [],
+              note: members.get(baseline.id)?.note ?? null,
+              plan: members.get(baseline.id)?.plan ?? null,
+            },
+          ]
         : []),
       ...listed,
     ];
@@ -2959,7 +2984,7 @@ export class Store {
         job_type: member.run.job_type,
         role: member.role,
         via: member.via,
-        plan: member.run.plan?.id ?? null,
+        plan: member.plan ?? member.run.plans[0]?.id ?? null,
         verdict: member.run.verdict,
         progress,
         budget,
@@ -3008,14 +3033,40 @@ export class Store {
   }
   planSave(a: Row) {
     if (a.resources) a = { ...a, resources: this.canonicalRequest(a.resources) };
+    const stored = this.ledger.planRecord(a.project, a.id);
     // A study named anew must exist; one already named may since have been deleted.
-    if (
-      a.study != null &&
-      a.study !== this.ledger.planRecord(a.project, a.id)?.study &&
-      !this.ledger.studyRecord(a.project, a.study)
-    )
+    if (a.study != null && a.study !== stored?.study && !this.ledger.studyRecord(a.project, a.study))
       throw managementError('LEDGER_NOT_FOUND', `Study not found: ${a.study}`, { id: a.study }, 404);
+    // A plan resuming a run belongs to that run's study unless it names one: inherited when the
+    // plan is created or its resume_run changes, so plan_claim hands the host agent the study
+    // to log. The plan editor sends null for no study, so null inherits too; a later save
+    // with null leaves the plan without one.
+    if (
+      a.study == null &&
+      !stored?.study &&
+      typeof a.resume_run === 'string' &&
+      a.resume_run !== stored?.resume_run
+    ) {
+      const study = this.studyOfResumed(a.project, a.resume_run);
+      if (study) a = { ...a, study };
+    }
     return this.ledger.planSave(a);
+  }
+  /** The study of the run a plan resumes (studyOfRun), or null when it has none or is unknown. */
+  private studyOfResumed(project: string, reference: string) {
+    const run = this.projectRun(project, reference);
+    if (!run) return null;
+    let lineage: Row | null = null;
+    try {
+      const parsed = JSON.parse(run.config || '{}').lineage?.value;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) lineage = parsed;
+    } catch {
+      // An unreadable config names no study.
+    }
+    return Store.studyOfRun(
+      lineage?.study,
+      this.plansOfRun(this.syncPlans(project).plans)(run.id, lineage?.plan),
+    );
   }
   planDelete(a: Row) {
     return this.ledger.planDelete(a.project, a.id);
@@ -3031,14 +3082,18 @@ export class Store {
    * runs, done once it finishes and stopped once it is stopped, crashes or fails; a claim
    * whose run has not appeared after `claimTimeout` returns its plan to the queue. Changes
    * are stored with an event, so the first read also brings older plans up to date.
+   * `loaded` is the project's runs ({id, display_name, state, plan}, by creation then id) when
+   * the caller has read them already; the runs returned are then those.
    */
-  syncPlans(project: string, now = Date.now() / 1000) {
+  syncPlans(project: string, now = Date.now() / 1000, loaded?: Row[]) {
     const [entity, name] = String(project).split('/');
-    const runs = this.db
-      .prepare(
-        "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.plan') plan,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL ORDER BY created ASC, id ASC",
-      )
-      .all(entity, name) as Row[];
+    const runs =
+      loaded ??
+      (this.db
+        .prepare(
+          "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.plan') plan,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL ORDER BY created ASC, id ASC",
+        )
+        .all(entity, name) as Row[]);
     const byId = new Map(runs.map((run) => [run.id, run])),
       byPlan = new Map(runs.filter((run) => run.plan).map((run) => [run.plan, run])),
       byName = new Map(runs.map((run) => [run.display_name, run]));
@@ -3047,7 +3102,9 @@ export class Store {
       // that once carried this plan leaves it as it ended.
       const mine = (run: Row | undefined) =>
         run && (!run.plan || run.plan === plan.id) ? run : undefined;
-      const record = this.ledger.planRecord(project, plan.id)!,
+      // The stored record is the plan without its row fields.
+      const { project: _project, id: _id, created: _created, updated: _updated, by: _by, ...record } =
+          plan as Row,
         logged = byPlan.get(plan.id),
         // A plan resuming a run shares that run's name and id but not its past: it binds only
         // to a run logging its id, and keeps a run it had only while that run logged it.
@@ -4227,7 +4284,6 @@ export class Store {
         entity,
         name,
       ) as Row[];
-    yield;
     const path = (value: unknown) => (typeof value === 'string' && value ? value : null);
     const runs: LineageRun[] = rows.map((row) => {
       let lineage: Row | null = null;
@@ -4257,6 +4313,24 @@ export class Store {
         ),
       };
     });
+    // The plans are brought up to date with the runs just read, rather than reading them again,
+    // before anything else can run: a sync from runs read earlier could undo a newer one.
+    const plansOf = this.plansOfRun(
+      this.syncPlans(
+        project,
+        undefined,
+        rows
+          .map((row, index) => ({
+            id: row.id,
+            display_name: row.display_name,
+            state: row.state,
+            created: row.created,
+            plan: runs[index].lineage?.plan ?? null,
+          }))
+          .sort((x, y) => x.created - y.created || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
+      ).plans,
+    );
+    yield;
     const extents = settings.metric
       ? this.history.extents(
           runs.map((run) => run.id),
@@ -4304,9 +4378,8 @@ export class Store {
           changeSource: 'lineage',
         });
     }
-    // A run's study: the one it logs, else that of the plan it carries out.
-    const planOf = this.planOfRun(this.syncPlans(project).plans);
-    for (const node of nodes) node.study ??= planOf(node.id, node.plan)?.study ?? null;
+    // A run's study: the one it logs, else its logged plan's, else that of any plan bound to it.
+    for (const node of nodes) node.study = Store.studyOfRun(node.study, plansOf(node.id, node.plan));
     const edges = acyclic(found, created),
       configs = new Map<string, Map<string, any>>(),
       config = this.db.prepare('SELECT config FROM runs WHERE id=?').pluck();

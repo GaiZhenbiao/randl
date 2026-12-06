@@ -64,8 +64,10 @@ A study has many runs, and a run belongs to a study when any of these holds:
 
 - it logs `lineage.study` equal to the study's ID (see
   [the lineage block](../reference/lineage-block.md));
-- it carries out a [plan](planning.md#2-write-plans) whose `study` is the study's ID, bound
-  through `lineage.plan` or by name;
+- it is bound to a [plan](planning.md#2-write-plans) whose `study` is the study's ID: the plan
+  it logs as `lineage.plan`, or any plan whose run it is (bound by `lineage.plan` or by name).
+  A run resumed under a [resume plan](planning.md#resume-plans) logs the new plan, while the
+  plan it first carried out keeps it as its run, so it stays in that plan's study;
 - it is attached to the study;
 - it is the study's baseline.
 
@@ -78,11 +80,14 @@ randl studies detach --project team/navigation --id width --runs team/navigation
 randl studies list --project team/navigation --run team/navigation/wide02
 ```
 
+A run listed twice in `runs`, or attached again, is attached once, with its first note.
+
 [`study_get`](../reference/tools.md#study_get) lists the baseline first, then the arms. An
 evaluation, diagnostic or calibration run attached only by hand is listed as evidence, not as
 an arm. Each arm carries its state, verdict, progress, the recent mean of each study metric
 over the Lineage window (as Lineage cards show it), its delta against the baseline's value,
-and how many config keys differ from the baseline, with the first six named. The study's
+and how many config keys differ from the baseline, with the first six named. An arm that joined
+through a plan shows that plan of the study. The study's
 plans that have no run yet are listed with their queue position.
 
 [`studies_list`](../reference/tools.md#studies_list) orders studies active, backlog, parked,
@@ -151,21 +156,29 @@ randl knowledge list --project team/navigation --validity current --area Model
 randl knowledge get --project team/navigation --id width-helps
 ```
 
-`knowledge list` returns every claim unless `--validity` narrows it; `--status`, `--study` and
-`--run` (claims citing that run) narrow it further.
+`knowledge list` returns claims of every validity unless `--validity` names one (`--validity all`
+is the same as leaving it out); `--status`, `--study` and `--run` (claims citing that run)
+narrow it further.
 
 ### Supersession
 
 When a later result replaces a claim, supersede it. One step creates the new claim (its area,
 status and study default to the old claim's), points the old one at it with `superseded_by`
 and marks it `superseded`; both changes are versioned, and repeating the step changes nothing.
-A claim cannot supersede itself (`CLAIM_SUPERSEDE_SELF`).
+A claim cannot supersede itself (`CLAIM_SUPERSEDE_SELF`), nor be replaced by a claim whose own
+chain of `superseded_by` leads back to it (`CLAIM_SUPERSEDE_CYCLE`). `--version` names the old
+claim's version as read (`CLAIM_CONFLICT` when it changed since), and `--recipe-run` gives the
+new claim's recipe run; `supersede` refuses `--validity`, `--superseded-by` and `--run`.
 
 ```sh
 randl knowledge supersede --project team/navigation --id width-helps --new-id width-saturates \
   --title 'Width helps up to 1024 units' --body-file claim.md \
-  --cite team/navigation/wide03@20000 --by me
+  --cite team/navigation/wide03@20000 --version 2 --by me
 ```
+
+Saving a claim with `superseded_by` set directly marks it `superseded` unless `validity` is
+given; clearing `superseded_by` to `null` makes a superseded claim `current` again unless
+`validity` is given.
 
 A claim that no longer applies but was not replaced, such as one about a retired environment,
 is marked `historical`:
@@ -194,6 +207,10 @@ randl areas get --project team/navigation
 randl areas set --project team/navigation --areas 'Model,Exploration,Rewards' --by me
 randl areas set --project team/navigation --rename Rewards=Reward --by me
 ```
+
+The CLI splits `--areas` at commas and `--rename` at `=`, so an area name holding either needs
+the tool itself:
+`randl tool project_areas_update --json '{"id": "team/navigation", "areas": ["Model, large"]}'`.
 
 `--areas` replaces the list, in order. Removing an area that a study or claim still uses is
 refused with `AREA_IN_USE`, with how many of each use it. `--rename` renames an area
