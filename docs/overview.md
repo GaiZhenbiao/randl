@@ -32,11 +32,13 @@ not affiliated with Weights & Biases.
 | **View**          | A saved workspace for a project: sections of panels, which runs are visible or soloed, colours, filters and plot settings.                                                                                          |
 | **Panel**         | One chart, table or media grid in a view. Every panel type is a **panel plugin**, built in or installed, with the same API.                                                                                         |
 | **Lineage**       | Links from each run to the run it started from (warm start, resume, extension), read from a `lineage` config block or from checkpoint paths in the config.                                                          |
-| **Ledger**        | What a project learned and plans: findings, run journals, the best recipe, verdicts, evidence runs, plans and ideas. Kept beside the runs, edited through tools, never part of the W&B data.                        |
+| **Ledger**        | What a project investigates and learned: studies, knowledge (claims), areas, run journals, the best recipe, verdicts and evidence runs. Kept beside the runs, edited through tools, never part of the W&B data.     |
 | **Host**          | A training machine, named as its runs log it. Belongs to the server, with the name the machine reports, settings for its agent and an optional connector: an SSH tunnel the server keeps up so the host reaches it. |
 | **GPU inventory** | The GPUs of each host a project may use: index, model, memory, and whether plans may use it.                                                                                                                        |
 | **Plan**          | A run to try next: what it changes, why, its exact config and the GPUs it asks for. Waiting plans form the **queue**; host agents claim them.                                                                       |
-| **Idea**          | A backlog entry not yet planned: a hypothesis with evidence, priority and what it waits on. Promoting an idea makes a plan.                                                                                         |
+| **Study**         | One investigation: a hypothesis, a baseline and the runs that test it (its arms), from backlog to a concluded outcome and decision. Plans and runs name the study they belong to.                                   |
+| **Claim**         | A statement of what a project established or ruled out, citing runs. Claims form the project's knowledge and are superseded when later results replace them.                                                        |
+| **Area**          | A subject in a project's ordered list, such as Model or Exploration, that studies and claims are filed under.                                                                                                       |
 | **Tool**          | One management operation, such as `view_create` or `plan_claim`. The dashboard, the CLI and the Assistant all go through the same tools.                                                                            |
 
 ## How the pieces fit

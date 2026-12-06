@@ -38,7 +38,7 @@ node scripts/seed-demo.mjs --data-dir /tmp/randl-demo     # synthetic demo proje
 | `backend/src/server.ts`     | HTTP routes: SDK protocol, charts, files, tools, plugins, Assistant      |
 | `backend/src/tools.ts`      | The management tool catalog and its dispatcher                           |
 | `backend/src/database.ts`   | Database operations, run in the database worker                          |
-| `backend/src/ledger.ts`     | Findings, journals, recipes, plans, ideas, GPU inventory                 |
+| `backend/src/ledger.ts`     | Studies, claims, areas, journals, recipes, plans, GPU inventory          |
 | `backend/src/plan-queue.ts` | Queue order, allocation and projection                                   |
 | `backend/src/cli.ts`        | The `randl` command                                                      |
 | `frontend/src/`             | Pages and components (`*.svelte`), shared helpers (`ui.ts`, `routes.ts`) |

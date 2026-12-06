@@ -1,6 +1,6 @@
 ---
 name: randl-tracking
-description: Log training runs to a randl server with the W&B SDK and record what was learned from them through randl's tools API and CLI - lineage blocks, run journals, verdicts, findings, the stopped state, the best recipe, evidence runs and history corrections - and read runs back to query and compare them. Use when training code should log to randl, or when asked to note, judge, stop-mark, cite or look up randl runs.
+description: Log training runs to a randl server with the W&B SDK and record what was learned from them through randl's tools API and CLI - lineage blocks, run journals, verdicts, studies (multi-arm investigations with a baseline, outcome and decision), knowledge claims and their supersession, project areas, the stopped state, the best recipe, evidence runs and history corrections - and read runs back to query and compare them. Use when training code should log to randl, or when asked to open, judge or conclude a study, record or supersede a claim, note, stop-mark, cite or look up randl runs.
 ---
 
 # Tracking runs and the ledger in randl
@@ -45,12 +45,13 @@ run.config.update({"lineage": {
     "change": "Hidden layer widened from 512 to 1024 units",
     "hypothesis": "The gain from width has not saturated",
     "plan": "v5",                                       # the plan this run carries out, if any
+    "study": "width",                                   # the study it is an arm of, if any
     "compute": {"host": "gpu-a", "gpu_count": 2, "segments": [
         {"from_update": 10000, "to_update": None, "host": "gpu-a", "gpu_count": 2, "gpu_ids": [0, 1]}]},
 }})
 ```
 
-Log a progress field (such as `update`) in every history record; journals, findings and
+Log a progress field (such as `update`) in every history record; journals, claims and
 comparisons refer to it.
 
 Data that a panel extension should display with a logged image or video (per-frame telemetry,
@@ -79,7 +80,6 @@ Run IDs are `entity/project/<SDK run id>`; the display name is `display_name`. S
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Journal entry      | `randl journal add --run RUN --update 8000 --text "…" --key KEY --by me`                                                                  |
 | Verdict and result | `randl runs update-meta --id RUN --add-tags verdict:adopted --remove-tags verdict:running --merge '{"lineage": {"result": "…"}}' --by me` |
-| Finding            | `randl findings save --project P --id ID --topic T --title "…" --body-file f.md --cite RUN@10000 --by me`                                 |
 | Stopped on purpose | `randl runs set-state --id RUN --state stopped --reason "…" --by me` (after it ends)                                                      |
 | Best recipe        | `randl recipe set --project P --run RUN --reason "…" --by me`                                                                             |
 
@@ -87,26 +87,69 @@ For example:
 
 ```sh
 randl journal add --run team/navigation/wide02 --update 8000 --text "Return jumped after the entropy bonus decayed." --by me
-randl findings save --project team/navigation --id width-helps --topic Model \
-  --title "A wider policy reaches a higher return" --body-file finding.md --cite team/navigation/wide02@10000 --by me
 randl runs set-state --id team/navigation/lr03 --state stopped --reason "Return fell behind v2 after update 12000" --by me
 randl recipe set --project team/navigation --run team/navigation/wide02 --reason "Best return at equal compute" --by me
 ```
 
 Rules:
 
-- **IDs are yours.** Findings, journal keys, evidence and plans use caller-chosen IDs; repeating
-  a request reports `unchanged`. Use stable IDs so reruns are safe.
+- **IDs are yours.** Studies, claims, journal keys, evidence and plans use caller-chosen IDs;
+  repeating a request reports `unchanged`. Use stable IDs so reruns are safe.
 - **Dry-run** ledger writes with `--dry-run` (tools: `"dryRun": true`) when unsure.
-- **Findings conflict.** Pass the `version` you read to `finding_save`; `FINDING_CONFLICT`
-  means someone saved after you read. Read again with `randl findings get`, merge, save.
 - **Stopping.** `RUN_STATE_RUNNING` means the run has not ended; stop it with
   `randl runs stop --ids RUN` and mark it after. A mark survives later finish reports; a resumed
   run that logs new history clears it.
 - **Edit metadata after runs end.** A running SDK re-sends its config and replaces keys set with
   `update-meta`.
 
-## 4. Evidence and corrections
+## 4. Studies, claims and areas
+
+A **study** is one investigation: hypothesis, baseline run, arms, then an outcome. A **claim**
+is what a project established or ruled out, citing runs. Both are filed under the project's
+**areas**. Details: [ledger guide](../../../docs/guides/ledger.md#studies).
+
+1. **Areas** (once per project): `randl areas set --project P --areas 'Model,Exploration' --by me`.
+   `--rename old=new` renames one everywhere; removing one still in use is refused (`AREA_IN_USE`).
+2. **Open a study** with its baseline and up to four metrics; `--status active` once arms run
+   (new studies start in `backlog`).
+3. **Queue its arms** as plans with `"study": "ID"` (see the randl-planning skill), or have
+   runs log `lineage.study`.
+4. **Attach** runs that did not log it, such as diagnostics or runs started earlier.
+5. **Judge** each arm with a verdict tag (section 3). `needs_verdict` in `randl studies list`
+   flags active studies with nothing running or queued; `randl studies get` gives each arm's
+   delta against the baseline and its config changes.
+6. **Conclude** with `--status concluded --outcome adopted|ruled_out|inconclusive` and a
+   `decision` (Markdown, via `--json`). No outcome: `STUDY_OUTCOME_REQUIRED`.
+7. **Distill claims** with `--study ID` and citations; **supersede** a claim a later result
+   replaces, or mark one `--validity historical` when it no longer applies.
+
+```sh
+randl areas set --project team/navigation --areas 'Model,Exploration' --by me
+randl studies save --project team/navigation --id width --title 'Does a wider policy learn faster?' \
+  --area Model --status active --baseline team/navigation/base01 --metrics eval/return \
+  --json '{"hypothesis": "Doubling the hidden layer raises return at equal updates"}' --by me
+randl studies attach --project team/navigation --id width --runs team/navigation/wide02 --note 'Started before the study' --by me
+randl studies get --project team/navigation --id width
+randl studies save --project team/navigation --id width --status concluded --outcome adopted \
+  --json '{"decision": "Adopt the 1024-unit layer: return rose by 11 at update 20000."}' --by me
+randl knowledge save --project team/navigation --id width-helps --area Model --study width \
+  --title 'A wider policy reaches a higher return' --body-file claim.md --cite team/navigation/wide02@10000 --by me
+randl knowledge supersede --project team/navigation --id width-helps --new-id width-saturates \
+  --title 'Width helps up to 1024 units' --body-file claim.md --cite team/navigation/wide03@20000 --by me
+randl knowledge list --project team/navigation --validity current
+```
+
+- **Versions.** Studies and claims keep every version. Pass the `version` you read
+  (`--version N`); `STUDY_CONFLICT` or `CLAIM_CONFLICT` means someone saved after you read:
+  get it again, merge, save. `randl studies attach` and `detach` take no version.
+- **Fields without flags** (`hypothesis`, `decision`, `waits_on`, `source`) go in `--json`.
+  Omitted fields keep their value; `--notes-file` replaces the whole notes.
+- **Read-only claim fields:** `supersedes`, `legacy_topic` (a topic imported from an earlier
+  ledger) and `created_by`. A new claim records the current best recipe in `recipe_run`.
+- **Lists:** `randl knowledge list` returns every validity unless `--validity` narrows it;
+  `--run RUN` on either list finds the studies or claims of one run.
+
+## 5. Evidence and corrections
 
 Import an evaluation made earlier as its own run:
 
@@ -130,5 +173,7 @@ with new ones with `randl runs rename-metrics --id RUN --rename old=new --by me`
 
 - [ ] `randl status` answers, against the server the user named (never guess a production one).
 - [ ] Each change carries `--by`.
-- [ ] Verified by reading back (`randl findings get`, `randl journal list --run RUN`,
-      `randl runs show --id RUN`).
+- [ ] Arms of a study log `lineage.study`, carry out one of its plans, or are attached.
+- [ ] A concluded study has its outcome and decision, and its claims cite runs.
+- [ ] Verified by reading back (`randl studies get`, `randl knowledge get`,
+      `randl journal list --run RUN`, `randl runs show --id RUN`).
