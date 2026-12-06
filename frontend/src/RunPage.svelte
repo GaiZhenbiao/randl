@@ -28,7 +28,8 @@
     run,
     children,
     onArtifact,
-    onFinding,
+    onClaim,
+    onStudy,
     activeTab = 'metrics',
     onTab,
     metricsActions,
@@ -37,8 +38,10 @@
     children: Snippet;
     metricsActions?: Snippet;
     onArtifact: (id: string) => void;
-    /** Opens a finding that cites this run. */
-    onFinding: (id: string) => void;
+    /** Opens a claim that cites this run. */
+    onClaim: (id: string) => void;
+    /** Opens a study this run belongs to. */
+    onStudy: (id: string) => void;
     activeTab?: string;
     onTab: (tab: string) => void;
   } = $props();
@@ -333,7 +336,12 @@
                 editing = true;
               }}>{$t('runPage.edit.open')}</Button
             >{/if}
-          <RunLedger run={run.id} project={run.entity + '/' + run.project} {onFinding} />
+          <RunLedger
+            run={run.id}
+            project={run.entity + '/' + run.project}
+            {onClaim}
+            {onStudy}
+          />
         </div></TabContent
       >
       {#each ['config', 'summary'] as key}<TabContent

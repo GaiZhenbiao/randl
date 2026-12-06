@@ -7,7 +7,7 @@ import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
 // Run names (RunName.svelte) with synthetic runs: a 150-character name stays on one line,
 // cut with an ellipsis, after the run's colour swatch, on every page that names runs; and a
-// finding's cited runs graph the project's primary metric.
+// study's chart graphs its baseline and arms on the project's primary metric.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-run-names-browser-'));
 let server, browser;
@@ -53,12 +53,13 @@ try {
     slot: 'a',
     baseline: longId,
   });
-  await call('finding_save', {
+  await call('study_save', {
     project: 'test/names',
     id: 'long-holds',
-    topic: 'Model',
     title: 'The long run holds',
-    citations: [{ run: longId, update: 1500 }, { run: childId }],
+    status: 'active',
+    baseline: longId,
+    runs: [{ run: childId }],
   });
 
   browser = await launchBrowser();
@@ -122,17 +123,14 @@ try {
   await oneLine(page.locator('.queue-details'), 'Plans queue baseline');
   checks.push('Plans: the recipe and a plan’s baseline do too');
 
-  await page.goto(`${origin}/test/names/findings?finding=long-holds`);
-  const reader = page.locator('.findings-reader');
-  await oneLine(reader, 'Findings citation');
-  // Each cited run graphs the primary metric; the cited update is marked.
-  await expect(reader.locator('.finding-citation-chart .chart')).toHaveCount(2);
-  await expect(reader.locator('.finding-citation-chart .chart-title').first()).toHaveText(
-    'audit/rate',
-  );
-  await expect(reader.locator('.finding-citation-chart canvas').first()).toBeVisible();
-  await expect(reader.locator('.finding-citation-at')).toHaveText(['@1,500']);
-  checks.push('Findings: citations keep the name on one line and graph the primary metric');
+  await page.goto(`${origin}/test/names/studies?study=long-holds`);
+  const dossier = page.locator('.studies-study');
+  await oneLine(dossier.locator('.studies-arms'), 'Study arms');
+  // One chart graphs the baseline and the arm on the primary metric.
+  await expect(dossier.locator('.studies-chart .chart')).toHaveCount(1);
+  await expect(dossier.locator('.studies-chart .chart-title')).toHaveText('audit/rate');
+  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
+  checks.push('Studies: arms keep the name on one line and graph the primary metric');
 
   await page.goto(`${origin}/test/names/runs/long`);
   await oneLine(page.locator('header'), 'Run page header');

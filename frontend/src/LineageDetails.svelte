@@ -10,6 +10,7 @@
   import JsonValue from './JsonValue.svelte';
   import PanelCard from './Panel.svelte';
   import LineageLedger from './LineageLedger.svelte';
+  import StudyChip from './StudyChip.svelte';
   import { tool, apiMessage } from './api';
   import { t, number, type Message } from './i18n';
   import { filterChoice, interceptLink, resultCount, runChoices, runURL, statusLabel } from './ui';
@@ -189,6 +190,10 @@
         {#if node.verdict}<Tag size="sm" type={verdictTag(node.verdict)}
             >{$t(verdictLabels[node.verdict])}</Tag
           >{/if}
+        {#if node.study}<StudyChip
+            id={node.study}
+            onopen={(id) => onPage('studies', { study: id })}
+          />{/if}
         {#if node.group}<span>{$t('lineage.panel.group', { group: node.group })}</span>{/if}
         {#each node.tags.filter((tag) => !tag.startsWith('verdict:')) as tag (tag)}<Tag
             size="sm"

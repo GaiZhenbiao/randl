@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { expect as baseExpect } from '@playwright/test';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
-// The experiment ledger in the interface, with synthetic records: findings with versions, the
-// best recipe, planned runs and queues, journals, and runs compared at matched updates.
+// The experiment ledger in the interface, with synthetic records: a claim citing a run, the
+// best recipe, planned runs and queues, journals, and runs compared at matched updates. The
+// Knowledge page itself is covered by knowledge-browser.mjs.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-ledger-browser-'));
 let server, browser;
@@ -45,10 +46,9 @@ try {
   );
   const call = (name, payload) => server.tools.execute(name, payload);
   await call('project_lineage_settings_update', { id: 'test/ledger', metric: audit, window: 2 });
-  await call('finding_save', {
+  await call('claim_save', {
     project: 'test/ledger',
     id: 'wide-heads',
-    topic: 'Model',
     title: 'Wider heads hold more boxes',
     body: 'The wide head adds **0.2** at update 300.',
     citations: [{ run: arm, update: 300, note: 'against v1' }],
@@ -80,45 +80,6 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-
-  // Findings: a list by topic and status; the reading pane renders Markdown and links the
-  // cited runs; edits keep versions.
-  await page.goto(`${origin}/test/ledger/findings`);
-  const row = (title) => page.locator('.findings-table tbody tr', { hasText: title });
-  await expect(row('Wider heads hold more boxes')).toContainText('Model');
-  await row('Wider heads hold more boxes').click();
-  await expect(page).toHaveURL(/finding=wide-heads/);
-  const finding = page.locator('.findings-reader .finding');
-  await expect(finding.locator('strong')).toHaveText('0.2');
-  await expect(finding.getByRole('link', { name: 'v2_arm' })).toBeVisible();
-  await expect(finding.locator('.ledger-source')).toHaveText('From handbook, lines 1–3');
-  await finding.getByRole('button', { name: 'Edit finding' }).click();
-  const editor = page.getByRole('dialog', { name: 'Edit finding' });
-  await editor.getByLabel('Text').fill('The wide head adds **0.2**, confirmed twice.');
-  await editor.getByRole('button', { name: 'Save finding' }).click();
-  await expect(finding).toContainText('confirmed twice');
-  await expect(finding).toContainText('Version 2');
-  await finding.getByRole('button', { name: 'Earlier versions' }).click();
-  const history = page.getByRole('dialog', { name: /Versions of/ });
-  await history.getByRole('button', { name: /Version 1,/ }).click();
-  await expect(history.locator('.finding-body')).toContainText('at update 300');
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'New finding' }).click();
-  const create = page.getByRole('dialog', { name: 'New finding' });
-  await create.getByLabel('Title').fill('Cosine schedules stall');
-  await create.getByLabel('Topic').fill('Optimizer');
-  await create.getByText('Ruled out', { exact: true }).click();
-  await create.getByRole('button', { name: 'Save finding' }).click();
-  await expect(row('Cosine schedules stall')).toContainText('Ruled out');
-  await expect(finding.locator('h2')).toHaveText('Cosine schedules stall');
-  assert.equal(
-    (await call('finding_get', { project: 'test/ledger', id: 'cosine-schedules-stall' })).finding
-      .status,
-    'ruled_out',
-  );
-  checks.push(
-    'Findings list by topic and status; the reader shows Markdown and cited runs; edits keep versions',
-  );
 
   // Plans: set the best recipe and plan a run on a slot's queue.
   await page.goto(`${origin}/test/ledger/plans`);
@@ -221,16 +182,15 @@ try {
   await expect(files.getByRole('link', { name: 'report.json' })).toBeVisible();
   await expect(files).toContainText('episode.mp4 · hostA:/evals/v2/episode.mp4 · 2 KiB');
   checks.push(
-    'Lineage shows the recipe, planned runs, journals, findings, evidence files and matched comparisons',
+    'Lineage shows the recipe, planned runs, journals, claims, evidence files and matched comparisons',
   );
 
-  // The run page shows the journal; its finding opens the Findings page at that finding.
+  // The run page shows the journal; its claim opens the Knowledge page at that claim.
   await page.goto(`${origin}/test/ledger/runs/v2_arm/overview`);
   await expect(page.locator('.lineage-journal')).toContainText('Collisions fell after u200.');
   await page.getByRole('button', { name: 'Wider heads hold more boxes' }).click();
-  await expect(page).toHaveURL(/\/test\/ledger\/findings\?finding=wide-heads/);
-  await expect(page.locator('.findings-reader .finding')).toContainText('Wider heads');
-  checks.push('The run page shows its journal and links to the findings citing it');
+  await expect(page).toHaveURL(/\/test\/ledger\/knowledge\?claim=wide-heads/);
+  checks.push('The run page shows its journal and links to the claims citing it');
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks }, null, 2));

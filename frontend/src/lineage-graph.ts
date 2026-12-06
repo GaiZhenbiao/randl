@@ -25,6 +25,8 @@ export type LineageNode = {
   best: number | null;
   recent: number | null;
   plan: string | null;
+  /** The study it belongs to: its logged `lineage.study`, else its plan's study. */
+  study?: string | null;
   examines: string[];
   files: EvidenceFile[];
   /** Set on the stand-in node of a planned run that has not started. */
@@ -490,6 +492,7 @@ export function withPlans(graph: LineageGraph): LineageGraph {
     best: null,
     recent: null,
     plan: plan.id,
+    study: plan.study ?? null,
     examines: [],
     files: [],
     unresolved: null,
