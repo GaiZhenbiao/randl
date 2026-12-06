@@ -1715,7 +1715,7 @@
   "studies.conflict.keepDraft": "Someone else changed this study while you were editing. Reload to see their version; your draft stays in the editor and then saves over it.",
   "studies.conflict.reload": "Reload study",
   "studies.conflict.title": "This study changed",
-  "studies.controls": "Filter studies",
+  "studies.controls": "Search and filter studies",
   "studies.count.one": "{count} study",
   "studies.count.other": "{count} studies",
   "studies.countFiltered": "{shown} of {total} studies",
