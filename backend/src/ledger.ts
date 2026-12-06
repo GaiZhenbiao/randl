@@ -1,7 +1,8 @@
-// The experiment ledger kept beside runs (docs/guides/ledger.md): topic findings with their
-// versions, the current best recipe and its history, planned runs and their queues, and run
-// journals. Records have caller-chosen ids, so a repeated save is a no-op, and every change is
-// a tool call that the audit log records.
+// The experiment ledger kept beside runs (docs/guides/ledger.md): studies and the claims
+// (knowledge) learned from them, both with their versions; the project's areas; the current
+// best recipe and its history; planned runs and their queues; and run journals. Records have
+// caller-chosen ids, so a repeated save is a no-op, and every change is a tool call that the
+// audit log records.
 import { ensureTables } from './schema.js';
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
@@ -9,22 +10,121 @@ import { managementError } from './management-errors.js';
 
 type Row = Record<string, any>;
 export type Citation = { run: string; update?: number; note?: string };
-/** Where a record came from, such as lines of a handbook it was extracted from. */
-export type Source = { document: string; lines?: [number, number]; quote?: string };
-export type Finding = {
+/** Where a record came from, such as lines of a handbook (under a heading) it was extracted from. */
+export type Source = {
+  document: string;
+  lines?: [number, number];
+  quote?: string;
+  /** The heading path in the document. */
+  section?: string;
+};
+export type ClaimStatus = 'established' | 'ruled_out';
+/** current: holds now; superseded: replaced by another claim; historical: true of an earlier setup. */
+export type ClaimValidity = 'current' | 'superseded' | 'historical';
+/** A piece of the project's knowledge: what was established or ruled out, citing its runs. */
+export type Claim = {
   project: string;
   id: string;
-  topic: string;
+  /** '' (unassigned) or one of the project's areas. */
+  area: string;
   title: string;
   body: string;
-  status: 'finding' | 'ruled_out';
+  status: ClaimStatus;
+  validity: ClaimValidity;
+  /** The claim that replaced this one. */
+  superseded_by: string | null;
+  /** The claims this one replaced (their superseded_by), derived. */
+  supersedes: string[];
+  /** The study it came from. */
+  study_id: string | null;
+  /** The project's recipe run when the claim was made. */
+  recipe_run: string | null;
   citations: Citation[];
+  source: Source | null;
+  /** The topic a claim had as a finding, kept as it was; never set by a save. */
+  legacy_topic: string;
+  /** Who first wrote it; later edits change `by`, never this. */
+  created_by: string;
+  version: number;
+  created: number;
+  updated: number;
+  by: string;
+};
+export type StudyStatus = 'backlog' | 'active' | 'parked' | 'concluded';
+export type StudyOutcome = 'adopted' | 'ruled_out' | 'inconclusive';
+export type StudyPriority = 'high' | 'medium' | 'low';
+/** What a study waits on before it can start. */
+export type StudyLink = { kind: 'run' | 'plan' | 'study' | 'claim'; id: string };
+/** A line of investigation: its hypothesis, the runs that test it and what was decided. */
+export type Study = {
+  project: string;
+  id: string;
+  title: string;
+  /** '' (unassigned) or one of the project's areas. */
+  area: string;
+  status: StudyStatus;
+  /** Set once concluded, and only then. */
+  outcome: StudyOutcome | null;
+  /** The decision summary (Markdown), shown once concluded. */
+  decision: string;
+  priority: StudyPriority;
+  hypothesis: string;
+  /** Living notes (Markdown). */
+  notes: string;
+  /** The run its arms are compared with (full run id). */
+  baseline: string | null;
+  /** Metric keys pinned for its arms; none means the lineage settings' metric. */
+  metrics: string[];
+  waits_on: StudyLink[];
+  /** Runs attached by hand, such as diagnostics (full run ids). */
+  runs: { run: string; note?: string }[];
+  /** Plan fields kept for its next plan, such as those of an idea it was migrated from. */
+  draft: Row | null;
   source: Source | null;
   version: number;
   created: number;
   updated: number;
   by: string;
 };
+/** The fields of a study's stored record, in the order they are stored. */
+const studyFields = [
+  'title',
+  'area',
+  'status',
+  'outcome',
+  'decision',
+  'priority',
+  'hypothesis',
+  'notes',
+  'baseline',
+  'metrics',
+  'waits_on',
+  'runs',
+  'draft',
+  'source',
+] as const;
+const studyDefaults = (id: string): Row => ({
+  title: id,
+  area: '',
+  status: 'backlog',
+  outcome: null,
+  decision: '',
+  priority: 'medium',
+  hypothesis: '',
+  notes: '',
+  baseline: null,
+  metrics: [],
+  waits_on: [],
+  runs: [],
+  draft: null,
+  source: null,
+});
+/** A study's stored record: its fields in their stored order. */
+const studyRecordOf = (study: Row) => Object.fromEntries(studyFields.map((key) => [key, study[key]]));
+/** The server setting holding a project's areas. */
+export const areasSetting = (project: string) => 'areas:' + project;
+/** Thrown inside a transaction to roll back a dry run once its result is known. */
+const rehearsal = Symbol('dry run');
 export type Plan = {
   project: string;
   id: string;
@@ -39,6 +139,8 @@ export type Plan = {
   queue: number | null;
   /** The run or plan this one is queued after, when its position is stated that way. */
   after: string | null;
+  /** The study it belongs to; may name a deleted study. */
+  study?: string | null;
   /**
    * How long it is expected to run, in hours, as a person or agent estimates it; without one the
    * timeline uses its updates at the measured pace.
@@ -59,8 +161,6 @@ export type Plan = {
   run?: string | null;
   /** 'lineage' once that run logged this plan's id; else it was matched by its id or name. */
   binding?: 'lineage' | null;
-  /** The idea it was promoted from (idea_promote). */
-  idea?: string | null;
   /** The GPUs it asks for; the allocator picks the host and GPU ids (plan_claim). */
   resources?: GpuRequest | null;
   /** The host agent that took it from the queue (plan_claim). */
@@ -115,35 +215,6 @@ export type PlanEvent = {
 /** A claim whose run has not logged after this long returns its plan to the queue. */
 export const claimTimeout = 30 * 60;
 
-/** What an idea waits on before it can be planned. */
-export type IdeaLink = { kind: 'run' | 'plan' | 'finding'; id: string };
-export type IdeaStatus = 'open' | 'promoted' | 'dropped';
-export type IdeaPriority = 'high' | 'medium' | 'low';
-/** A backlog entry: an experiment worth running once what it waits on is in. */
-export type Idea = {
-  project: string;
-  id: string;
-  title: string;
-  hypothesis: string;
-  /** Why it is worth running: the evidence or reason. */
-  evidence: string;
-  /** What must happen first, in words. */
-  prerequisites: string;
-  /** The runs, plans and findings it waits on. */
-  waits_on: IdeaLink[];
-  priority: IdeaPriority;
-  /** open: in the backlog; promoted: a plan was made from it (`plan`); dropped: set aside. */
-  status: IdeaStatus;
-  /** The plan made from it. */
-  plan: string | null;
-  /** Plan fields kept for when it is promoted, such as those of a plan it was made from. */
-  draft: Row | null;
-  source: Source | null;
-  created: number;
-  updated: number;
-  by: string;
-};
-const priorities: Record<IdeaPriority, number> = { high: 0, medium: 1, low: 2 };
 
 /** Seconds since the epoch from seconds or an ISO date, else now. */
 export function seconds(value: number | string | undefined, now = Date.now() / 1000) {
@@ -159,139 +230,595 @@ const notFound = (kind: string, id: string) =>
 
 export class Ledger {
   constructor(readonly db: Database.Database) {
-    // Tables from an earlier version gain the columns added since.
-    ensureTables(
-      db,
-      `
-      CREATE TABLE IF NOT EXISTS findings(project TEXT NOT NULL,id TEXT NOT NULL,topic TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,citations TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,deleted REAL,PRIMARY KEY(project,id));
-      CREATE TABLE IF NOT EXISTS finding_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
-      CREATE TABLE IF NOT EXISTS recipe_events(id INTEGER PRIMARY KEY,project TEXT NOT NULL,run TEXT NOT NULL,since REAL NOT NULL,reason TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',by TEXT NOT NULL,created REAL NOT NULL);
-      CREATE INDEX IF NOT EXISTS recipe_history ON recipe_events(project,since);
-      CREATE TABLE IF NOT EXISTS gpu_inventory(project TEXT NOT NULL,host TEXT NOT NULL,gpu INTEGER NOT NULL,model TEXT NOT NULL DEFAULT '',memory_gb REAL,allowed INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '',updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,host,gpu));
-      CREATE TABLE IF NOT EXISTS ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
-      CREATE TABLE IF NOT EXISTS planned_runs(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
-      CREATE TABLE IF NOT EXISTS run_journal(id TEXT PRIMARY KEY,run TEXT NOT NULL,time REAL NOT NULL,update_index REAL,text TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',by TEXT NOT NULL,created REAL NOT NULL);
-      CREATE INDEX IF NOT EXISTS run_journal_time ON run_journal(run,time);
-    `,
-    );
-    // Journal entries and citations are placed by update alone.
-    const journal = db.prepare("SELECT name FROM pragma_table_info('run_journal')").pluck().all();
-    if (journal.includes('step')) db.exec('ALTER TABLE run_journal DROP COLUMN step');
-    for (const row of db
-      .prepare(
-        "SELECT project,id,citations FROM findings WHERE EXISTS (SELECT 1 FROM json_each(citations) WHERE json_type(value,'$.step') IS NOT NULL)",
-      )
-      .all() as Row[])
-      db.prepare('UPDATE findings SET citations=? WHERE project=? AND id=?').run(
-        JSON.stringify(
-          (JSON.parse(row.citations) as Row[]).map(({ step: _, ...citation }) => citation),
+    // One transaction: a database from before studies and claims is moved over whole or not at
+    // all, and a second start finds nothing left to move.
+    db.transaction(() => {
+      const tables = new Set(
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").pluck().all() as string[],
+      );
+      // Findings became claims: the tables are renamed, and a finding's topic is kept verbatim
+      // as its read-only legacy topic (claims have areas instead).
+      if (tables.has('findings') && !tables.has('claims')) {
+        db.exec('ALTER TABLE findings RENAME TO claims');
+        const columns = db.prepare("SELECT name FROM pragma_table_info('claims')").pluck().all();
+        if (columns.includes('topic')) db.exec('ALTER TABLE claims RENAME COLUMN topic TO legacy_topic');
+      }
+      if (tables.has('finding_versions') && !tables.has('claim_versions'))
+        db.exec('ALTER TABLE finding_versions RENAME TO claim_versions');
+      // Tables from an earlier version gain the columns added since.
+      const added = ensureTables(
+        db,
+        `
+        CREATE TABLE IF NOT EXISTS claims(project TEXT NOT NULL,id TEXT NOT NULL,area TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,validity TEXT NOT NULL DEFAULT 'current',superseded_by TEXT,study_id TEXT,recipe_run TEXT,citations TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',legacy_topic TEXT NOT NULL DEFAULT '',created_by TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,deleted REAL,PRIMARY KEY(project,id));
+        CREATE TABLE IF NOT EXISTS claim_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
+        CREATE TABLE IF NOT EXISTS studies(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
+        CREATE TABLE IF NOT EXISTS study_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
+        CREATE TABLE IF NOT EXISTS recipe_events(id INTEGER PRIMARY KEY,project TEXT NOT NULL,run TEXT NOT NULL,since REAL NOT NULL,reason TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',by TEXT NOT NULL,created REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS recipe_history ON recipe_events(project,since);
+        CREATE TABLE IF NOT EXISTS gpu_inventory(project TEXT NOT NULL,host TEXT NOT NULL,gpu INTEGER NOT NULL,model TEXT NOT NULL DEFAULT '',memory_gb REAL,allowed INTEGER NOT NULL DEFAULT 1,note TEXT NOT NULL DEFAULT '',updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,host,gpu));
+        CREATE TABLE IF NOT EXISTS planned_runs(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
+        CREATE TABLE IF NOT EXISTS run_journal(id TEXT PRIMARY KEY,run TEXT NOT NULL,time REAL NOT NULL,update_index REAL,text TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',by TEXT NOT NULL,created REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS run_journal_time ON run_journal(run,time);
+      `,
+      );
+      // Only when the column is new: a later start must not take a curator's `by` for the author.
+      if (added.includes('claims.created_by')) db.exec('UPDATE claims SET created_by=by');
+      db.exec("UPDATE claims SET status='established' WHERE status='finding'");
+      // Journal entries and citations are placed by update alone.
+      const journal = db.prepare("SELECT name FROM pragma_table_info('run_journal')").pluck().all();
+      if (journal.includes('step')) db.exec('ALTER TABLE run_journal DROP COLUMN step');
+      for (const row of db
+        .prepare(
+          "SELECT project,id,citations FROM claims WHERE EXISTS (SELECT 1 FROM json_each(citations) WHERE json_type(value,'$.step') IS NOT NULL)",
+        )
+        .all() as Row[])
+        db.prepare('UPDATE claims SET citations=? WHERE project=? AND id=?').run(
+          JSON.stringify(
+            (JSON.parse(row.citations) as Row[]).map(({ step: _, ...citation }) => citation),
+          ),
+          row.project,
+          row.id,
+        );
+      this.migrateIdeas(tables.has('ideas'));
+    })();
+  }
+  /**
+   * Ideas became studies: each idea not already a study is copied (open → backlog, promoted →
+   * active, dropped → parked; its evidence and prerequisites become sections of the notes) with
+   * the whole idea kept under `migrated_from` in the study's first version, plans name their
+   * study instead of their idea, and the ideas table is dropped once every idea is accounted for.
+   */
+  private migrateIdeas(ideasExist: boolean) {
+    const db = this.db;
+    if (ideasExist) {
+      const rows = db.prepare('SELECT * FROM ideas ORDER BY project,id').all() as Row[],
+        statuses: Row = { open: 'backlog', promoted: 'active', dropped: 'parked' },
+        original = (row: Row) => ({
+          project: row.project,
+          id: row.id,
+          ...JSON.parse(row.record),
+          created: row.created,
+          updated: row.updated,
+          by: row.by,
+        });
+      for (const row of rows) {
+        if (this.studyRecord(row.project, row.id)) continue;
+        const idea = original(row),
+          sections = (
+            [
+              ['Evidence', idea.evidence],
+              ['Prerequisites', idea.prerequisites],
+            ] as [string, unknown][]
+          )
+            .filter(([, text]) => typeof text === 'string' && text)
+            .map(([heading, text]) => `## ${heading}\n\n${text}`);
+        const record = studyRecordOf({
+          ...studyDefaults(row.id),
+          title: typeof idea.title === 'string' && idea.title ? idea.title : row.id,
+          status: statuses[idea.status] ?? 'backlog',
+          priority: ['high', 'medium', 'low'].includes(idea.priority) ? idea.priority : 'medium',
+          hypothesis: typeof idea.hypothesis === 'string' ? idea.hypothesis : '',
+          notes: sections.join('\n\n'),
+          waits_on: (Array.isArray(idea.waits_on) ? idea.waits_on : []).map((link: Row) =>
+            link?.kind === 'finding' ? { kind: 'claim', id: link.id } : link,
+          ),
+          draft: idea.draft ?? null,
+          source: idea.source ?? null,
+        });
+        this.studyWrite(row.project, row.id, record, {
+          by: row.by,
+          created: row.created,
+          updated: row.updated,
+          extra: { migrated_from: idea },
+        });
+      }
+      // Every idea must be a study made from that very idea before the ideas are dropped; an id
+      // already taken by another study stops the move rather than losing the idea.
+      const first = db.prepare(
+          'SELECT record FROM study_versions WHERE project=? AND id=? AND version=1',
         ),
+        accounted = rows.filter((row) => {
+          const version = first.get(row.project, row.id) as Row | undefined;
+          return (
+            !!version &&
+            JSON.stringify(JSON.parse(version.record).migrated_from) ===
+              JSON.stringify(original(row))
+          );
+        });
+      if (accounted.length !== rows.length)
+        throw Error(
+          `Ideas could not become studies: ${rows
+            .filter((row) => !accounted.includes(row))
+            .map((row) => row.project + ' ' + row.id)
+            .join(', ')} already name other studies.`,
+        );
+      db.exec('DROP TABLE ideas');
+    }
+    for (const row of db
+      .prepare("SELECT project,id,record FROM planned_runs WHERE json_type(record,'$.idea') IS NOT NULL")
+      .all() as Row[]) {
+      const { idea, ...record } = JSON.parse(row.record);
+      record.study ??= idea;
+      db.prepare('UPDATE planned_runs SET record=? WHERE project=? AND id=?').run(
+        JSON.stringify(record),
         row.project,
         row.id,
       );
+    }
+  }
+  /** Runs fn and rolls back what it wrote: a dry run that answers as the real call would. */
+  private rehearse<T>(fn: () => T): T {
+    let result: T;
+    try {
+      this.db.transaction(() => {
+        result = fn();
+        throw rehearsal;
+      })();
+    } catch (error) {
+      if (error !== rehearsal) throw error;
+    }
+    return result!;
   }
 
-  // Findings: one current record per id, every earlier version kept.
-  private findingRow(project: string, id: string) {
+  // Areas: the project's ordered list, which studies and claims are filed under.
+  areas(project: string): string[] {
+    const row = this.db
+      .prepare('SELECT value FROM server_settings WHERE key=?')
+      .get(areasSetting(project)) as Row | undefined;
+    return row ? (JSON.parse(row.value).areas ?? []) : [];
+  }
+  /** Refuses an area that is neither '' (unassigned) nor one of the project's. */
+  private checkArea(project: string, area: string) {
+    if (area && !this.areas(project).includes(area))
+      throw managementError('AREA_UNKNOWN', `${area} is not an area of this project.`, { area });
+  }
+  /**
+   * Sets a project's areas, or renames one everywhere (`rename`: the list, and every study and
+   * claim filed under it, each as a new version). An area still in use is never removed.
+   */
+  areasUpdate(args: Row): Row {
+    if (args.dryRun) return { ...this.rehearse(() => this.areasUpdate({ ...args, dryRun: false })), dryRun: true };
+    return this.db.transaction(() => {
+      const project = args.id,
+        current = this.areas(project),
+        now = Date.now() / 1000,
+        by = args.by ?? '';
+      let next = current,
+        renamed: Row | undefined;
+      if (args.rename) {
+        const { from, to } = args.rename;
+        if (!current.includes(from))
+          throw managementError('AREA_UNKNOWN', `${from} is not an area of this project.`, { area: from });
+        if (from !== to) {
+          // Renaming onto an existing area merges the two.
+          next = current.includes(to)
+            ? current.filter((area) => area !== from)
+            : current.map((area) => (area === from ? to : area));
+          let studies = 0,
+            claims = 0;
+          for (const study of this.studies(project).filter((item) => item.area === from)) {
+            this.studyWrite(project, study.id, { ...studyRecordOf(study), area: to }, { by, previous: study });
+            studies++;
+          }
+          for (const row of this.db
+            .prepare('SELECT * FROM claims WHERE project=? AND area=? AND deleted IS NULL')
+            .all(project, from) as Row[]) {
+            this.claimWrite(project, row.id, { ...this.claimFields(row), area: to }, row, by, now);
+            claims++;
+          }
+          renamed = { from, to, studies, claims };
+        }
+      }
+      if (args.areas) next = args.areas;
+      for (const area of current.map((item) => (item === renamed?.from ? renamed.to : item))) {
+        if (next.includes(area)) continue;
+        const studies = this.studies(project).filter((study) => study.area === area).length,
+          claims = (
+            this.db
+              .prepare('SELECT count(*) n FROM claims WHERE project=? AND area=? AND deleted IS NULL')
+              .get(project, area) as Row
+          ).n;
+        if (studies || claims)
+          throw managementError(
+            'AREA_IN_USE',
+            `${area} is still used by ${studies} studies and ${claims} claims.`,
+            { area, studies, claims },
+            409,
+          );
+      }
+      if (!renamed && JSON.stringify(next) === JSON.stringify(current))
+        return { status: 'unchanged', areas: current };
+      this.db
+        .prepare('INSERT OR REPLACE INTO server_settings(key,value) VALUES(?,?)')
+        .run(areasSetting(project), JSON.stringify({ areas: next }));
+      return { status: 'updated', areas: next, ...(renamed ? { renamed } : {}) };
+    })();
+  }
+
+  // Studies: one current record per id, every version kept (also past a delete).
+  private study(row: Row): Study {
+    return {
+      project: row.project,
+      id: row.id,
+      ...JSON.parse(row.record),
+      version: row.version,
+      created: row.created,
+      updated: row.updated,
+      by: row.by,
+    };
+  }
+  studyRecord(project: string, id: string) {
+    const row = this.db
+      .prepare('SELECT * FROM studies WHERE project=? AND id=?')
+      .get(project, id) as Row | undefined;
+    return row ? this.study(row) : undefined;
+  }
+  /** A project's studies, unordered (Store orders them with their activity). */
+  studies(project: string) {
+    return (this.db.prepare('SELECT * FROM studies WHERE project=?').all(project) as Row[]).map(
+      (row) => this.study(row),
+    );
+  }
+  studyVersions(project: string, id: string) {
     return this.db
-      .prepare('SELECT * FROM findings WHERE project=? AND id=? AND deleted IS NULL')
+      .prepare(
+        'SELECT version,by,time FROM study_versions WHERE project=? AND id=? ORDER BY version DESC',
+      )
+      .all(project, id) as Row[];
+  }
+  /** Stores a study's record as its next version, numbered past any deleted study of that id. */
+  private studyWrite(
+    project: string,
+    id: string,
+    record: Row,
+    options: { by: string; previous?: Study; created?: number; updated?: number; extra?: Row },
+  ) {
+    const now = options.updated ?? Date.now() / 1000,
+      version =
+        (
+          this.db
+            .prepare('SELECT coalesce(max(version),0) n FROM study_versions WHERE project=? AND id=?')
+            .get(project, id) as Row
+        ).n + 1;
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO studies(project,id,record,version,created,updated,by) VALUES(?,?,?,?,?,?,?)',
+      )
+      .run(
+        project,
+        id,
+        JSON.stringify(record),
+        version,
+        options.previous?.created ?? options.created ?? now,
+        now,
+        options.by,
+      );
+    const study = this.studyRecord(project, id)!;
+    this.db
+      .prepare(
+        'INSERT INTO study_versions(project,id,version,record,by,time) VALUES(?,?,?,?,?,?)',
+      )
+      .run(project, id, version, JSON.stringify({ ...study, ...options.extra }), options.by, now);
+    return study;
+  }
+  /** Whether a run is stored and not in the trash. */
+  private runExists(id: string) {
+    return !!this.db.prepare('SELECT 1 FROM runs WHERE id=? AND deleted_at IS NULL').get(id);
+  }
+  private refuseMissingRuns(runs: string[]) {
+    const missing = runs.find((run) => !this.runExists(run));
+    if (missing !== undefined)
+      throw managementError('RUN_NOT_FOUND', `Run not found: ${missing}`, { id: missing }, 404);
+  }
+  /**
+   * Creates or updates a study: omitted fields keep their value, `version` (when given) must be
+   * the current one, a concluded study needs its outcome and any other status clears it.
+   */
+  studySave(args: Row) {
+    return this.db.transaction(() => {
+      const previous = this.studyRecord(args.project, args.id);
+      if (args.version !== undefined && (previous?.version ?? 0) !== args.version)
+        throw managementError(
+          'STUDY_CONFLICT',
+          'This study changed since it was read; reload it before saving.',
+          { id: args.id, version: previous?.version ?? 0 },
+          409,
+        );
+      const base: Row = previous ? studyRecordOf(previous) : studyDefaults(args.id),
+        record = studyRecordOf(
+          Object.fromEntries(
+            studyFields.map((key) => [key, args[key] !== undefined ? args[key] : base[key]]),
+          ),
+        );
+      if (record.status !== 'concluded') record.outcome = null;
+      else if (!record.outcome)
+        throw managementError(
+          'STUDY_OUTCOME_REQUIRED',
+          'A concluded study needs its outcome: adopted, ruled_out or inconclusive.',
+          { id: args.id },
+        );
+      // References are checked when they change, so a study keeps one that later disappeared.
+      if (record.area !== base.area) this.checkArea(args.project, record.area);
+      if (record.baseline && record.baseline !== base.baseline) this.refuseMissingRuns([record.baseline]);
+      const had = new Set((base.runs as Row[]).map((item) => item.run));
+      this.refuseMissingRuns((record.runs as Row[]).map((item) => item.run).filter((run) => !had.has(run)));
+      if (previous && JSON.stringify(record) === JSON.stringify(base))
+        return { status: 'unchanged', study: previous };
+      if (args.dryRun) return { status: previous ? 'updated' : 'created', dryRun: true };
+      return {
+        status: previous ? 'updated' : 'created',
+        study: this.studyWrite(args.project, args.id, record, { by: args.by ?? '', previous }),
+      };
+    })();
+  }
+  /** Attaches runs to a study, or with `remove` detaches them, without a version check. */
+  studyAttach(args: Row) {
+    return this.db.transaction(() => {
+      const study = this.studyRecord(args.project, args.id);
+      if (!study) throw notFound('Study', args.id);
+      let runs = study.runs.map((item) => ({ ...item }));
+      if (args.remove) runs = runs.filter((item) => !args.runs.includes(item.run));
+      else {
+        this.refuseMissingRuns(args.runs);
+        for (const run of new Set<string>(args.runs)) {
+          const attached = runs.find((item) => item.run === run);
+          if (!attached) runs.push(args.note !== undefined ? { run, note: args.note } : { run });
+          else if (args.note !== undefined) attached.note = args.note;
+        }
+        if (runs.length > 500)
+          throw Object.assign(Error('A study holds at most 500 attached runs.'), { statusCode: 400 });
+      }
+      if (JSON.stringify(runs) === JSON.stringify(study.runs)) return { status: 'unchanged', study };
+      if (args.dryRun) return { status: 'updated', dryRun: true };
+      return {
+        status: 'updated',
+        study: this.studyWrite(
+          args.project,
+          args.id,
+          { ...studyRecordOf(study), runs },
+          { by: args.by ?? '', previous: study },
+        ),
+      };
+    })();
+  }
+  /** Deletes a study; its versions stay, and plans keep naming it. */
+  studyDelete(project: string, id: string) {
+    const changes = this.db
+      .prepare('DELETE FROM studies WHERE project=? AND id=?')
+      .run(project, id).changes;
+    return { status: changes ? 'deleted' : 'unchanged' };
+  }
+
+  // Claims: one current record per id, every earlier version kept.
+  private claimRow(project: string, id: string) {
+    return this.db
+      .prepare('SELECT * FROM claims WHERE project=? AND id=? AND deleted IS NULL')
       .get(project, id) as Row | undefined;
   }
-  private finding(row: Row): Finding {
-    const { deleted: _, citations, source, ...rest } = row;
-    return { ...rest, citations: JSON.parse(citations), source: JSON.parse(source) } as Finding;
+  /** Claims replaced by each claim of a project (their superseded_by), by that claim's id. */
+  private supersededBy(project: string) {
+    const map = new Map<string, string[]>();
+    for (const row of this.db
+      .prepare(
+        'SELECT id,superseded_by FROM claims WHERE project=? AND superseded_by IS NOT NULL AND deleted IS NULL ORDER BY id',
+      )
+      .all(project) as Row[])
+      map.set(row.superseded_by, [...(map.get(row.superseded_by) ?? []), row.id]);
+    return map;
   }
-  findingSave(args: Row) {
+  private claim(row: Row, supersedes = this.supersededBy(row.project)): Claim {
+    const { deleted: _, citations, source, ...rest } = row;
+    return {
+      ...rest,
+      supersedes: supersedes.get(row.id) ?? [],
+      citations: JSON.parse(citations),
+      source: JSON.parse(source),
+    } as Claim;
+  }
+  /** A claim's settable fields as stored (citations and source as JSON text). */
+  private claimFields(row: Row) {
+    const { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source } = row;
+    return { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source };
+  }
+  /** Stores a claim's fields as its next version, numbered past any deleted claim of that id. */
+  private claimWrite(project: string, id: string, next: Row, old: Row | undefined, by: string, now: number) {
+    const version =
+      (
+        this.db
+          .prepare('SELECT coalesce(max(version),0) n FROM claim_versions WHERE project=? AND id=?')
+          .get(project, id) as Row
+      ).n + 1;
+    // A deleted claim with the same id is replaced, keeping its versions.
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO claims(project,id,area,title,body,status,validity,superseded_by,study_id,recipe_run,citations,source,legacy_topic,created_by,version,created,updated,by,deleted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)',
+      )
+      .run(
+        project,
+        id,
+        next.area,
+        next.title,
+        next.body,
+        next.status,
+        next.validity,
+        next.superseded_by,
+        next.study_id,
+        next.recipe_run,
+        next.citations,
+        next.source,
+        old?.legacy_topic ?? '',
+        old?.created_by ?? by,
+        version,
+        old?.created ?? now,
+        now,
+        by,
+      );
+    const claim = this.claim(this.claimRow(project, id)!);
+    this.db
+      .prepare('INSERT OR REPLACE INTO claim_versions(project,id,version,record,by,time) VALUES(?,?,?,?,?,?)')
+      .run(project, id, version, JSON.stringify(claim), by, now);
+    return claim;
+  }
+  /**
+   * Creates or updates a claim. Omitted fields keep their value, or for a new claim take
+   * `inherited`'s (claim_supersede) or the defaults; a new claim records the project's recipe
+   * run unless given one. References are checked when they change.
+   */
+  claimSave(args: Row, inherited: Row = {}) {
     return this.db.transaction(() => {
       const now = Date.now() / 1000,
-        old = this.findingRow(args.project, args.id);
+        old = this.claimRow(args.project, args.id);
       if (args.version !== undefined && (old?.version ?? 0) !== args.version)
         throw managementError(
-          'FINDING_CONFLICT',
-          'This finding changed since it was read; reload it before saving.',
+          'CLAIM_CONFLICT',
+          'This claim changed since it was read; reload it before saving.',
           { id: args.id, version: old?.version ?? 0 },
           409,
         );
+      if (args.area !== undefined && args.area !== old?.area) this.checkArea(args.project, args.area);
+      if (args.study_id != null && args.study_id !== old?.study_id && !this.studyRecord(args.project, args.study_id))
+        throw notFound('Study', args.study_id);
+      const replacing = args.superseded_by != null && args.superseded_by !== old?.superseded_by;
+      if (replacing) {
+        if (args.superseded_by === args.id)
+          throw managementError('CLAIM_SUPERSEDE_SELF', 'A claim cannot supersede itself.', { id: args.id });
+        if (!this.claimRow(args.project, args.superseded_by)) throw notFound('Claim', args.superseded_by);
+      }
+      const pick = (key: string, fallback: unknown) =>
+        args[key] !== undefined ? args[key] : old ? old[key] : (inherited[key] ?? fallback);
       const next = {
-        topic: args.topic ?? old?.topic ?? '',
-        title: args.title ?? old?.title ?? args.id,
-        body: args.body ?? old?.body ?? '',
-        status: args.status ?? old?.status ?? 'finding',
+        area: pick('area', ''),
+        title: pick('title', args.id),
+        body: pick('body', ''),
+        status: pick('status', 'established'),
+        validity: args.validity ?? (replacing ? 'superseded' : (old?.validity ?? 'current')),
+        superseded_by: pick('superseded_by', null),
+        study_id: pick('study_id', null),
+        recipe_run:
+          args.recipe_run !== undefined
+            ? args.recipe_run
+            : old
+              ? old.recipe_run
+              : (this.recipe(args.project).current?.run ?? null),
         citations: JSON.stringify(args.citations ?? (old ? JSON.parse(old.citations) : [])),
-        source: JSON.stringify(args.source ?? (old ? JSON.parse(old.source) : null)),
+        source: JSON.stringify(args.source !== undefined ? args.source : old ? JSON.parse(old.source) : null),
       };
       if (
         old &&
         (Object.keys(next) as (keyof typeof next)[]).every((key) => next[key] === old[key])
       )
-        return { status: 'unchanged', finding: this.finding(old) };
+        return { status: 'unchanged', claim: this.claim(old) };
       if (args.dryRun) return { status: old ? 'updated' : 'created', dryRun: true };
-      // Versions continue past a deleted finding with the same id.
-      const version =
-          (
-            this.db
-              .prepare('SELECT coalesce(max(version),0) n FROM finding_versions WHERE project=? AND id=?')
-              .get(args.project, args.id) as Row
-          ).n + 1,
-        by = args.by ?? '';
-      // A deleted finding with the same id is replaced, keeping its versions.
-      this.db
-        .prepare(
-          'INSERT OR REPLACE INTO findings(project,id,topic,title,body,status,citations,source,version,created,updated,by,deleted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)',
-        )
-        .run(
-          args.project,
-          args.id,
-          next.topic,
-          next.title,
-          next.body,
-          next.status,
-          next.citations,
-          next.source,
-          version,
-          old?.created ?? now,
-          now,
-          by,
-        );
-      const finding = this.finding(this.findingRow(args.project, args.id)!);
-      this.db
-        .prepare(
-          'INSERT OR REPLACE INTO finding_versions(project,id,version,record,by,time) VALUES(?,?,?,?,?,?)',
-        )
-        .run(args.project, args.id, version, JSON.stringify(finding), by, now);
-      return { status: old ? 'updated' : 'created', finding };
+      return {
+        status: old ? 'updated' : 'created',
+        claim: this.claimWrite(args.project, args.id, next, old, args.by ?? '', now),
+      };
     })();
   }
-  findingGet(project: string, id: string) {
-    const row = this.findingRow(project, id);
-    if (!row) throw notFound('Finding', id);
+  /**
+   * Replaces a claim with another (claim_supersede): `new_id` is created from the fields given,
+   * its area, status and study defaulting to the old claim's, or updated when it exists; the old
+   * claim then names it in superseded_by and becomes superseded. One transaction.
+   */
+  claimSupersede(args: Row): Row {
+    if (args.dryRun) {
+      const { status } = this.rehearse(() => this.claimSupersede({ ...args, dryRun: false }));
+      return { status, dryRun: true };
+    }
+    return this.db.transaction(() => {
+      if (args.id === args.new_id)
+        throw managementError('CLAIM_SUPERSEDE_SELF', 'A claim cannot supersede itself.', { id: args.id });
+      const old = this.claimRow(args.project, args.id);
+      if (!old) throw notFound('Claim', args.id);
+      const exists = !!this.claimRow(args.project, args.new_id);
+      if (!exists && (args.title === undefined || args.body === undefined))
+        throw Object.assign(
+          Error(`Claim ${args.new_id} does not exist yet; give its title and body.`),
+          { statusCode: 400 },
+        );
+      const fields: Row = { project: args.project, id: args.new_id, by: args.by };
+      for (const key of ['title', 'body', 'status', 'area', 'citations', 'study_id', 'source'])
+        if (args[key] !== undefined) fields[key] = args[key];
+      const made = this.claimSave(fields, {
+          area: old.area,
+          status: old.status,
+          study_id: old.study_id,
+        }),
+        replaced = this.claimSave({
+          project: args.project,
+          id: args.id,
+          superseded_by: args.new_id,
+          validity: 'superseded',
+          by: args.by,
+        });
+      return {
+        status: made.status === 'unchanged' && replaced.status === 'unchanged' ? 'unchanged' : 'superseded',
+        claim: this.claimGet(args.project, args.new_id).claim,
+        superseded: this.claimGet(args.project, args.id).claim,
+      };
+    })();
+  }
+  claimGet(project: string, id: string) {
+    const row = this.claimRow(project, id);
+    if (!row) throw notFound('Claim', id);
     const versions = (
       this.db
         .prepare(
-          'SELECT version,record,by,time FROM finding_versions WHERE project=? AND id=? ORDER BY version DESC',
+          'SELECT version,record,by,time FROM claim_versions WHERE project=? AND id=? ORDER BY version DESC',
         )
         .all(project, id) as Row[]
     ).map((item) => ({ ...item, record: JSON.parse(item.record) }));
-    return { finding: this.finding(row), versions };
+    return { claim: this.claim(row), versions };
   }
-  findingDelete(project: string, id: string) {
-    if (!this.findingRow(project, id)) return { status: 'unchanged' };
+  claimDelete(project: string, id: string) {
+    if (!this.claimRow(project, id)) return { status: 'unchanged' };
     this.db
-      .prepare('UPDATE findings SET deleted=? WHERE project=? AND id=?')
+      .prepare('UPDATE claims SET deleted=? WHERE project=? AND id=?')
       .run(Date.now() / 1000, project, id);
     return { status: 'deleted' };
   }
-  /** A project's findings by topic, or those citing one run. */
-  findings(project: string, run?: string) {
+  /**
+   * A project's claims by area, then status, newest first, narrowed by validity, area, status,
+   * a cited run or the study they came from.
+   */
+  claims(project: string, filter: Row = {}) {
+    const supersedes = this.supersededBy(project);
     return (
       this.db
         .prepare(
-          'SELECT * FROM findings WHERE project=? AND deleted IS NULL ORDER BY topic,status,updated DESC',
+          'SELECT * FROM claims WHERE project=? AND deleted IS NULL ORDER BY area,status,created DESC',
         )
         .all(project) as Row[]
     )
-      .map((row) => this.finding(row))
-      .filter((finding) => !run || finding.citations.some((citation) => citation.run === run));
+      .map((row) => this.claim(row, supersedes))
+      .filter(
+        (claim) =>
+          (!filter.validity || claim.validity === filter.validity) &&
+          (filter.area === undefined || claim.area === filter.area) &&
+          (!filter.status || claim.status === filter.status) &&
+          (!filter.study || claim.study_id === filter.study) &&
+          (!filter.run || claim.citations.some((citation) => citation.run === filter.run)),
+      );
   }
 
   // The current best recipe: the latest event by `since`, with the whole history.
@@ -357,10 +884,10 @@ export class Ledger {
       ...optional('config_yaml', field('config_yaml', null)),
       ...optional('resume_run', field('resume_run', null)),
       ...optional('resources', field('resources', null)),
+      ...optional('study', field('study', null)),
       // Kept by the server, never set by a save.
       ...optional('run', previous?.run ?? null),
       ...optional('binding', previous?.binding ?? null),
-      ...optional('idea', previous?.idea ?? null),
       ...optional('claim', previous?.claim ?? null),
       ...optional('allocation', previous?.allocation ?? null),
       ...optional('events', previous?.events?.length ? previous.events : null),
@@ -584,111 +1111,19 @@ export class Ledger {
     return { status: changes ? 'deleted' : 'unchanged', removed: changes };
   }
 
-  // Ideas: the backlog of experiments not yet planned.
-  private idea(row: Row): Idea {
-    return {
-      project: row.project,
-      id: row.id,
-      ...JSON.parse(row.record),
-      created: row.created,
-      updated: row.updated,
-      by: row.by,
-    };
-  }
-  ideaRecord(project: string, id: string) {
-    const row = this.db
-      .prepare('SELECT * FROM ideas WHERE project=? AND id=?')
-      .get(project, id) as Row | undefined;
-    return row ? this.idea(row) : undefined;
-  }
-  /** A project's ideas: open first, then by priority, then the latest changed. */
-  ideas(project: string, status?: IdeaStatus) {
-    const order: Record<IdeaStatus, number> = { open: 0, promoted: 1, dropped: 2 };
-    return (
-      this.db.prepare('SELECT * FROM ideas WHERE project=?').all(project) as Row[]
-    )
-      .map((row) => this.idea(row))
-      .filter((idea) => !status || idea.status === status)
-      .sort(
-        (a, b) =>
-          order[a.status] - order[b.status] ||
-          priorities[a.priority] - priorities[b.priority] ||
-          b.updated - a.updated,
-      );
-  }
-  /** Creates or updates an idea. Callers set open or dropped; promoted comes from a plan. */
-  ideaSave(args: Row) {
-    const now = Date.now() / 1000,
-      previous = this.ideaRecord(args.project, args.id);
-    const field = <K extends keyof Idea>(key: K, fallback: Idea[K]): Idea[K] =>
-      (args[key] !== undefined ? args[key] : (previous?.[key] ?? fallback)) as Idea[K];
-    let status = field('status', 'open');
-    // A promoted idea stays promoted while its plan is linked, unless it is dropped.
-    if (previous?.status === 'promoted' && args.status === 'open' && previous.plan)
-      status = 'promoted';
-    const record = {
-      title: field('title', args.id),
-      hypothesis: field('hypothesis', ''),
-      evidence: field('evidence', ''),
-      prerequisites: field('prerequisites', ''),
-      waits_on: field('waits_on', []),
-      priority: field('priority', 'medium'),
-      status,
-      plan: args.plan !== undefined ? args.plan : (previous?.plan ?? null),
-      draft: field('draft', null),
-      source: field('source', null),
-    };
-    const old = previous
-      ? JSON.stringify({
-          title: previous.title,
-          hypothesis: previous.hypothesis,
-          evidence: previous.evidence,
-          prerequisites: previous.prerequisites,
-          waits_on: previous.waits_on,
-          priority: previous.priority,
-          status: previous.status,
-          plan: previous.plan,
-          draft: previous.draft,
-          source: previous.source,
-        })
-      : null;
-    if (old === JSON.stringify(record)) return { status: 'unchanged', idea: previous };
-    if (args.dryRun) return { status: previous ? 'updated' : 'created', dryRun: true };
-    this.db
-      .prepare(
-        'INSERT OR REPLACE INTO ideas(project,id,record,created,updated,by) VALUES(?,?,?,?,?,?)',
-      )
-      .run(
-        args.project,
-        args.id,
-        JSON.stringify(record),
-        previous?.created ?? now,
-        now,
-        args.by ?? '',
-      );
-    return {
-      status: previous ? 'updated' : 'created',
-      idea: this.ideaRecord(args.project, args.id)!,
-    };
-  }
-  ideaDelete(project: string, id: string) {
-    const changes = this.db
-      .prepare('DELETE FROM ideas WHERE project=? AND id=?')
-      .run(project, id).changes;
-    return { status: changes ? 'deleted' : 'unchanged' };
-  }
-
   /** Removes a project's ledger with the project (`project_delete`). */
   deleteProject(project: string) {
     for (const table of [
-      'findings',
-      'finding_versions',
+      'claims',
+      'claim_versions',
+      'studies',
+      'study_versions',
       'recipe_events',
       'planned_runs',
       'gpu_inventory',
-      'ideas',
     ])
       this.db.prepare(`DELETE FROM ${table} WHERE project=?`).run(project);
+    this.db.prepare('DELETE FROM server_settings WHERE key=?').run(areasSetting(project));
     this.db
       .prepare('DELETE FROM run_journal WHERE substr(run,1,?)=?')
       .run(project.length + 1, project + '/');
