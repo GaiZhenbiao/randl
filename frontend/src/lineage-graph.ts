@@ -116,8 +116,6 @@ export type Plan = {
   claim?: { by: string; host: string; at: number } | null;
   /** The study it belongs to. */
   study?: string | null;
-  /** The idea it was promoted from (removed with the Ideas backlog). */
-  idea?: string | null;
   /** The GPUs it asks for. */
   resources?: GpuRequest | null;
   /** The host and GPUs given to it by a claim, until its run ends. */
@@ -718,26 +716,6 @@ export type InventoryGpu = {
   allowed: boolean;
   note: string;
 };
-/** What an idea waits on before it can be planned. */
-export type IdeaLink = { kind: 'run' | 'plan' | 'finding'; id: string };
-/** A backlog entry: an experiment worth running once what it waits on is in. */
-export type Idea = {
-  id: string;
-  title: string;
-  hypothesis: string;
-  evidence: string;
-  prerequisites: string;
-  waits_on: IdeaLink[];
-  priority: 'high' | 'medium' | 'low';
-  status: 'open' | 'promoted' | 'dropped';
-  plan: string | null;
-  draft: Record<string, Json> | null;
-  source: Source | null;
-  created: number;
-  updated: number;
-  by: string;
-};
-
 /** What a study waits on; `met` and `state` come from study_get (live completion status). */
 export type StudyLink = { kind: 'run' | 'plan' | 'study' | 'claim'; id: string };
 export type StudyStatus = 'backlog' | 'active' | 'parked' | 'concluded';
