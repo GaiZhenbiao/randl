@@ -706,9 +706,9 @@
     if (next !== draft.proposed) draft.name = draft.proposed = next;
   });
   /**
-   * Opens the editor on a new plan for a study: the plan fields its draft keeps, its baseline
-   * (else the draft's) and the draft's hypothesis (else the study's). A kept name that is
-   * already a plan's ID gives way to the next free version, so the plan is new.
+   * Opens the editor on a new plan for a study: the plan fields its draft keeps, with the
+   * study's baseline and hypothesis (else the draft's). A kept name that is already a plan's
+   * ID gives way to the next free version, so the plan is new.
    */
   async function queueFrom(id: string) {
     try {
@@ -729,7 +729,7 @@
           run: null,
           study: study.id,
           baseline: study.baseline || text(kept.baseline),
-          hypothesis: text(kept.hypothesis) || study.hypothesis,
+          hypothesis: study.hypothesis || text(kept.hypothesis),
         } as Partial<Plan> & Record<string, unknown>,
         false,
       );
