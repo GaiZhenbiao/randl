@@ -1736,7 +1736,9 @@
           <div class="span-8">
             <TextInput
               labelText={$t('plans.edit.name')}
-              helperText={draft.created ? '' : $t('plans.edit.nameHelp')}
+              helperText={draft.created || draft.name !== draft.proposed
+                ? ''
+                : $t('plans.edit.nameHelp')}
               bind:value={draft.name}
             />
           </div>
@@ -1856,6 +1858,7 @@
             {planDerived?.estimate
               ? $t('plans.edit.estimatedHoursPace', {
                   hours: $number(Number(planDerived.estimate.hours.toFixed(1))),
+                  updates: $number(planDerived.updates ?? 0),
                   host: planDerived.estimate.host,
                 })
               : $t('plans.edit.estimatedHoursHelp')}
@@ -2018,6 +2021,11 @@
   </Modal>{/if}
 
 <style>
+  /* A heading's actions wrap below it on phones rather than widening the page. */
+  .plans-heading,
+  .plans-heading-actions {
+    flex-wrap: wrap;
+  }
   /* The study a queued or running plan is an arm of, under its name. */
   .queue-study {
     display: block;

@@ -445,7 +445,8 @@ try {
   await queue.locator('#plan-q5').getByRole('button', { name: 'Edit plan' }).click();
   const studyEditor = page.getByRole('dialog', { name: 'Edit plan' });
   await studyEditor.getByRole('combobox', { name: 'Study' }).fill('Wider');
-  await studyEditor.getByRole('option', { name: /Wider floor/ }).click();
+  // The menu is not inside the dialog's element; it is the only one open.
+  await page.getByRole('option', { name: /Wider floor/ }).click();
   const request = page.waitForRequest((item) => item.url().endsWith('/api/tools/plan_save'));
   await studyEditor.getByRole('button', { name: 'Save plan' }).click();
   assert.deepEqual((await request).postDataJSON(), {
