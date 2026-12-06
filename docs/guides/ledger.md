@@ -1,7 +1,8 @@
 # Experiment ledger
 
-Beside its runs, each project keeps what was learned from them: findings, run journals,
-verdicts, the best recipe and evidence. The ledger lives in randl's database, is edited through
+Beside its runs, each project keeps what was learned from them: studies, knowledge (claims),
+run journals, verdicts, the best recipe and evidence, filed under the project's areas. The
+ledger lives in randl's database, is edited through
 [tools](../reference/tools.md#experiment-ledger) (each also a CLI command), and is never sent to
 or read from the W&B SDK.
 
@@ -11,28 +12,193 @@ Every ledger record follows the same rules:
   backfill script can run twice.
 - **`by`.** Every change names its author, and the audit log keeps it with the arguments.
 - **`dryRun`.** Reports `created`, `updated` or `unchanged` without writing.
-- **`source`.** Findings, journal entries, recipe promotions, plans and evidence may carry
-  `{document, lines: [first, last], quote}`, shown as where the record came from.
+- **`source`.** Studies, claims, journal entries, recipe promotions, plans and evidence may carry
+  `{document, section, lines: [first, last], quote}`, shown as where the record came from.
 
 The built-in Assistant cannot use the ledger tools; scripts, the CLI and coding agents can.
 
-## Findings
+## Studies
 
-A finding is a Markdown note under a topic that cites the runs (and updates) it rests on. Its
-status is `finding` or `ruled_out`. The **Findings** page lists them with search, topic and
-status filters, and shows the open one beside the list with a chart of the lineage metric for
-each cited run, marking the cited update.
+A study is one investigation: a hypothesis, the baseline it is judged against, and the runs
+that test it, its **arms**. It moves through four statuses:
+
+| Status      | Meaning                                                                |
+| ----------- | ---------------------------------------------------------------------- |
+| `backlog`   | Not started; ordered by priority. The default for a new study.         |
+| `active`    | Its arms are running or waiting for a verdict.                         |
+| `parked`    | Set aside without a conclusion.                                        |
+| `concluded` | Decided. Needs an `outcome`: `adopted`, `ruled_out` or `inconclusive`. |
+
+Saving a study as `concluded` without an outcome is refused with `STUDY_OUTCOME_REQUIRED`;
+moving it to any other status clears the outcome. The `decision` field holds the decision
+summary in Markdown.
+
+| Field        | Meaning                                                                    |
+| ------------ | -------------------------------------------------------------------------- |
+| `title`      | One line naming the question                                               |
+| `area`       | One of the project's [areas](#areas), or empty                             |
+| `priority`   | `high`, `medium` (default) or `low`; orders the backlog                    |
+| `hypothesis` | What the arms test                                                         |
+| `notes`      | Living Markdown: evidence, prerequisites, what was tried                   |
+| `baseline`   | The full ID of the run the arms are compared with                          |
+| `metrics`    | Up to four metric keys to compare; none means the Lineage settings' metric |
+| `waits_on`   | Runs, plans, studies and claims that must come first                       |
+| `runs`       | Runs attached by hand, each with an optional note                          |
+| `draft`      | Plan fields kept for the study's next plan                                 |
+| `outcome`    | `adopted`, `ruled_out` or `inconclusive`; set only while concluded         |
+| `decision`   | What the arms showed and what changes because of it                        |
 
 ```sh
-randl findings save --project team/navigation --id width-helps --topic Model \
-  --title "A wider policy reaches a higher return" --body-file finding.md \
+randl areas set --project team/navigation --areas 'Model,Exploration' --by me
+randl studies save --project team/navigation --id width --title 'Does a wider policy learn faster?' \
+  --area Model --status active --priority high --baseline team/navigation/base01 \
+  --metrics eval/return,eval/success \
+  --json '{"hypothesis": "Doubling the hidden layer raises return at equal updates"}' --by me
+randl studies list --project team/navigation --status active
+randl studies get --project team/navigation --id width
+```
+
+### Arms
+
+A study has many runs, and a run belongs to a study when any of these holds:
+
+- it logs `lineage.study` equal to the study's ID (see
+  [the lineage block](../reference/lineage-block.md));
+- it carries out a [plan](planning.md#2-write-plans) whose `study` is the study's ID, bound
+  through `lineage.plan` or by name;
+- it is attached to the study;
+- it is the study's baseline.
+
+Attach runs that did not log the study, such as runs started before it or diagnostics:
+
+```sh
+randl studies attach --project team/navigation --id width --runs team/navigation/wide02 \
+  --note 'Started before the study' --by me
+randl studies detach --project team/navigation --id width --runs team/navigation/wide02 --by me
+randl studies list --project team/navigation --run team/navigation/wide02
+```
+
+[`study_get`](../reference/tools.md#study_get) lists the baseline first, then the arms. An
+evaluation, diagnostic or calibration run attached only by hand is listed as evidence, not as
+an arm. Each arm carries its state, verdict, progress, the recent mean of each study metric
+over the Lineage window (as Lineage cards show it), its delta against the baseline's value,
+and how many config keys differ from the baseline, with the first six named. The study's
+plans that have no run yet are listed with their queue position.
+
+[`studies_list`](../reference/tools.md#studies_list) orders studies active, backlog, parked,
+then concluded, and adds to each:
+
+- `activity`: its arms running and finished, and its plans still queued;
+- `needs_verdict`: the study is active, has at least one arm, and nothing of it is running or
+  queued;
+- `ready`: everything in `waits_on` is met.
+
+An item in `waits_on` is met when its run exists and is not running, its plan is done, stopped
+or cancelled, its study is concluded, or its claim exists. `study_get` returns each with its
+live state; an item that no longer exists is unmet, with state `missing`.
+
+### Notes and versions
+
+Every change to a study keeps the previous version. A save may name the `version` it started
+from; a save over a newer version is refused with `STUDY_CONFLICT`, so two editors cannot
+overwrite each other's notes. Omitted fields keep their value, and saving the same content
+reports `unchanged` without a new version. Attaching and detaching runs takes no version.
+
+```sh
+randl studies save --project team/navigation --id width --notes-file width.md --version 3 --by me
+```
+
+### Concluding
+
+Judge each arm with its [verdict](#verdicts), then conclude the study with its outcome and
+decision, and record what it established as [claims](#knowledge):
+
+```sh
+randl studies save --project team/navigation --id width --status concluded --outcome adopted \
+  --json '{"decision": "Adopt the 1024-unit layer: return rose by 11 at update 20000."}' --by me
+```
+
+Deleting a study keeps its versions; plans and claims that name it keep the ID.
+
+On the **Studies** page, studies sit under status tabs with search and an area filter. The open
+study shows its arms against the baseline, a chart of the baseline and arms, its waiting plans,
+notes and the claims distilled from it. **Queue plan** opens the plan editor for the study,
+**Attach run or diagnostic** attaches a run, and a concluded study offers **Distill claim**.
+The Lineage panel and a run's overview link to the studies the run belongs to.
+
+## Knowledge
+
+A claim is a Markdown statement of what a project established or ruled out, citing the runs
+(and updates) it rests on. Claims are the project's knowledge, filed by area.
+
+| Field           | Meaning                                                                     |
+| --------------- | --------------------------------------------------------------------------- |
+| `status`        | `established` or `ruled_out`                                                |
+| `validity`      | `current` (default), `superseded` or `historical`                           |
+| `superseded_by` | The claim that replaced this one                                            |
+| `supersedes`    | The claims this one replaced (read only)                                    |
+| `study_id`      | The study it was distilled from                                             |
+| `recipe_run`    | The best recipe when the claim was made; captured on creation unless given  |
+| `citations`     | Runs, optionally at an update, each with an optional note                   |
+| `legacy_topic`  | Read only: the topic of a claim imported from an earlier ledger, else empty |
+| `created_by`    | Read only: who first wrote it; later edits change only `by`                 |
+
+```sh
+randl knowledge save --project team/navigation --id width-helps --area Model --study width \
+  --title 'A wider policy reaches a higher return' --body-file claim.md \
   --cite team/navigation/wide02@10000 --by me
+randl knowledge list --project team/navigation --validity current --area Model
+randl knowledge get --project team/navigation --id width-helps
+```
+
+`knowledge list` returns every claim unless `--validity` narrows it; `--status`, `--study` and
+`--run` (claims citing that run) narrow it further.
+
+### Supersession
+
+When a later result replaces a claim, supersede it. One step creates the new claim (its area,
+status and study default to the old claim's), points the old one at it with `superseded_by`
+and marks it `superseded`; both changes are versioned, and repeating the step changes nothing.
+A claim cannot supersede itself (`CLAIM_SUPERSEDE_SELF`).
+
+```sh
+randl knowledge supersede --project team/navigation --id width-helps --new-id width-saturates \
+  --title 'Width helps up to 1024 units' --body-file claim.md \
+  --cite team/navigation/wide03@20000 --by me
+```
+
+A claim that no longer applies but was not replaced, such as one about a retired environment,
+is marked `historical`:
+
+```sh
+randl knowledge save --project team/navigation --id dense-reward --validity historical --by me
 ```
 
 Every edit keeps the previous version. A save may name the `version` it started from; a save
-over a newer version is refused with `FINDING_CONFLICT`, so two editors cannot overwrite each
-other. Deleting a finding keeps its versions. A run's overview and its Lineage panel list the
-findings that cite it.
+over a newer version is refused with `CLAIM_CONFLICT`. Deleting a claim keeps its versions. A
+run's overview and its Lineage panel list the claims that cite it.
+
+The **Knowledge** page lists claims by area, current ones by default, with search and filters
+for area, type (established or ruled out) and validity. The open claim shows beside the list
+with one chart of its cited runs on the Lineage metric, marking each cited update, and links
+to the claim that superseded it. **Supersede…** replaces the open claim.
+
+## Areas
+
+Areas are a project's ordered list of subjects, such as `Model` or `Exploration`, that studies
+and claims are filed under. A study's or claim's `area` must be empty or one of them
+(`AREA_UNKNOWN` otherwise). Edit them in the project's **Settings → Areas**, or:
+
+```sh
+randl areas get --project team/navigation
+randl areas set --project team/navigation --areas 'Model,Exploration,Rewards' --by me
+randl areas set --project team/navigation --rename Rewards=Reward --by me
+```
+
+`--areas` replaces the list, in order. Removing an area that a study or claim still uses is
+refused with `AREA_IN_USE`, with how many of each use it. `--rename` renames an area
+everywhere in one step, saving each study and claim under it as a new version; renaming onto
+an existing area merges the two.
 
 ## Run journals
 
@@ -94,8 +260,8 @@ randl recipe get --project team/navigation
 
 Evaluations, diagnostics and calibration studies are runs of their own with a `job_type` of
 `evaluation`, `diagnostic` or `calibration`, naming the runs they examine in
-`lineage.examines`. The examined run's Lineage panel lists them and their files, and findings
-can cite them.
+`lineage.examines`. The examined run's Lineage panel lists them and their files, claims can
+cite them, and studies can attach them.
 
 Log one with the SDK (`wandb.init(job_type="evaluation", config={"lineage": {"examines": [...]}})`),
 or import one made earlier with [`evidence_save`](../reference/tools.md#evidence_save), dated

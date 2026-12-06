@@ -1,12 +1,14 @@
 ---
 name: randl-planning
-description: Plan training runs in randl and run its GPU queue - register hosts, their GPUs and the SSH tunnels (connectors) that connect them, write plans with GPU requests and exact configs, reorder, claim, release and cancel queued plans, manage the ideas backlog, write resume plans, and build a host agent against plan_claim. Use when asked to queue or schedule runs, plan the next experiments, allocate GPUs, or write the per-host agent that launches randl plans.
+description: Plan training runs in randl and run its GPU queue - register hosts, their GPUs and the SSH tunnels (connectors) that connect them, write plans with GPU requests, exact configs and the study each run is an arm of, reorder, claim, release and cancel queued plans, write resume plans, and build a host agent against plan_claim that logs each run's plan and study. Use when asked to queue or schedule runs, queue the arms of a study, allocate GPUs, or write the per-host agent that launches randl plans.
 ---
 
 # Planning and the GPU queue in randl
 
-Plans are runs to try next. Waiting plans form one queue; host agents report free GPUs to
-`plan_claim` and get a plan with its exact config and GPU IDs. Details:
+Plans are runs to try next: execution and GPU scheduling only. What a plan investigates is its
+study (the randl-tracking skill opens, judges and concludes studies). Waiting plans form one
+queue; host agents report free GPUs to `plan_claim` and get a plan with its exact config and
+GPU IDs. Details:
 [planning guide](../../../docs/guides/planning.md),
 [tools](../../../docs/reference/tools.md#planning).
 
@@ -61,10 +63,12 @@ start; ask the person.
 
 ```sh
 randl plans save --project team/navigation --id v5 --name v5_wider_still \
-  --json '{"change": "Hidden layer widened from 512 to 1024 units", "hypothesis": "The gain from width has not saturated", "rule": "Stop if return trails v2 by 10 at update 15000", "baseline": "team/navigation/wide02", "resources": {"gpus": 2, "min_memory_gb": 24}}' \
+  --json '{"study": "width", "change": "Hidden layer widened from 512 to 1024 units", "hypothesis": "The gain from width has not saturated", "rule": "Stop if return trails v2 by 10 at update 15000", "baseline": "team/navigation/wide02", "resources": {"gpus": 2, "min_memory_gb": 24}}' \
   --config-yaml-file configs/v5.yaml --by me
 ```
 
+- `study`: the study the run is an arm of (must exist: `LEDGER_NOT_FOUND`; `null` removes it).
+  Changing it on a claimed or started plan leaves the claim, GPUs, status and run alone.
 - `resources`: `gpus` (on one host), optional `min_memory_gb`, `model` (substring), `hosts`.
 - `config_yaml` is returned verbatim to the agent: pass the real file, not a summary. randl
   derives where the run starts (`starts_from`) and its `updates` from it; there are no fields
@@ -102,18 +106,19 @@ run logging. `started`, `done` and `stopped` are set by randl from the claim and
 To continue an existing run: `"resume_run": "team/navigation/wide02"` in the plan JSON. The
 resumed run must log `lineage.plan` = the new plan's ID; resume plans never bind by name.
 
-## 5. Ideas
+## 5. Plans for a study
+
+Queue each arm of a study as a plan naming it; set or change the study of an existing plan:
 
 ```sh
-randl ideas save --project team/navigation --id curriculum --title 'Curriculum over obstacle density' \
-  --priority high --json '{"hypothesis": "Starting sparse speeds up early learning", "waits_on": [{"kind": "plan", "id": "v5"}]}' --by me
-randl ideas promote --project team/navigation --id curriculum --json '{"resources": {"gpus": 1}}' --by me
-randl ideas from-plan --project team/navigation --plan v6 --by me
-randl ideas list --project team/navigation
+randl studies list --project team/navigation --status backlog
+randl plans save --project team/navigation --id v6 --json '{"study": "curriculum"}' --by me
+randl plans list --project team/navigation
 ```
 
-`IDEA_PLAN_EXISTS`: the plan ID is taken; pass `--plan NEW_ID`. `PLAN_NOT_WAITING`: only
-waiting or cancelled plans become ideas.
+`ready: true` on a backlog study means everything it waits on is met: a candidate for the next
+plans. The Plans page shows these as **Backlog ready**. Move the study to `active` when its
+first arm is queued (`randl studies save --project P --id ID --status active --by me`).
 
 ## 6. A host agent
 
@@ -126,7 +131,8 @@ Loop on each training host (the guide has a complete Python version):
 3. Call `plan_claim` (the request below).
 4. On `"status": "claimed"` and no `"repeat": true`: write `plan.config_yaml` to a file and
    launch with `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<gpu_ids>`. The run must log
-   `{"lineage": {"plan": plan.id, "compute": {...gpu_ids...}}}` at start; that binds it.
+   `{"lineage": {"plan": plan.id, "study": plan.study, "compute": {...gpu_ids...}}}` at start
+   (`study` only when set); that binds it to the plan and the study.
 5. `"empty"` or `"held"`: launch nothing. Sleep about a minute and repeat.
 
 ```http
@@ -144,4 +150,6 @@ POST /api/tools/plan_claim
 - [ ] Hosts reached through a tunnel have a connector that shows `up` (`randl connectors list`).
 - [ ] Every plan has `resources` and the exact `config_yaml`.
 - [ ] `randl plans claim … --dry-run` returns the plan you expect before agents run.
-- [ ] After launch, the plan shows `started` and its run appears in `randl plans list`.
+- [ ] Plans that test a study name it in `study`.
+- [ ] After launch, the plan shows `started` and its run appears in `randl plans list` and as
+      an arm in `randl studies get`.

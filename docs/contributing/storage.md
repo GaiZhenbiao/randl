@@ -30,7 +30,7 @@ data directory (`Store` in `backend/src/database.ts`) works like this:
 
 1. If the database has tables and `user_version` is not 2, the server refuses to start with
    "This data directory uses an unsupported randl storage format". There is no reader for
-   older formats and no conversion at startup.
+   older formats and no conversion between formats at startup.
 2. A new, empty database gets 4096-byte pages and `auto_vacuum=INCREMENTAL`. These can only
    be set before the first table exists.
 3. Every database is opened in WAL mode with `journal_size_limit` at 64 MiB.
@@ -61,6 +61,24 @@ it at the next start. `tests/schema-upgrade.test.mjs` covers this.
 One-off data repairs are scripts rather than startup steps: `scripts/rebuild-runtimes.mjs --data-dir DIR`
 recomputes every run's runtime from its stored history. Stop
 the server before running it.
+
+### Ledger migration
+
+Startup moves the ledger from the earlier `ideas` and `findings` tables to studies and claims
+once. When `Ledger` in `backend/src/ledger.ts` opens a database that still has those tables, it
+converts them in one transaction, so later starts find nothing to do.
+
+- `findings` and `finding_versions` are renamed to `claims` and `claim_versions`. A finding's
+  topic is kept in the read-only `legacy_topic`, its `by` fills `created_by`, and status
+  `finding` becomes `established`. Earlier version records are left as they were.
+- Each idea becomes a study with the same ID (open as `backlog`, promoted as `active`, dropped
+  as `parked`), with its evidence and prerequisites as sections of the notes and the whole idea
+  kept under `migrated_from` in the study's first version. Plans that named an idea name the
+  study instead.
+- `ideas` is dropped only once every idea is accounted for.
+
+`tests/schema-upgrade.test.mjs` covers it from the oldest `findings` shape, and
+`tests/studies.test.mjs` covers the ideas.
 
 ## History tables
 

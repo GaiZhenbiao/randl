@@ -1,15 +1,16 @@
 # Planning and the GPU queue
 
-The **Plans** page holds what runs next: the project's best recipe, a timeline of its GPUs,
-the queue of planned runs and a backlog of ideas. Host agents, small programs on each training
-machine, take their work from the queue: they report the GPUs they see free and get back a plan
-with its exact config and the GPU IDs to launch on.
+The **Plans** page holds what runs next and where: the project's best recipe, a timeline of
+its GPUs and the queue of planned runs. Host agents, small programs on each training machine,
+take their work from the queue: they report the GPUs they see free and get back a plan with its
+exact config and the GPU IDs to launch on. What a plan investigates lives in its
+[study](#5-studies).
 
 ```text
- idea ──promote──▶ plan (planned) ──plan_claim──▶ started ──run ends──▶ done
-                       │   ▲                        │                  stopped (stopped, crashed, failed)
-                       │   └── set back to planned ─┘
-                       └──▶ cancelled
+ plan (planned) ──plan_claim──▶ started ──run ends──▶ done
+     │   ▲                        │                  stopped (stopped, crashed, failed)
+     │   └── set back to planned ─┘
+     └──▶ cancelled
 ```
 
 ## 1. Hosts, GPUs and connectors
@@ -35,7 +36,7 @@ randl hosts list
 ```
 
 **Renaming** a host (`--rename-to`, or the Name field) moves randl's own records to the new name
-in one step: GPU lists, plans' GPU requests, allocations and claims, idea drafts and the
+in one step: GPU lists, plans' GPU requests, allocations and claims, study drafts and the
 connector. Runs keep the name they logged, so the old name stays an alias: runs that logged it
 count as this host on the timeline and in the queue, and `gpus_save`, `plan_claim` and
 `host_heartbeat` accept it. A name another host uses, or has used, is refused.
@@ -128,7 +129,8 @@ config file, and a **GPU request**:
 
 ```sh
 randl plans save --project team/navigation --id v5 --name v5_wider_still \
-  --json '{"change": "Hidden layer widened from 512 to 1024 units",
+  --json '{"study": "width",
+           "change": "Hidden layer widened from 512 to 1024 units",
            "hypothesis": "The gain from width has not saturated",
            "rule": "Stop if return trails v2 by 10 at update 15000",
            "baseline": "team/navigation/wide02",
@@ -144,6 +146,7 @@ randl plans save --project team/navigation --id v5 --name v5_wider_still \
 | `resources.hosts`         | Hosts it may run on; any host when omitted.                                                                                         |
 | `config_yaml`             | The config file text, returned verbatim to the agent that claims the plan.                                                          |
 | `baseline`                | The run its result is compared with.                                                                                                |
+| `study`                   | The [study](ledger.md#studies) it belongs to; its run becomes an arm of that study. `null` removes it.                              |
 | `resume_run`              | A run this plan continues in its own directory (see [resume plans](#resume-plans)).                                                 |
 | `estimated_hours`         | How long it runs, in hours (a number above 0, such as `14` or `2.5`), when you know better than the measured pace.                  |
 | `queue` / `after`         | A queue position, or what it waits for: `plan:<id>` lets it start once that plan starts (is claimed); a run ID, once that run ends. |
@@ -255,18 +258,20 @@ POST /api/tools/plan_claim
 
 The response is one of:
 
-| `status`  | Meaning                                                                                                                    |
-| --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `claimed` | `plan` (with `config_yaml` verbatim, `resume_run`, `estimated_hours`, `starts_from`, `updates`) and `gpu_ids` to launch on |
-| `empty`   | Nothing waiting fits these GPUs; `waiting` counts the queue                                                                |
-| `held`    | The head of the queue has waited too long and this host is holding GPUs for it                                             |
+| `status`  | Meaning                                                                                                                             |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `claimed` | `plan` (with `config_yaml` verbatim, `resume_run`, `estimated_hours`, `study`, `starts_from`, `updates`) and `gpu_ids` to launch on |
+| `empty`   | Nothing waiting fits these GPUs; `waiting` counts the queue                                                                         |
+| `held`    | The head of the queue has waited too long and this host is holding GPUs for it                                                      |
 
 The agent must then:
 
 1. Launch the run on `gpu_ids` (with `CUDA_DEVICE_ORDER=PCI_BUS_ID` and
    `CUDA_VISIBLE_DEVICES` set from them), using `config_yaml` exactly.
-2. Make the run log `lineage.plan` equal to `plan.id`, and its GPUs in `lineage.compute` (see
-   [the lineage block](../reference/lineage-block.md#compute)). That binds the run to the plan.
+2. Make the run log `lineage.plan` equal to `plan.id`, `lineage.study` equal to `plan.study`
+   when it is set, and its GPUs in `lineage.compute` (see
+   [the lineage block](../reference/lineage-block.md#compute)). That binds the run to the plan
+   and its study.
 3. Keep polling. While a claim waits for its run, the same agent reporting those GPUs free gets
    the same claim back (`repeat: true`), so a restarted agent does not launch twice.
 
@@ -311,8 +316,11 @@ while True:
             file.write(plan["config_yaml"] or "")
         env = {**os.environ, "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
                "CUDA_VISIBLE_DEVICES": ",".join(map(str, claim["gpu_ids"]))}
-        # train.py logs {"lineage": {"plan": plan["id"], "compute": ...}} when it starts.
-        subprocess.Popen([python, "train.py", "--config", path, "--plan", plan["id"]], env=env)
+        # train.py logs {"lineage": {"plan": ..., "study": ..., "compute": ...}} when it starts.
+        command = [python, "train.py", "--config", path, "--plan", plan["id"]]
+        if plan.get("study"):
+            command += ["--study", plan["study"]]
+        subprocess.Popen(command, env=env)
     time.sleep(60)
 ```
 
@@ -351,24 +359,21 @@ that logs `lineage.plan` equal to the new plan's ID, never by name or by the old
 state, so the earlier plan keeps how it ended. If a stopped run is resumed and logs new history,
 it is running again (see [the stopped state](ledger.md#the-stopped-state)).
 
-## 5. Ideas
+## 5. Studies
 
-Ideas are the backlog of experiments not yet planned: a title, hypothesis, evidence,
-prerequisites, priority (`high`, `medium`, `low`) and what they wait on (runs, plans, findings),
-marked once those are in.
+Plans are execution and GPU scheduling; what a plan investigates is its
+[study](ledger.md#studies). A plan's `study` names an existing study (`LEDGER_NOT_FOUND`
+otherwise), `plan_claim` returns it, and the host agent logs it as `lineage.study`, so the run
+joins the study as an arm. Changing a claimed or started plan's `study` leaves its claim,
+allocation, status and run as they are.
 
 ```sh
-randl ideas save --project team/navigation --id curriculum --title 'Curriculum over obstacle density' \
-  --priority high --json '{"hypothesis": "Starting sparse speeds up early learning",
-                           "waits_on": [{"kind": "plan", "id": "v5"}]}' --by me
-randl ideas promote --project team/navigation --id curriculum --json '{"resources": {"gpus": 1}}' --by me
-randl ideas from-plan --project team/navigation --plan v6 --priority low --by me
+randl plans save --project team/navigation --id v6 --json '{"study": "curriculum"}' --by me
 ```
 
-- **Promote** makes a plan from an idea; the plan links back to it, and the idea becomes
-  `promoted`. On the Plans page, **Promote** opens the plan editor first.
-- **From plan** turns a waiting or cancelled plan back into an idea, keeping its fields as a
-  draft that a later promote restores.
+On the Studies page, **Queue plan** opens the plan editor for a study. While any backlog study
+has everything it waits on met, the Plans page header shows **Backlog ready** with their count,
+linking to the Studies page's backlog.
 
 ## 6. The recipe
 

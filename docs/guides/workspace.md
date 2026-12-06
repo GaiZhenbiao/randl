@@ -15,7 +15,7 @@ scripts and agents (see [Scripting and agents](scripting.md)).
 | **Lineage**   | Runs as cards linked from the run each started from ([Lineage](lineage.md))               |
 | **Studies**   | Multi-arm studies: each one's arms against its baseline, queued plans, chart and notes    |
 | **Knowledge** | The project's claims by area, current ones by default ([Experiment ledger](ledger.md))    |
-| **Plans**     | Recipe, GPU occupancy, the queue and ideas ([Planning](planning.md))                      |
+| **Plans**     | Recipe, GPU occupancy and the queue ([Planning](planning.md))                             |
 | **Artifacts** | Artifact collections, versions, aliases, files and usage                                  |
 | **Settings**  | Name and description, Connect SDK, areas, media limit, deleted runs, deleting the project |
 

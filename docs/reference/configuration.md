@@ -49,7 +49,7 @@ Lineage settings and their defaults:
 
 | Field          | Default                                                                         | Meaning                                                  |
 | -------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `metric`       | none                                                                            | The metric shown on lineage cards and finding charts     |
+| `metric`       | none                                                                            | The metric shown on lineage cards, studies and claims    |
 | `scale`        | none                                                                            | Display scale (512 shows a rate as successes out of 512) |
 | `goal`         | `max`                                                                           | Whether higher (`max`) or lower (`min`) is better        |
 | `parentKeys`   | `rl.checkpoint.initialize_from`, `rl.checkpoint.resume`                         | Config keys holding a run's parent checkpoint path       |

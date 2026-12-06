@@ -30,8 +30,9 @@ everything in one SQLite database and a folder of files.
   and stop requests, tested with `wandb` 0.30.0.
 - **A complete dashboard:** saved views, grouping, smoothing, computed metrics, media panels,
   a runs table and custom panel plugins, in seven languages.
-- **Lineage and a research ledger:** runs linked to the runs they started from; findings,
-  journals, verdicts and the best recipe kept beside them.
+- **Lineage and a research ledger:** runs linked to the runs they started from; studies that
+  compare arms against a baseline, the knowledge they establish, journals, verdicts and the
+  best recipe kept beside them.
 - **A GPU queue:** plans with GPU requests that host agents claim, on a timeline of your GPUs.
 - **Scriptable:** every change is a tool that the dashboard, the CLI, scripts and coding agents
   share.

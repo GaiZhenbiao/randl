@@ -223,17 +223,21 @@ only codes from it.
 The ledger keeps what was learned beside the runs. Its tables are created by `Ledger` in
 `backend/src/ledger.ts`:
 
-| Record        | Table                          | Notes                                                       |
-| ------------- | ------------------------------ | ----------------------------------------------------------- |
-| Findings      | `findings`, `finding_versions` | One current record per ID; every earlier version kept       |
-| Recipe        | `recipe_events`                | The project's current best run and its history              |
-| Planned runs  | `planned_runs`                 | Waiting work with a GPU request                             |
-| Ideas         | `ideas`                        | A backlog of experiments waiting on runs, plans or findings |
-| GPU inventory | `gpu_inventory`                | Each project's hosts and GPUs, and which may be allocated   |
-| Run journals  | `run_journal`                  | Notes on a run's timeline                                   |
+| Record        | Table                                 | Notes                                                     |
+| ------------- | ------------------------------------- | --------------------------------------------------------- |
+| Studies       | `studies`, `study_versions`           | Investigations and their arms; every earlier version kept |
+| Claims        | `claims`, `claim_versions`            | The project's knowledge; every earlier version kept       |
+| Areas         | `server_settings` (`areas:<project>`) | The ordered areas studies and claims are filed under      |
+| Recipe        | `recipe_events`                       | The project's current best run and its history            |
+| Planned runs  | `planned_runs`                        | Waiting work with a GPU request                           |
+| GPU inventory | `gpu_inventory`                       | Each project's hosts and GPUs, and which may be allocated |
+| Run journals  | `run_journal`                         | Notes on a run's timeline                                 |
 
 Records have caller-chosen IDs, so saving the same record twice is a no-op. Every change is
 a tool call and is audited.
+
+A database from before studies and claims is moved over once, when `Ledger` opens it (see
+[Ledger migration](storage.md#ledger-migration)).
 
 `backend/src/plan-queue.ts` is pure logic over plans:
 

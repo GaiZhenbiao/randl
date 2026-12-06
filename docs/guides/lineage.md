@@ -67,7 +67,8 @@ metric**. Running runs have a rippling accent ring. Each link is labelled with t
 Pan with two-finger scrolling, the wheel or Shift+drag; zoom with a pinch or Ctrl+wheel.
 
 Select a card to open its panel: what changed, the hypothesis, result and verdict, relations,
-compute segments, the metric along its lineage, findings and journal entries, evidence runs, and
+compute segments, the metric along its lineage, its studies, the claims citing it and journal
+entries, evidence runs, and
 every config difference from its parent or another run you pick, as a word diff under each key.
 
 ### Comparing runs
