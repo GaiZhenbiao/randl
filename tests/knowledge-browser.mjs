@@ -1,0 +1,448 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect as baseExpect } from '@playwright/test';
+import { createServer } from '../backend/dist/server.js';
+import { launchBrowser, listen } from './helpers.mjs';
+// The Knowledge page with 500 synthetic claims across areas (one a whole sentence, some
+// unassigned), all three validities, a supersession pair, claims from a study and citations
+// on runs with history: the Current default, filters with counts, search, area groups that
+// stay collapsed, deep links, the supersession banner and Supersede, one combined chart of
+// the cited runs, a new claim prefilled from the URL, a refused stale save, bulk validity
+// changes, keyboard navigation, and the Areas editor in Project settings.
+const expect = baseExpect.configure({ timeout: 10000 });
+const directory = await mkdtemp(join(tmpdir(), 'randl-knowledge-browser-'));
+const project = 'test/knowledge';
+let server, browser;
+const checks = [],
+  errors = [];
+try {
+  server = await createServer(directory);
+  const origin = await listen(server);
+  const call = (name, payload) => server.tools.execute(name, payload);
+  const metric = 'eval/success';
+  const seed = async (name, values) => {
+    const run = await server.db.call('upsert', {
+      entity: 'test',
+      project: 'knowledge',
+      name,
+      displayName: name,
+      state: 'finished',
+    });
+    await server.db.call('ingest', run.id, {
+      files: {
+        'wandb-history.jsonl': {
+          offset: 0,
+          content: values.map((value, index) =>
+            JSON.stringify({ _step: index * 10, update: (index + 1) * 100, [metric]: value }),
+          ),
+        },
+      },
+      complete: true,
+    });
+    return run.id;
+  };
+  const base = await seed('v1_base', [0.4, 0.5, 0.6, 0.62]);
+  const arm = await seed('v2_arm', [0.5, 0.6, 0.8, 0.82]);
+  // The lineage metric, over the default progress key `update`.
+  await call('project_lineage_settings_update', { id: project, metric });
+  // One area is a whole sentence, as imported ledgers have; every fifth claim has none.
+  const areas = [
+    'Model',
+    'Optimizer',
+    'Reward',
+    'Evaluation / Flight physics and realism from the November 1 and 2 logs',
+  ];
+  await call('project_areas_update', { id: project, areas });
+  await call('study_save', {
+    project,
+    id: 'wide-heads-study',
+    title: 'Wider heads',
+    area: 'Model',
+    status: 'active',
+  });
+  const claims = [];
+  for (let i = 0; i < 500; i++) {
+    const claim = {
+      project,
+      id: 'c' + i,
+      area: i % 5 === 4 ? '' : areas[i % 5],
+      title: `Claim ${i}: ${i % 7 ? 'helps' : 'stalls'}`,
+      body: `Claim **${i}** rose at update ${1000 + i}.` + (i === 123 ? ' Needle here.' : ''),
+      status: i % 4 ? 'established' : 'ruled_out',
+      validity: i % 10 === 9 ? 'historical' : 'current',
+      citations: i % 3 ? [{ run: arm, update: 100 * ((i % 3) + 1) }] : [],
+      ...(i % 7 === 0 ? { study_id: 'wide-heads-study' } : {}),
+      ...(i % 2 ? { recipe_run: base } : {}),
+      by: i % 2 ? 'backfill' : 'me',
+    };
+    claims.push(claim);
+    await call('claim_save', claim);
+  }
+  // A claim citing both runs, for the combined chart.
+  await call('claim_save', {
+    project,
+    id: 'both-runs',
+    area: 'Model',
+    title: 'The arm beats the base at matched updates',
+    body: 'Both runs, **matched** at update 200 and 300.',
+    status: 'established',
+    citations: [
+      { run: base, update: 200 },
+      { run: arm, update: 300, note: 'the arm' },
+    ],
+  });
+  // The supersession pair: c0 superseded by c0-new.
+  await call('claim_supersede', {
+    project,
+    id: 'c0',
+    new_id: 'c0-new',
+    title: 'Claim 0, restated',
+    body: 'The restated claim.',
+  });
+  const all = (await call('knowledge_list', { project })).claims;
+  assert.equal(all.length, 502);
+  const count = (test) => all.filter(test).length;
+  const current = count((claim) => claim.validity === 'current');
+  assert.equal(
+    count((claim) => claim.validity === 'superseded'),
+    1,
+  );
+
+  browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', (error) => errors.push(String(error)));
+  // The stale save and the in-use area below are refused with 409 on purpose; the browser logs
+  // each.
+  let refused = 0;
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return;
+    if (message.text().includes('status of 409')) refused++;
+    else errors.push(message.text());
+  });
+  const rows = page.locator('tr[data-claim]');
+  const row = (id) => page.locator(`tr[data-claim="${id}"]`);
+  const reader = page.locator('.knowledge-reader');
+  const title = reader.locator('h2');
+  const url = (query = '') => `${origin}/test/knowledge/knowledge${query}`;
+
+  // A link to one claim opens it; the list shows current claims by default.
+  await page.goto(url('?claim=c123'));
+  await expect(title).toHaveText('Claim 123: helps');
+  await expect(reader).toContainText('Needle here.');
+  await expect(row('c123')).toBeInViewport();
+  await expect(rows).toHaveCount(current);
+  const controls = page.getByRole('group', { name: 'Search and filter claims' });
+  assert.equal(await controls.evaluate((element) => !!element.closest('header')), true);
+  await expect(controls.getByLabel('Validity')).toHaveValue('current');
+  // Only the open claim's Markdown is rendered.
+  await expect(page.locator('.knowledge-body')).toHaveCount(1);
+  // A long area name in the filter does not push the page's action under the header's own.
+  const action = await controls.getByRole('button', { name: 'New claim' }).boundingBox(),
+    assistant = await page.getByRole('button', { name: 'Assistant' }).first().boundingBox();
+  assert.ok(action.x + action.width <= assistant.x, 'the rail ends before the Assistant button');
+  checks.push('A linked claim opens in the reader; the list defaults to current claims');
+
+  // Filters: validity, area, type and text combine; each option counts what the others leave.
+  const search = controls.getByRole('searchbox', { name: 'Search claims' });
+  const find = async (text) => {
+    if (!(await search.isVisible()))
+      await controls.locator('.page-rail-search .bx--search-magnifier').click();
+    await search.fill(text);
+  };
+  const historical = count((claim) => claim.validity === 'historical');
+  await expect(controls.getByLabel('Validity').locator('option[value="historical"]')).toHaveText(
+    `Historical (${historical})`,
+  );
+  await expect(controls.getByLabel('Validity').locator('option[value="superseded"]')).toHaveText(
+    'Superseded (1)',
+  );
+  const timed = async (action, expected) => {
+    const start = Date.now();
+    await action();
+    await expect(rows).toHaveCount(expected);
+    return Date.now() - start;
+  };
+  const isCurrent = (claim) => claim.validity === 'current';
+  const times = [
+    await timed(() => find('needle'), 1),
+    await timed(() => find(''), current),
+    await timed(
+      () => controls.getByLabel('Area').selectOption({ value: '=Reward' }),
+      count((claim) => isCurrent(claim) && claim.area === 'Reward'),
+    ),
+    await timed(
+      () => controls.getByLabel('Type').selectOption({ value: 'ruled_out' }),
+      count((claim) => isCurrent(claim) && claim.area === 'Reward' && claim.status === 'ruled_out'),
+    ),
+  ];
+  assert.ok(Math.max(...times) < 1000, 'filters update quickly: ' + times.join(', '));
+  await controls.getByLabel('Area').selectOption({ value: '=' });
+  await expect(rows).toHaveCount(
+    count((claim) => isCurrent(claim) && claim.area === '' && claim.status === 'ruled_out'),
+  );
+  await expect(page.locator('.knowledge-group-toggle')).toHaveText(/Unassigned/);
+  await controls.getByLabel('Type').selectOption({ value: 'all' });
+  await controls.getByLabel('Area').selectOption({ value: '*' });
+  await controls.getByLabel('Validity').selectOption({ value: 'historical' });
+  await expect(rows).toHaveCount(historical);
+  await controls.getByLabel('Validity').selectOption({ value: 'all' });
+  await expect(rows).toHaveCount(all.length);
+  await expect(page.locator('.knowledge-list-bar')).toContainText('502 claims');
+  await controls.getByLabel('Validity').selectOption({ value: 'current' });
+  await expect(rows).toHaveCount(current);
+  checks.push(
+    `Validity, area, type and search filters combine with counts over 502 claims (${times.join(', ')} ms)`,
+  );
+
+  // Groups follow the project's area order, Unassigned last; a collapsed group stays so.
+  await expect(page.locator('.knowledge-group-name')).toHaveText([...areas, 'Unassigned']);
+  const model = page.getByRole('button', { name: /^Model/ });
+  await expect(model).toHaveAttribute('aria-expanded', 'true');
+  await model.click();
+  await expect(model).toHaveAttribute('aria-expanded', 'false');
+  const modelCurrent = count((claim) => isCurrent(claim) && claim.area === 'Model');
+  await expect(rows).toHaveCount(current - modelCurrent);
+  await page.reload();
+  await expect(page.getByRole('button', { name: /^Model/ })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await page.getByRole('button', { name: /^Model/ }).click();
+  await expect(rows).toHaveCount(current);
+  // Within an area, established claims come first, newest first.
+  const firstModel = await rows.first().getAttribute('data-claim');
+  const modelClaims = all
+    .filter((claim) => isCurrent(claim) && claim.area === 'Model')
+    .sort(
+      (a, b) =>
+        (a.status === b.status ? 0 : a.status === 'established' ? -1 : 1) || b.created - a.created,
+    );
+  assert.equal(firstModel, modelClaims[0].id);
+  checks.push('Claims group by area in the project order; collapsed groups are remembered');
+
+  // The superseded claim: a banner links to its replacement, which lists what it supersedes.
+  await page.goto(url('?claim=c0'));
+  await expect(title).toHaveText('Claim 0: stalls');
+  await expect(controls.getByLabel('Validity')).toHaveValue('all');
+  await expect(reader.getByRole('note')).toContainText('Superseded.');
+  await reader.getByRole('note').getByRole('button', { name: 'Claim 0, restated' }).click();
+  await expect(title).toHaveText('Claim 0, restated');
+  await expect(reader).toContainText('Supersedes');
+  await expect(reader.getByRole('button', { name: 'Claim 0: stalls' })).toBeVisible();
+  // The source study opens on the Studies page.
+  await page.goto(url('?claim=c7'));
+  await reader.locator('.study-chip').click();
+  await expect(page).toHaveURL(/\/test\/knowledge\/studies\?study=wide-heads-study/);
+  checks.push(
+    'A superseded claim links to its replacement, and back; the study chip opens the study',
+  );
+
+  // Supersede: a new claim prefilled from the old one replaces it.
+  await page.goto(url('?claim=c5'));
+  await reader.getByRole('button', { name: 'Supersede…' }).click();
+  const supersede = page.getByRole('dialog', { name: 'Supersede “Claim 5: helps”' });
+  await expect(supersede.getByLabel('New claim ID')).toHaveValue('c5-2');
+  await expect(supersede.getByLabel('Title')).toHaveValue('Claim 5: helps');
+  await expect(supersede.getByLabel('Text')).toHaveValue(/Claim \*\*5\*\*/);
+  await supersede.getByLabel('Title').fill('Claim 5, with more seeds');
+  await supersede.getByRole('button', { name: 'Supersede', exact: true }).click();
+  await expect(title).toHaveText('Claim 5, with more seeds');
+  const replaced = (await call('claim_get', { project, id: 'c5' })).claim;
+  assert.equal(replaced.validity, 'superseded');
+  assert.equal(replaced.superseded_by, 'c5-2');
+  await expect(row('c5')).toHaveCount(0);
+  checks.push('Supersede creates the replacement and marks the old claim superseded');
+
+  // One chart for every cited run, each cited update marked.
+  await page.goto(url('?claim=both-runs'));
+  const panel = reader.locator('[data-panel-id="knowledge-both-runs"]');
+  await expect(panel).toHaveCount(1);
+  await expect(reader.locator('.knowledge-chart [data-panel-id]')).toHaveCount(1);
+  const option = await panel.locator('[_echarts_instance_]').evaluate(async (host) => {
+    const url = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .find((name) => /\/assets\/engine-[^/]+\.js/.test(name));
+    const module = await import(url),
+      instance = Object.values(module)
+        .find((value) => value?.getInstanceByDom)
+        .getInstanceByDom(host);
+    const series = instance.getOption().series;
+    return {
+      names: series.map((item) => item.name),
+      marks: series[0].markLine?.data?.map((item) => item.xAxis) ?? [],
+    };
+  });
+  assert.ok(
+    option.names.some((name) => String(name).includes('v1_base')),
+    option.names.join(),
+  );
+  assert.ok(
+    option.names.some((name) => String(name).includes('v2_arm')),
+    option.names.join(),
+  );
+  assert.deepEqual([...option.marks].sort(), [200, 300]);
+  checks.push('The reader draws one chart of all cited runs with a mark at each cited update');
+
+  // A new claim prefilled from the URL (a study's Record claim action); the params then go.
+  await page.goto(url('?new=1&study=wide-heads-study&area=Reward&cite=v1_base,v2_arm'));
+  const editor = page.getByRole('dialog', { name: 'New claim' });
+  await expect(editor.getByLabel('Area')).toHaveValue('Reward');
+  await expect(editor.getByRole('combobox', { name: 'Study' })).toHaveValue('Wider heads');
+  await expect(editor.locator('.knowledge-citation-row')).toHaveCount(2);
+  await expect(page).not.toHaveURL(/new=1/);
+  await editor.getByLabel('Title').fill('A prefilled claim');
+  await editor.getByRole('button', { name: 'Save claim' }).click();
+  await expect(title).toHaveText('A prefilled claim');
+  const prefilled = (await call('claim_get', { project, id: 'a-prefilled-claim' })).claim;
+  assert.equal(prefilled.area, 'Reward');
+  assert.equal(prefilled.study_id, 'wide-heads-study');
+  assert.deepEqual(
+    prefilled.citations.map((citation) => citation.run),
+    [base, arm],
+  );
+  checks.push('?new=1 opens the new-claim editor with the study, area and citations filled in');
+
+  // A save over a newer version is refused; the draft stays until the reader reloads it.
+  await page.goto(url('?claim=c10'));
+  await reader.getByRole('button', { name: 'Edit claim' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit claim' });
+  await edit.getByLabel('Title').fill('My edit of claim 10');
+  const latest = (await call('claim_get', { project, id: 'c10' })).claim;
+  await call('claim_save', {
+    project,
+    id: 'c10',
+    title: 'Someone else edited claim 10',
+    version: latest.version,
+  });
+  await edit.getByRole('button', { name: 'Save claim' }).click();
+  await expect(edit).toContainText('This claim changed since you opened it.');
+  await expect(edit.getByLabel('Title')).toHaveValue('My edit of claim 10');
+  await edit.getByRole('button', { name: 'Load the saved version' }).click();
+  await expect(edit.getByLabel('Title')).toHaveValue('Someone else edited claim 10');
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+  checks.push(
+    'A stale save is refused with the draft kept, and the saved version loads on request',
+  );
+
+  // Keyboard: arrows move through the list and open each claim, Space checks, / searches.
+  await page.goto(url());
+  await rows.first().click();
+  const first = await rows.first().getAttribute('data-claim'),
+    second = await rows.nth(1).getAttribute('data-claim'),
+    third = await rows.nth(2).getAttribute('data-claim');
+  await expect(row(first)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(row(second)).toBeFocused();
+  await expect(row(second)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowUp');
+  await expect(row(second)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.knowledge-list-bar')).toContainText('2 selected');
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row(second)).toHaveAttribute('aria-selected', 'true');
+  checks.push('Arrow keys move through claims, Space checks them and / searches');
+
+  // Bulk: the two checked claims become historical, leaving the Current list.
+  await page.getByRole('button', { name: 'Mark as historical' }).click();
+  await expect(row(second)).toHaveCount(0);
+  await expect(row(third)).toHaveCount(0);
+  for (const id of [second, third])
+    assert.equal((await call('claim_get', { project, id })).claim.validity, 'historical');
+  // Then deleted after a confirmation.
+  await controls.getByLabel('Validity').selectOption({ value: 'historical' });
+  await row(second).locator('input').check();
+  await row(third).locator('input').check();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete 2 claims?' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(row(second)).toHaveCount(0);
+  const remaining = (await call('knowledge_list', { project })).claims;
+  assert.ok(!remaining.some((claim) => claim.id === second || claim.id === third));
+  checks.push('Checked claims change validity together, and are deleted after a confirmation');
+
+  // Narrow windows: the reader takes the page; phones open the filters from an icon.
+  await controls.getByLabel('Validity').selectOption({ value: 'current' });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await rows.first().click();
+  await expect(page.locator('.knowledge-list')).toBeHidden();
+  await page.getByRole('button', { name: 'Close claim' }).click();
+  await expect(page.locator('.knowledge-list')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  const header = await page.locator('header').first().boundingBox();
+  assert.ok(header.height <= 56, 'one header row on a phone: ' + header.height);
+  await controls.getByRole('button', { name: 'Filter claims' }).click();
+  const popover = page.getByRole('dialog', { name: 'Filter claims' });
+  await popover.getByLabel('Type').selectOption({ value: 'ruled_out' });
+  await expect(rows.first()).toBeVisible();
+  const widths = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    document.documentElement.clientWidth,
+  ]);
+  assert.ok(widths[0] <= widths[1], 'no page-level horizontal scroll: ' + widths.join(' > '));
+  await popover.getByLabel('Type').selectOption({ value: 'all' });
+  checks.push('Narrow windows give the reader the page; phones open the filters from an icon');
+
+  // The Areas editor in Project settings.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/test/knowledge/settings`);
+  const list = page.getByRole('list', { name: 'Areas in order' });
+  await expect(list.getByRole('listitem')).toHaveCount(areas.length);
+  // Add.
+  await page.getByRole('textbox', { name: 'New area' }).fill('Safety');
+  await page.getByRole('button', { name: 'Add area' }).click();
+  await expect(list.getByRole('listitem')).toHaveCount(areas.length + 1);
+  assert.deepEqual((await call('project_areas_get', { id: project })).areas, [...areas, 'Safety']);
+  // Rename renames the area on every claim and study that uses it.
+  await page.getByRole('button', { name: 'Rename “Reward”' }).click();
+  const rename = page.getByRole('textbox', { name: 'New name for “Reward”' });
+  await expect(rename).toBeFocused();
+  await rename.fill('Rewards');
+  await rename.press('Enter');
+  await expect(list).toContainText('Rewards');
+  const renamed = (await call('knowledge_list', { project })).claims;
+  assert.ok(renamed.some((claim) => claim.area === 'Rewards'));
+  assert.ok(!renamed.some((claim) => claim.area === 'Reward'));
+  // Reorder from the keyboard.
+  const down = page.getByRole('button', { name: 'Move “Model” down' });
+  await down.focus();
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await call('project_areas_get', { id: project })).areas.slice(0, 2))
+    .toEqual(['Optimizer', 'Model']);
+  await expect(page.getByRole('button', { name: 'Move “Model” down' })).toBeFocused();
+  // An area in use cannot be removed; an unused one can.
+  await page.getByRole('button', { name: 'Remove “Model”' }).click();
+  await expect(page.getByText(/“Model” is still used by studies/)).toBeVisible();
+  assert.ok((await call('project_areas_get', { id: project })).areas.includes('Model'));
+  await page.getByRole('button', { name: 'Remove “Safety”' }).click();
+  await expect(list.getByRole('listitem')).toHaveCount(areas.length);
+  // Knowledge follows: the renamed area's group and the new order.
+  await page.goto(url());
+  await expect(page.locator('.knowledge-group-name')).toHaveText([
+    'Optimizer',
+    'Model',
+    'Rewards',
+    areas[3],
+    'Unassigned',
+  ]);
+  checks.push(
+    'Project settings add, rename (everywhere), reorder by keyboard and remove unused areas; in-use areas are refused',
+  );
+
+  assert.deepEqual(errors, []);
+  assert.equal(refused, 2, 'only the stale save and the in-use area are refused');
+  console.log(JSON.stringify({ checks }, null, 2));
+} finally {
+  await browser?.close();
+  await server?.app.close();
+  await rm(directory, { recursive: true, force: true });
+}

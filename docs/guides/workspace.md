@@ -13,10 +13,10 @@ scripts and agents (see [Scripting and agents](scripting.md)).
 | **Workspace** | The run list beside sections of panels, saved as views                                    |
 | **Runs**      | The runs table: search, filter, sort, group, choose columns, act on selected runs         |
 | **Lineage**   | Runs as cards linked from the run each started from ([Lineage](lineage.md))               |
-| **Findings**  | The project's findings ([Experiment ledger](ledger.md))                                   |
+| **Knowledge** | The project's claims by area, current ones by default ([Experiment ledger](ledger.md))    |
 | **Plans**     | Recipe, GPU occupancy, the queue and ideas ([Planning](planning.md))                      |
 | **Artifacts** | Artifact collections, versions, aliases, files and usage                                  |
-| **Settings**  | Name and description, Connect SDK, media limit, deleted runs, deleting the project        |
+| **Settings**  | Name and description, Connect SDK, areas, media limit, deleted runs, deleting the project |
 
 A run's own page has tabs for its overview (with its journal and the findings that cite it),
 metrics, config, summary, logs, files and artifacts. The **Server** page charts requests, response times,
@@ -121,7 +121,8 @@ header creates, renames, duplicates and deletes views.
 ## Keyboard and touch
 
 - With a chart focused, the arrow keys move the inspected point; Escape clears it.
-- On the Findings page, `/` focuses the search.
+- On the Knowledge page, `/` focuses the search; the arrow keys move through the claims and
+  Space checks one.
 - On phones and tablets, press and hold a chart, then drag, to zoom. The layout collapses to
   one column below 760 px.
 

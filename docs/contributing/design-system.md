@@ -6,7 +6,7 @@ layout, chart behaviour, writing and localization.
 
 ## Product structure
 
-- Organize around objects: projects, runs, views, panels, artifacts, findings, plans.
+- Organize around objects: projects, runs, views, panels, artifacts, studies, claims, plans.
 - Each page has one purpose and at most one primary action.
 - Project navigation, page controls, filters and item actions each have their own place.
   Frequent actions sit where the task happens; infrequent ones go in a menu.
@@ -32,9 +32,9 @@ A project page's controls live in the header rail after the page name, through
 `PageRail.svelte`:
 
 ```svelte
-<PageRail target={rail} label={$t('findings.controls')} bind:search searchLabel={$t('findings.search')}>
+<PageRail target={rail} label={$t('knowledge.controls')} bind:search searchLabel={$t('knowledge.search')}>
   {#if narrow}<Button icon={Filter} iconDescription={…} …/>{:else}<Select inline hideLabel … />{/if}
-  <span class="page-rail-end"><Button size="small" …>New finding</Button></span>
+  <span class="page-rail-end"><Button size="small" …>New claim</Button></span>
 </PageRail>
 ```
 
@@ -52,11 +52,11 @@ A project page's controls live in the header rail after the page name, through
 
 Every sidebar can be resized by its users: the run list, the side drawers (settings, panel
 settings, Assistant, deleted runs, best recipe promotions), the run panel on the Lineage page
-and the Findings reading pane. They all use `SidebarResize.svelte`:
+and the Knowledge reading pane. They all use `SidebarResize.svelte`:
 
 ```svelte
 <SidebarResize
-  id="findings-reader"
+  id="knowledge-reader"
   label={$t('common.sidebar.resize')}
   min={320}
   width={() => reader.getBoundingClientRect().width}
@@ -75,7 +75,7 @@ and the Findings reading pane. They all use `SidebarResize.svelte`:
   window.
 - The width is remembered per sidebar `id` in this browser (`sidebar-width.ts`, `loadWidth` and
   `saveWidth`, which survive storage being unavailable). The page applies it as a CSS variable,
-  such as `--findings-reader-width`, and clamps it in CSS so a narrower window still fits.
+  such as `--knowledge-reader-width`, and clamps it in CSS so a narrower window still fits.
 - Phones (760 px or less) have no handle: sidebars there take the full width.
 - Long, rarely needed lists (a recipe's promotions, plan history) open in a side drawer or a
   modal from a button, so the page shows the current state at a glance.
