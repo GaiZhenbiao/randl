@@ -531,7 +531,7 @@ export const toolCatalog = [
   {
     name: 'studies_list',
     description:
-      "List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, carries out a plan whose study it is (by lineage.plan or name), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. Returns {studies, primary_metric}.",
+      "List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. Returns {studies, primary_metric}.",
     agent: false,
     parameters: schema(
       { project: string, status: studyStatus, area, run: string },
@@ -541,14 +541,14 @@ export const toolCatalog = [
   {
     name: 'study_get',
     description:
-      "Read one study (as studies_list gives it) with its versions ({version, by, time}, newest first); its arms: the baseline first (role baseline), then by creation the runs that log the study or carry out one of its plans (role arm) and the runs attached to it (role evidence for an evaluation, diagnostic or calibration attached only by hand, else arm), each {id, display_name, state, job_type, role, via (lineage, plan, attached), plan, verdict, progress, budget, values, deltas, changes, note}, where values maps each of its metrics to the mean of the run's last values over the lineage window (as Lineage cards show), deltas to that value less the baseline's (null without a baseline or a value), and changes {count, keys (the first 6)} the config keys that differ from the baseline, leaving out the lineage settings' ignored, parent and identity keys; plans (its plans without a run yet, with their queue position); waits_on [{kind, id, label, state, met}] (a run is met once it exists and is not running, a plan once done, stopped or cancelled, a study once concluded, a claim once it exists; a missing one has state missing); claims made from it [{id, title, status, validity}]; and metrics.",
+      "Read one study (as studies_list gives it) with its versions ({version, by, time}, newest first); its arms: the baseline first (role baseline), then by creation the runs that log the study or are bound to one of its plans (role arm) and the runs attached to it (role evidence for an evaluation, diagnostic or calibration attached only by hand, else arm), each {id, display_name, state, job_type, role, via (lineage, plan, attached), plan (the study's plan bound to the run, else the plan it logs), verdict, progress, budget, values, deltas, changes, note}, where values maps each of its metrics to the mean of the run's last values over the lineage window (as Lineage cards show), deltas to that value less the baseline's (null without a baseline or a value), and changes {count, keys (the first 6)} the config keys that differ from the baseline, leaving out the lineage settings' ignored, parent and identity keys; plans (its plans without a run yet, with their queue position); waits_on [{kind, id, label, state, met}] (a run is met once it exists and is not running, a plan once done, stopped or cancelled, a study once concluded, a claim once it exists; a missing one has state missing); claims made from it [{id, title, status, validity}]; and metrics.",
     agent: false,
     parameters: schema({ project: string, id: ledgerId }, ['project', 'id']),
   },
   {
     name: 'study_save',
     description:
-      "Create or update a study by its id: title, area ('' or one of the project's areas), status (backlog, active, parked, concluded), outcome (adopted, ruled_out, inconclusive; required when concluded, cleared when the status is anything else), decision (Markdown, the decision summary), priority (high, medium, low), hypothesis, notes (living Markdown), baseline (a full run id), metrics (up to 4 metric keys; none means the lineage settings' metric), waits_on (runs, plans, studies and claims), runs (attached runs: [{run, note}], full run ids), draft (plan fields kept for its next plan) and source. Omitted fields keep their value; saving the same content reports unchanged. Every change is kept as a version; version, when given, must be the current one (STUDY_CONFLICT otherwise). Runs log lineage.study equal to its id to join it.",
+      "Create or update a study by its id: title, area ('' or one of the project's areas), status (backlog, active, parked, concluded), outcome (adopted, ruled_out, inconclusive; required when concluded, cleared when the status is anything else), decision (Markdown, the decision summary), priority (high, medium, low), hypothesis, notes (living Markdown), baseline (a full run id), metrics (up to 4 metric keys; none means the lineage settings' metric), waits_on (runs, plans, studies and claims), runs (attached runs: [{run, note}], full run ids; a run listed twice is kept once, as first listed), draft (plan fields kept for its next plan) and source. Omitted fields keep their value; saving the same content reports unchanged. Every change is kept as a version; version, when given, must be the current one (STUDY_CONFLICT otherwise). Runs log lineage.study equal to its id to join it.",
     agent: false,
     parameters: schema(
       {
@@ -610,7 +610,7 @@ export const toolCatalog = [
   {
     name: 'knowledge_list',
     description:
-      "List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list.",
+      "List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed.",
     agent: false,
     parameters: schema(
       { project: string, validity: claimValidity, area, status: claimStatus, run: string, study: ledgerId },
@@ -626,7 +626,7 @@ export const toolCatalog = [
   {
     name: 'claim_save',
     description:
-      "Create or update a claim by its id: area ('' or one of the project's areas), title, body (Markdown), status (established or ruled_out), validity (current, superseded, historical), superseded_by (another existing claim; setting it makes this one superseded unless validity is given), study_id (an existing study), recipe_run (by default a new claim records the project's current recipe run) and citations (runs, optionally at an update, with a note). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one (CLAIM_CONFLICT otherwise). by names the author; the first author stays in created_by.",
+      "Create or update a claim by its id: area ('' or one of the project's areas), title, body (Markdown), status (established or ruled_out), validity (current, superseded, historical), superseded_by (another existing claim whose own chain of superseded_by does not lead back to this one, CLAIM_SUPERSEDE_CYCLE otherwise; setting it makes this one superseded unless validity is given, and clearing it to null makes a superseded claim current again unless validity is given), study_id (an existing study), recipe_run (by default a new claim records the project's current recipe run) and citations (runs, optionally at an update, with a note). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one (CLAIM_CONFLICT otherwise). by names the author; the first author stays in created_by.",
     agent: false,
     parameters: schema(
       {
@@ -652,7 +652,7 @@ export const toolCatalog = [
   {
     name: 'claim_supersede',
     description:
-      "Replace a claim with another in one step: new_id is created from the fields given (title and body required; area, status and study_id default to the old claim's), or updated with them when it exists; the old claim then names it in superseded_by and becomes superseded. Both changes are kept as versions. Repeating it changes nothing. Returns {status, claim (the new one), superseded (the old one)}.",
+      "Replace a claim with another in one step: new_id is created from the fields given (title and body required; area, status and study_id default to the old claim's; recipe_run to the project's current recipe run), or updated with them when it exists; the old claim then names it in superseded_by and becomes superseded. version, when given, must be the old claim's current version (CLAIM_CONFLICT otherwise). A replacement whose chain of superseded_by leads back to the old claim is refused (CLAIM_SUPERSEDE_CYCLE). Both changes are kept as versions. Repeating it changes nothing. Returns {status, claim (the new one), superseded (the old one)}.",
     agent: false,
     parameters: schema(
       {
@@ -665,6 +665,8 @@ export const toolCatalog = [
         area,
         citations,
         study_id: orNull(ledgerId),
+        recipe_run: orNull({ type: 'string', maxLength: 4096 }),
+        version: { type: 'integer', minimum: 0 },
         source,
         dryRun,
         by: author,
@@ -721,7 +723,7 @@ export const toolCatalog = [
   {
     name: 'plan_save',
     description:
-      'Create or update a planned run by its id. It turns into its run once a run logs lineage.plan equal to this id (or has this name, unless the plan has a resume_run: those bind only through lineage.plan). Callers set status planned or cancelled (planned also releases a claim waiting for its run); the server sets started, done and stopped from the claim and the run. config_yaml is the exact config file text, returned verbatim by plan_claim; randl derives the starting point and updates from it (see plans_list and plan_derive), so they are not saved. resume_run names a run the plan continues in its own directory. resources is the GPU request the allocator fills (default one GPU). queue is its position; after names what it waits for: plan:<id> lets it start once that plan starts (is claimed), on any host; a run id, once that run ends. estimated_hours is how long it is expected to run, in hours, which the GPU timeline uses before the derived updates at the measured pace; leave it unset to use the pace. study names the study it belongs to (an existing study; null removes it); its run belongs to that study too. Changing study leaves the claim, allocation, status and run of a claimed or started plan as they are. Omitted fields keep their value; status cancelled keeps it for the record.',
+      'Create or update a planned run by its id. It turns into its run once a run logs lineage.plan equal to this id (or has this name, unless the plan has a resume_run: those bind only through lineage.plan). Callers set status planned or cancelled (planned also releases a claim waiting for its run); the server sets started, done and stopped from the claim and the run. config_yaml is the exact config file text, returned verbatim by plan_claim; randl derives the starting point and updates from it (see plans_list and plan_derive), so they are not saved. resume_run names a run the plan continues in its own directory. resources is the GPU request the allocator fills (default one GPU). queue is its position; after names what it waits for: plan:<id> lets it start once that plan starts (is claimed), on any host; a run id, once that run ends. estimated_hours is how long it is expected to run, in hours, which the GPU timeline uses before the derived updates at the measured pace; leave it unset to use the pace. study names the study it belongs to (an existing study; null removes it); its run belongs to that study too. A plan with resume_run and no study takes the study of the run it resumes (the one that run logs, else the study of a plan bound to it) when it is created or its resume_run changes; null keeps it without one. Changing study leaves the claim, allocation, status and run of a claimed or started plan as they are. Omitted fields keep their value; status cancelled keeps it for the record.',
     agent: false,
     parameters: schema(
       {

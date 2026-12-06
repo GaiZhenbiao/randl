@@ -896,7 +896,7 @@ test('stored plans take the current shape at startup; the queue moves as one', a
   // from config_yaml; the idea becomes a study whose draft takes the same shape.
   const raw = new Database(join(directory, 'randl.sqlite3'));
   raw.exec(
-    'CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id))',
+    'DROP TABLE studies; DROP TABLE study_versions; CREATE TABLE ideas(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id))',
   );
   const insert = raw.prepare(
     'INSERT INTO planned_runs(project,id,record,created,updated,by) VALUES(?,?,?,?,?,?)',

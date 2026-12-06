@@ -214,6 +214,34 @@ export type PlanEvent = {
 };
 /** A claim whose run has not logged after this long returns its plan to the queue. */
 export const claimTimeout = 30 * 60;
+/** The keys of a stored plan record in the order planSave writes them. */
+const planKeys = [
+  'name',
+  'hypothesis',
+  'change',
+  'baseline',
+  'rule',
+  'queue',
+  'after',
+  'status',
+  'source',
+  'estimated_hours',
+  'config_yaml',
+  'resume_run',
+  'resources',
+  'study',
+  'run',
+  'binding',
+  'claim',
+  'allocation',
+  'events',
+];
+/** A plan record with its keys in planSave's order, any other keys after them. */
+const inPlanOrder = (record: Row): Row =>
+  Object.fromEntries([
+    ...planKeys.filter((key) => key in record).map((key) => [key, record[key]]),
+    ...Object.entries(record).filter(([key]) => !planKeys.includes(key)),
+  ]);
 
 
 /** Seconds since the epoch from seconds or an ISO date, else now. */
@@ -236,6 +264,25 @@ export class Ledger {
       const tables = new Set(
         db.prepare("SELECT name FROM sqlite_master WHERE type='table'").pluck().all() as string[],
       );
+      // A table from before the move beside its successor means an earlier randl ran on this
+      // database after it was moved over. Empty, it is only what that release created at
+      // startup and goes; holding rows, it holds records written since, which nothing here can
+      // merge, so startup stops.
+      for (const [left, successor] of [
+        ['findings', 'claims'],
+        ['finding_versions', 'claim_versions'],
+        ['ideas', 'studies'],
+      ]) {
+        if (!tables.has(left) || !tables.has(successor)) continue;
+        const rows = (db.prepare(`SELECT count(*) n FROM ${left}`).get() as Row).n;
+        if (rows)
+          throw Error(
+            `The table ${left} holds ${rows} rows beside ${successor}: an earlier randl ran on this database after it was migrated. ` +
+              `Restore the snapshot taken before the migration, or move those rows into ${successor} by hand and drop ${left}, then start again.`,
+          );
+        db.exec(`DROP TABLE ${left}`);
+        tables.delete(left);
+      }
       // Findings became claims: the tables are renamed, and a finding's topic is kept verbatim
       // as its read-only legacy topic (claims have areas instead).
       if (tables.has('findings') && !tables.has('claims')) {
@@ -261,8 +308,13 @@ export class Ledger {
         CREATE INDEX IF NOT EXISTS run_journal_time ON run_journal(run,time);
       `,
       );
-      // Only when the column is new: a later start must not take a curator's `by` for the author.
-      if (added.includes('claims.created_by')) db.exec('UPDATE claims SET created_by=by');
+      // Only when the column is new: a later start must not take a curator's `by` for the
+      // author. The author wrote the earliest version since the claim was created (a deleted
+      // claim's id may be reused, so older versions belong to it); without versions, `by`.
+      if (added.includes('claims.created_by'))
+        db.exec(
+          'UPDATE claims SET created_by=coalesce((SELECT v.by FROM claim_versions v WHERE v.project=claims.project AND v.id=claims.id AND v.time>=claims.created ORDER BY v.time,v.version LIMIT 1),by)',
+        );
       db.exec("UPDATE claims SET status='established' WHERE status='finding'");
       // Journal entries and citations are placed by update alone.
       const journal = db.prepare("SELECT name FROM pragma_table_info('run_journal')").pluck().all();
@@ -283,27 +335,35 @@ export class Ledger {
     })();
   }
   /**
-   * Ideas became studies: each idea not already a study is copied (open → backlog, promoted →
-   * active, dropped → parked; its evidence and prerequisites become sections of the notes) with
-   * the whole idea kept under `migrated_from` in the study's first version, plans name their
-   * study instead of their idea, and the ideas table is dropped once every idea is accounted for.
+   * Ideas became studies: each idea is copied (open → backlog, promoted → active, dropped →
+   * parked; its evidence and prerequisites become sections of the notes) with the whole idea
+   * kept under `migrated_from` in the study's first version, plans name their study instead of
+   * their idea, and the ideas table is dropped. The constructor runs this only while no studies
+   * table existed, so every id is free.
    */
   private migrateIdeas(ideasExist: boolean) {
     const db = this.db;
     if (ideasExist) {
-      const rows = db.prepare('SELECT * FROM ideas ORDER BY project,id').all() as Row[],
-        statuses: Row = { open: 'backlog', promoted: 'active', dropped: 'parked' },
-        original = (row: Row) => ({
-          project: row.project,
-          id: row.id,
-          ...JSON.parse(row.record),
-          created: row.created,
-          updated: row.updated,
-          by: row.by,
-        });
-      for (const row of rows) {
-        if (this.studyRecord(row.project, row.id)) continue;
-        const idea = original(row),
+      const statuses: Row = { open: 'backlog', promoted: 'active', dropped: 'parked' };
+      for (const row of db.prepare('SELECT * FROM ideas ORDER BY project,id').all() as Row[]) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.record);
+        } catch {
+          // Reported below with the idea it belongs to.
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+          throw Error(
+            `The idea ${row.id} of project ${row.project} has an unreadable record, so ideas could not become studies: ${String(row.record).slice(0, 200)}`,
+          );
+        const idea: Row = {
+            project: row.project,
+            id: row.id,
+            ...parsed,
+            created: row.created,
+            updated: row.updated,
+            by: row.by,
+          },
           sections = (
             [
               ['Evidence', idea.evidence],
@@ -332,35 +392,17 @@ export class Ledger {
           extra: { migrated_from: idea },
         });
       }
-      // Every idea must be a study made from that very idea before the ideas are dropped; an id
-      // already taken by another study stops the move rather than losing the idea.
-      const first = db.prepare(
-          'SELECT record FROM study_versions WHERE project=? AND id=? AND version=1',
-        ),
-        accounted = rows.filter((row) => {
-          const version = first.get(row.project, row.id) as Row | undefined;
-          return (
-            !!version &&
-            JSON.stringify(JSON.parse(version.record).migrated_from) ===
-              JSON.stringify(original(row))
-          );
-        });
-      if (accounted.length !== rows.length)
-        throw Error(
-          `Ideas could not become studies: ${rows
-            .filter((row) => !accounted.includes(row))
-            .map((row) => row.project + ' ' + row.id)
-            .join(', ')} already name other studies.`,
-        );
       db.exec('DROP TABLE ideas');
     }
+    // The plan's study takes the place planSave gives it, so re-saving the plan unchanged
+    // reports unchanged; every other key is kept.
     for (const row of db
       .prepare("SELECT project,id,record FROM planned_runs WHERE json_type(record,'$.idea') IS NOT NULL")
       .all() as Row[]) {
       const { idea, ...record } = JSON.parse(row.record);
       record.study ??= idea;
       db.prepare('UPDATE planned_runs SET record=? WHERE project=? AND id=?').run(
-        JSON.stringify(record),
+        JSON.stringify(inPlanOrder(record)),
         row.project,
         row.id,
       );
@@ -486,7 +528,10 @@ export class Ledger {
       )
       .all(project, id) as Row[];
   }
-  /** Stores a study's record as its next version, numbered past any deleted study of that id. */
+  /**
+   * Stores a study's record as its next version: past both the current record's version and
+   * every kept version (a deleted study of that id included), so a stale version never matches.
+   */
   private studyWrite(
     project: string,
     id: string,
@@ -497,8 +542,10 @@ export class Ledger {
       version =
         (
           this.db
-            .prepare('SELECT coalesce(max(version),0) n FROM study_versions WHERE project=? AND id=?')
-            .get(project, id) as Row
+            .prepare(
+              'SELECT max(coalesce((SELECT max(version) FROM study_versions WHERE project=? AND id=?),0),coalesce((SELECT version FROM studies WHERE project=? AND id=?),0)) n',
+            )
+            .get(project, id, project, id) as Row
         ).n + 1;
     this.db
       .prepare(
@@ -544,6 +591,14 @@ export class Ledger {
           { id: args.id, version: previous?.version ?? 0 },
           409,
         );
+      // A run listed twice is attached once, as first listed.
+      if (args.runs !== undefined)
+        args = {
+          ...args,
+          runs: (args.runs as Row[]).filter(
+            (item, index, all) => all.findIndex((other) => other.run === item.run) === index,
+          ),
+        };
       const base: Row = previous ? studyRecordOf(previous) : studyDefaults(args.id),
         record = studyRecordOf(
           Object.fromEntries(
@@ -640,13 +695,19 @@ export class Ledger {
     const { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source } = row;
     return { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source };
   }
-  /** Stores a claim's fields as its next version, numbered past any deleted claim of that id. */
+  /**
+   * Stores a claim's fields as its next version: past both the stored row's version (a deleted
+   * claim of that id included) and every kept version, so a stale version never matches; a
+   * finding kept fewer versions than its number.
+   */
   private claimWrite(project: string, id: string, next: Row, old: Row | undefined, by: string, now: number) {
     const version =
       (
         this.db
-          .prepare('SELECT coalesce(max(version),0) n FROM claim_versions WHERE project=? AND id=?')
-          .get(project, id) as Row
+          .prepare(
+            'SELECT max(coalesce((SELECT max(version) FROM claim_versions WHERE project=? AND id=?),0),coalesce((SELECT version FROM claims WHERE project=? AND id=?),0)) n',
+          )
+          .get(project, id, project, id) as Row
       ).n + 1;
     // A deleted claim with the same id is replaced, keeping its versions.
     this.db
@@ -698,11 +759,29 @@ export class Ledger {
       if (args.area !== undefined && args.area !== old?.area) this.checkArea(args.project, args.area);
       if (args.study_id != null && args.study_id !== old?.study_id && !this.studyRecord(args.project, args.study_id))
         throw notFound('Study', args.study_id);
-      const replacing = args.superseded_by != null && args.superseded_by !== old?.superseded_by;
+      const replacing = args.superseded_by != null && args.superseded_by !== old?.superseded_by,
+        // No longer replaced: a claim that was superseded only by that holds again.
+        restored = args.superseded_by === null && old?.superseded_by != null;
       if (replacing) {
         if (args.superseded_by === args.id)
           throw managementError('CLAIM_SUPERSEDE_SELF', 'A claim cannot supersede itself.', { id: args.id });
         if (!this.claimRow(args.project, args.superseded_by)) throw notFound('Claim', args.superseded_by);
+        // The chain of replacements from the new one must not lead back to this claim. Stored
+        // data may already loop, so each claim is visited once.
+        const visited = new Set<string>();
+        for (
+          let at: string | null = args.superseded_by;
+          at != null && !visited.has(at);
+          at = this.claimRow(args.project, at)?.superseded_by ?? null
+        ) {
+          if (at === args.id)
+            throw managementError(
+              'CLAIM_SUPERSEDE_CYCLE',
+              `${args.superseded_by} is itself replaced, through its successors, by ${args.id}.`,
+              { id: args.id, superseded_by: args.superseded_by },
+            );
+          visited.add(at);
+        }
       }
       const pick = (key: string, fallback: unknown) =>
         args[key] !== undefined ? args[key] : old ? old[key] : (inherited[key] ?? fallback);
@@ -711,7 +790,13 @@ export class Ledger {
         title: pick('title', args.id),
         body: pick('body', ''),
         status: pick('status', 'established'),
-        validity: args.validity ?? (replacing ? 'superseded' : (old?.validity ?? 'current')),
+        validity:
+          args.validity ??
+          (replacing
+            ? 'superseded'
+            : restored && old!.validity === 'superseded'
+              ? 'current'
+              : (old?.validity ?? 'current')),
         superseded_by: pick('superseded_by', null),
         study_id: pick('study_id', null),
         recipe_run:
@@ -738,7 +823,8 @@ export class Ledger {
   /**
    * Replaces a claim with another (claim_supersede): `new_id` is created from the fields given,
    * its area, status and study defaulting to the old claim's, or updated when it exists; the old
-   * claim then names it in superseded_by and becomes superseded. One transaction.
+   * claim, at `version` when given, then names it in superseded_by and becomes superseded. One
+   * transaction.
    */
   claimSupersede(args: Row): Row {
     if (args.dryRun) {
@@ -750,6 +836,14 @@ export class Ledger {
         throw managementError('CLAIM_SUPERSEDE_SELF', 'A claim cannot supersede itself.', { id: args.id });
       const old = this.claimRow(args.project, args.id);
       if (!old) throw notFound('Claim', args.id);
+      // `version` is the replaced claim's, as read.
+      if (args.version !== undefined && old.version !== args.version)
+        throw managementError(
+          'CLAIM_CONFLICT',
+          'This claim changed since it was read; reload it before saving.',
+          { id: args.id, version: old.version },
+          409,
+        );
       const exists = !!this.claimRow(args.project, args.new_id);
       if (!exists && (args.title === undefined || args.body === undefined))
         throw Object.assign(
@@ -757,7 +851,7 @@ export class Ledger {
           { statusCode: 400 },
         );
       const fields: Row = { project: args.project, id: args.new_id, by: args.by };
-      for (const key of ['title', 'body', 'status', 'area', 'citations', 'study_id', 'source'])
+      for (const key of ['title', 'body', 'status', 'area', 'citations', 'study_id', 'recipe_run', 'source'])
         if (args[key] !== undefined) fields[key] = args[key];
       const made = this.claimSave(fields, {
           area: old.area,
@@ -869,7 +963,7 @@ export class Ledger {
     const field = <K extends keyof Plan>(key: K, fallback: Plan[K]): Plan[K] =>
       (args[key] !== undefined ? args[key] : (previous?.[key] ?? fallback)) as Plan[K];
     const optional = (key: string, value: unknown) => (value === null ? {} : { [key]: value });
-    const record = {
+    const record = inPlanOrder({
       name: field('name', args.id),
       hypothesis: field('hypothesis', ''),
       change: field('change', ''),
@@ -891,7 +985,7 @@ export class Ledger {
       ...optional('claim', previous?.claim ?? null),
       ...optional('allocation', previous?.allocation ?? null),
       ...optional('events', previous?.events?.length ? previous.events : null),
-    };
+    });
     // A caller may set planned or cancelled; both release any active allocation, and cancelling
     // (or returning an unstarted plan to planned) clears any pending claim.
     const releaseAllocation = () => {
