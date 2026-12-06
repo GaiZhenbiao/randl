@@ -66,8 +66,7 @@ the server before running it.
 
 Startup moves the ledger from the earlier `ideas` and `findings` tables to studies and claims
 once. When `Ledger` in `backend/src/ledger.ts` opens a database that still has those tables, it
-converts them in one transaction, so later starts find nothing to do. It is the only data change
-made at startup rather than by a script.
+converts them in one transaction, so later starts find nothing to do.
 
 - `findings` and `finding_versions` are renamed to `claims` and `claim_versions`. A finding's
   topic is kept in the read-only `legacy_topic`, its `by` fills `created_by`, and status
