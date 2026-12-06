@@ -155,7 +155,7 @@ export class Hosts {
 
   /**
    * Creates or updates a host. `rename_to` renames it: randl's own records (GPU lists,
-   * plans' requests, allocations and claims, idea drafts, its connector) take the new name in
+   * plans' requests, allocations and claims, study drafts, its connector) take the new name in
    * one transaction, and the old name stays an alias, since runs that logged it keep it.
    */
   save(args: Row) {
@@ -235,13 +235,14 @@ export class Hosts {
           row.id,
         );
     }
-    for (const row of db.prepare('SELECT project,id,record FROM ideas').all() as Row[]) {
+    // A study's draft is rewritten in place, like the plans: a rename is not an edit of the study.
+    for (const row of db.prepare('SELECT project,id,record FROM studies').all() as Row[]) {
       const record = JSON.parse(row.record);
       if (!record.draft?.resources?.hosts) continue;
       const before = JSON.stringify(record.draft.resources.hosts);
       record.draft.resources.hosts = swap(record.draft.resources.hosts);
       if (JSON.stringify(record.draft.resources.hosts) !== before)
-        db.prepare('UPDATE ideas SET record=? WHERE project=? AND id=?').run(
+        db.prepare('UPDATE studies SET record=? WHERE project=? AND id=?').run(
           JSON.stringify(record),
           row.project,
           row.id,
