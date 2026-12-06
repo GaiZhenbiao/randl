@@ -431,7 +431,7 @@ test('a study gathers its runs and compares its arms with its baseline', async (
 });
 
 test('a plan names its study without touching its claim, and plan_claim passes it on', async (t) => {
-  const { call } = await fixture(t);
+  const { server, call } = await fixture(t);
   await call('study_save', { project: 'e/p', id: 's1', title: 'One' });
   await call('study_save', { project: 'e/p', id: 's2', title: 'Two' });
   assert.equal(
@@ -456,12 +456,34 @@ test('a plan names its study without touching its claim, and plan_claim passes i
   for (const key of ['claim', 'allocation', 'events', 'status', 'run'])
     assert.deepEqual(after[key], before[key], key);
   assert.equal(after.study, 's2');
-  // A deleted study stays named by its plans.
+  // Once its run carries it out, a new study still leaves the rest as it was.
+  await run(server, 'p-run', { config: { lineage: { plan: 'p' } }, state: 'running' });
+  const started = await read();
+  assert.deepEqual([started.status, started.run], ['started', 'e/p/p-run']);
+  await call('plan_save', { project: 'e/p', id: 'p', study: 's1', by: 'me' });
+  const moved = await read();
+  for (const key of ['claim', 'allocation', 'events', 'status', 'run', 'binding'])
+    assert.deepEqual(moved[key], started[key], key);
+  assert.equal(moved.study, 's1');
+  // A run bound to a plan by its name belongs to the plan's study too.
+  await call('plan_save', { project: 'e/p', id: 'q', name: 'q-run', study: 's1' });
+  await run(server, 'q-run');
+  const arms = (await call('study_get', { project: 'e/p', id: 's1' })).arms;
+  assert.deepEqual(
+    arms.map((arm) => [arm.id, arm.via, arm.plan]),
+    [
+      ['e/p/p-run', ['plan'], 'p'],
+      ['e/p/q-run', ['plan'], 'q'],
+    ],
+  );
+  await call('plan_save', { project: 'e/p', id: 'p', study: 's2' });
+  await call('plan_save', { project: 'e/p', id: 'waiting', study: 's2' });
+  // A deleted study stays named by its plans, and the timeline's planned bars carry it.
   await call('study_delete', { project: 'e/p', id: 's2' });
   await call('plan_save', { project: 'e/p', id: 'p', name: 'renamed' });
   assert.equal((await read()).study, 's2');
   const timeline = await call('project_occupancy', { project: 'e/p' });
-  assert.equal(timeline.bars.find((bar) => bar.plan === 'p').study, 's2');
+  assert.equal(timeline.bars.find((bar) => bar.plan === 'waiting').study, 's2');
 });
 
 test('study saves are versioned, refuse stale versions and need an outcome to conclude', async (t) => {
