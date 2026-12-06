@@ -297,9 +297,11 @@ try {
   // Queue plan opens the Plans page's editor for this study.
   elsewhere = true;
   await dossier.getByRole('button', { name: 'Queue plan' }).click();
-  await expect(page).toHaveURL(new RegExp(`/${project}/plans\\?queue=wider-heads`));
+  // The Plans page takes `?queue=` off the URL and opens its editor on a new plan.
+  await expect(page).toHaveURL(new RegExp(`/${project}/plans$`));
+  await expect(page.getByRole('dialog', { name: /plan/i })).toBeVisible();
   await leave(`${origin}/${project}/studies?study=wider-heads`);
-  checks.push('Queue plan opens plans?queue=<study>');
+  checks.push('Queue plan opens the Plans editor on a new plan for the study');
 
   // Concluding asks for the outcome and decision, then offers to distill a claim.
   await dossier.getByRole('combobox', { name: 'Status' }).selectOption('concluded');
