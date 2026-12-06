@@ -1741,6 +1741,7 @@
   "studies.empty": "No studies yet. Create one to compare arms against a baseline.",
   "studies.emptyTab": "No {status} studies.",
   "studies.errors.conflict": "Someone else changed this study after you opened the form. Close it, reload the study and try again.",
+  "studies.errors.idTaken": "A study with the ID {id} already exists. Choose another ID.",
   "studies.errors.loadFailed": "Unable to load studies",
   "studies.errors.openFailed": "Unable to open the study",
   "studies.errors.saveFailed": "Unable to save the study",

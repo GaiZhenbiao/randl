@@ -272,7 +272,10 @@
     else return;
     event.preventDefault();
   }
-  let filtersAnchor = $state<HTMLElement | null>(null);
+  let filtersAnchor = $state<HTMLElement | null>(null),
+    // Wide windows show the status tabs; narrower ones a status menu, so the header fits.
+    windowWidth = $state(innerWidth);
+  const wideRail = $derived(windowWidth >= 1200);
 
   // The open study's dossier.
   let detail = $state<StudyDetail | null>(null),
@@ -510,7 +513,10 @@
   // Waits-on items open where they live: runs, plans, studies here, claims in Knowledge.
   function openLink(item: StudyLink) {
     if (item.kind === 'run') {
-      const run = runById.get(item.id) ?? runById.get(prefix + item.id);
+      const run =
+        runById.get(item.id) ??
+        runById.get(prefix + item.id) ??
+        runs.find((other) => other.display_name === item.id);
       if (run) onRun(run);
     } else if (item.kind === 'plan') onPage('plans', { plan: item.id });
     else if (item.kind === 'study') select(item.id);
@@ -646,7 +652,12 @@
       if (open === id) await loadDetail(id);
       else select(id);
     } catch (reason) {
-      draftError = isConflict(reason) ? 'studies.errors.conflict' : apiMessage(reason);
+      // On create, a conflict means the ID is taken; on edit, that the study changed.
+      draftError = !isConflict(reason)
+        ? apiMessage(reason)
+        : draft?.version === null
+          ? { key: 'studies.errors.idTaken', values: { id } }
+          : 'studies.errors.conflict';
     } finally {
       saving = false;
     }
@@ -667,8 +678,10 @@
 </script>
 
 {#snippet filterSelects(inline: boolean)}
-  {#if !inline}<Select
+  {#if !inline || !wideRail}<Select
       size="sm"
+      {inline}
+      hideLabel={inline}
       labelText={$t('studies.filter.status')}
       selected={tab}
       on:change={(event) => (tab = (event.target as HTMLSelectElement).value as StudyStatus)}
@@ -696,6 +709,8 @@
   >
 {/snippet}
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <PageRail
   target={rail}
   label={$t('studies.controls')}
@@ -712,16 +727,16 @@
       aria-expanded={!!filtersAnchor}
       on:click={(event) =>
         (filtersAnchor = filtersAnchor ? null : (event.currentTarget as HTMLElement))}
-    />{:else}<div class="studies-tabs">
-      <ContentSwitcher
-        size="sm"
-        selectedIndex={statuses.indexOf(tab)}
-        on:change={(event) => (tab = statuses[event.detail])}
-        >{#each statuses as status (status)}<Switch
-            text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
-          />{/each}</ContentSwitcher
-      >
-    </div>
+    />{:else}{#if wideRail}<div class="studies-tabs">
+        <ContentSwitcher
+          size="sm"
+          selectedIndex={statuses.indexOf(tab)}
+          on:change={(event) => (tab = statuses[event.detail])}
+          >{#each statuses as status (status)}<Switch
+              text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
+            />{/each}</ContentSwitcher
+        >
+      </div>{/if}
     {@render filterSelects(true)}{/if}
   <span class="page-rail-end"
     >{#if narrow}<Button
@@ -1000,8 +1015,11 @@
                   bind:value={concluding.decision}
                 />
                 <div class="studies-form-actions">
-                  <Button size="small" type="submit" disabled={saving || !concluding.outcome}
-                    >{$t('studies.conclude.save')}</Button
+                  <Button
+                    kind="secondary"
+                    size="small"
+                    type="submit"
+                    disabled={saving || !concluding.outcome}>{$t('studies.conclude.save')}</Button
                   ><Button kind="ghost" size="small" on:click={() => (concluding = null)}
                     >{$t('common.action.cancel')}</Button
                   >

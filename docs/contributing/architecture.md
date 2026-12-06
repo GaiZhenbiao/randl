@@ -262,12 +262,12 @@ database jobs.
 `frontend/src/main.ts` mounts `App.svelte`, which holds the shell, routing, the run list and
 the live-update connection. `frontend/src/routes.ts` parses URLs:
 
-| URL                                                       | Page                                                                                                     |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `/?page=overview`, `/?page=server`, `/?page=app-settings` | Server-wide pages (project list, server metrics, App settings)                                           |
-| `/entity/project/workspace`                               | The project workspace (also `overview`, `runs`, `artifacts`, `settings`, `lineage`, `plans`, `findings`) |
-| `/entity/project/runs/run/tab`                            | A run page and its tab                                                                                   |
-| `/entity/project/artifacts/type/name/version`             | An artifact version                                                                                      |
+| URL                                                       | Page                                                                                                                 |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `/?page=overview`, `/?page=server`, `/?page=app-settings` | Server-wide pages (project list, server metrics, App settings)                                                       |
+| `/entity/project/workspace`                               | The project workspace (also `overview`, `runs`, `artifacts`, `settings`, `lineage`, `studies`, `knowledge`, `plans`) |
+| `/entity/project/runs/run/tab`                            | A run page and its tab                                                                                               |
+| `/entity/project/artifacts/type/name/version`             | An artifact version                                                                                                  |
 
 A `view` query parameter selects a saved view. Workspaces are made of sections and panels;
 `Panel.svelte` hosts one panel: it measures the plot, loads data through `chart-loader.ts`,

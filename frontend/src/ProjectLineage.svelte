@@ -794,7 +794,15 @@
             on:click={() =>
               onPage('studies', {
                 new: '1',
-                runs: pickedRuns.map((id) => id.split('/')[2]).join(','),
+                // The first run becomes the baseline: the open run if chosen, else the oldest.
+                runs: [...pickedRuns]
+                  .sort(
+                    (a, b) =>
+                      Number(b === selected) - Number(a === selected) ||
+                      (index?.nodes.get(a)?.created ?? 0) - (index?.nodes.get(b)?.created ?? 0),
+                  )
+                  .map((id) => id.split('/')[2])
+                  .join(','),
               })}
           />{#if narrow}<Button
               kind="primary"

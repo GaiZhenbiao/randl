@@ -13,12 +13,13 @@ scripts and agents (see [Scripting and agents](scripting.md)).
 | **Workspace** | The run list beside sections of panels, saved as views                                    |
 | **Runs**      | The runs table: search, filter, sort, group, choose columns, act on selected runs         |
 | **Lineage**   | Runs as cards linked from the run each started from ([Lineage](lineage.md))               |
-| **Findings**  | The project's findings ([Experiment ledger](ledger.md))                                   |
+| **Studies**   | Multi-arm studies: each one's arms against its baseline, queued plans, chart and notes    |
+| **Knowledge** | The project's claims, by area, distilled from studies ([Experiment ledger](ledger.md))    |
 | **Plans**     | Recipe, GPU occupancy, the queue and ideas ([Planning](planning.md))                      |
 | **Artifacts** | Artifact collections, versions, aliases, files and usage                                  |
 | **Settings**  | Name and description, Connect SDK, media limit, deleted runs, deleting the project        |
 
-A run's own page has tabs for its overview (with its journal and the findings that cite it),
+A run's own page has tabs for its overview (with its journal, its studies and the claims that cite it),
 metrics, config, summary, logs, files and artifacts. The **Server** page charts requests, response times,
 transfer, errors, memory and database size for the last hour.
 
