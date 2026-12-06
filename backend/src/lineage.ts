@@ -88,6 +88,8 @@ export type LineageNode = {
   recent: number | null;
   /** The planned run this run carries out (`lineage.plan`). */
   plan: string | null;
+  /** The study it belongs to: `lineage.study` as logged, else that of the plan it carries out. */
+  study: string | null;
   /** The runs this one examines (`lineage.examines`), as evaluations and diagnostics do. */
   examines: string[];
   /** An imported evidence run's files (`evidence.files`): uploaded, or a host and path. */
@@ -491,6 +493,7 @@ export function lineageNode(
     recent: null,
     ...values,
     plan: text(run.lineage?.plan),
+    study: text(run.lineage?.study),
     files: run.files,
     examines: (Array.isArray(run.lineage?.examines) ? run.lineage.examines : [])
       .map(text)
