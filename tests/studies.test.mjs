@@ -377,8 +377,17 @@ test('tables an earlier release recreated after the move stop startup while they
     .run('e/p', 'i1', JSON.stringify({ title: 'Idea since', status: 'open' }), 1, 1, '');
   edit.close();
   await assert.rejects(createServer(directory), /The table ideas holds 1 rows beside studies/);
+  const versions = new Database(join(directory, 'randl.sqlite3'));
+  versions.exec(
+    "DELETE FROM ideas; INSERT INTO finding_versions VALUES('e/p','f1',1,'{}','old',1)",
+  );
+  versions.close();
+  await assert.rejects(
+    createServer(directory),
+    /The table finding_versions holds 1 rows beside claim_versions/,
+  );
   const clear = new Database(join(directory, 'randl.sqlite3'));
-  clear.exec('DELETE FROM ideas');
+  clear.exec('DELETE FROM finding_versions');
   clear.close();
   // Empty, they are only what that release created, and go.
   const { call: again } = await open(t, directory);
@@ -619,10 +628,25 @@ test('a resumed run stays in the study of the plan it first carried out', async 
   const claimed = await call('plan_claim', { project: 'e/p', host: 'h', free_gpus: [0], by: 'a' });
   assert.deepEqual([claimed.plan.id, claimed.plan.study], ['p2', 's1']);
   await call('plan_save', { project: 'e/p', id: 'p2', status: 'cancelled' });
-  // A plan naming no study (null) keeps none, also when saved again.
-  await call('plan_save', { project: 'e/p', id: 'p3', resume_run: 'e/p/r', study: null });
-  await call('plan_save', { project: 'e/p', id: 'p3', hypothesis: 'h' });
+  // The plan editor sends null for no study, which inherits too; saving null again afterwards
+  // leaves the plan without one, also when saved once more.
+  const p3 = await call('plan_save', {
+    project: 'e/p',
+    id: 'p3',
+    resume_run: 'e/p/r',
+    study: null,
+  });
+  assert.equal(p3.plan.study, 's1');
+  await call('plan_save', { project: 'e/p', id: 'p3', study: null });
+  await call('plan_save', { project: 'e/p', id: 'p3', hypothesis: 'h', study: null });
   assert.equal((await plan('p3')).study ?? null, null);
+  // A plan whose resume_run changes to a run of a study takes it then.
+  await call('plan_save', { project: 'e/p', id: 'p6', study: null });
+  assert.equal(
+    (await call('plan_save', { project: 'e/p', id: 'p6', resume_run: 'r' })).plan.study,
+    's1',
+  );
+  await call('plan_save', { project: 'e/p', id: 'p6', status: 'cancelled' });
   // The run resumes under a plan of another study: it belongs to both, each arm showing the
   // study's own plan, while the lineage graph gives the study of the plan it logs.
   await call('plan_save', { project: 'e/p', id: 'p4', resume_run: 'r', study: 's2' });

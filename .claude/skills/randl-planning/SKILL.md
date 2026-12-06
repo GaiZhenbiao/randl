@@ -105,6 +105,8 @@ run logging. `started`, `done` and `stopped` are set by randl from the claim and
 
 To continue an existing run: `"resume_run": "team/navigation/wide02"` in the plan JSON. The
 resumed run must log `lineage.plan` = the new plan's ID; resume plans never bind by name.
+Saved without a `study`, a resume plan takes the resumed run's study, and the run stays an arm
+of the study of the plan it first carried out.
 
 ## 5. Plans for a study
 

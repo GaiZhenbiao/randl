@@ -3037,11 +3037,12 @@ export class Store {
     // A study named anew must exist; one already named may since have been deleted.
     if (a.study != null && a.study !== stored?.study && !this.ledger.studyRecord(a.project, a.study))
       throw managementError('LEDGER_NOT_FOUND', `Study not found: ${a.study}`, { id: a.study }, 404);
-    // A plan resuming a run belongs to that run's study unless it names one (null included):
-    // inherited when the plan is created or its resume_run changes, so plan_claim hands the
-    // host agent the study to log.
+    // A plan resuming a run belongs to that run's study unless it names one: inherited when the
+    // plan is created or its resume_run changes, so plan_claim hands the host agent the study
+    // to log. The plan editor sends null for no study, so null inherits too; a later save
+    // with null leaves the plan without one.
     if (
-      a.study === undefined &&
+      a.study == null &&
       !stored?.study &&
       typeof a.resume_run === 'string' &&
       a.resume_run !== stored?.resume_run
