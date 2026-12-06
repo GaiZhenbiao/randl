@@ -168,7 +168,7 @@ try {
   // A study opened by link: the baseline first, the arms with deltas, then the queued plan.
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
   const dossier = page.locator('.studies-study');
-  await expect(dossier.locator('h2')).toHaveText('Wider heads hold more boxes');
+  await expect(dossier.locator('#studies-title')).toHaveText('Wider heads hold more boxes');
   await expect(controls.getByRole('tab', { name: 'Active (2)' })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -295,7 +295,7 @@ try {
   const details = page.locator('.lineage-details');
   await details.locator('.lineage-details-meta .study-chip').click();
   await expect(page).toHaveURL(/\/studies\?study=wider-heads/);
-  await expect(dossier.locator('h2')).toHaveText('Wider heads hold more boxes');
+  await expect(dossier.locator('#studies-title')).toHaveText('Wider heads hold more boxes');
   await page.goto(`${origin}/${project}/lineage?select=v1_base,v3_slow`);
   await page.getByRole('button', { name: 'New study from 2 selected runs' }).click();
   await expect(page).toHaveURL(/\/studies/);
@@ -306,7 +306,7 @@ try {
   await form.getByLabel('Title').fill('Slow width sweep');
   await expect(form.getByLabel('Study ID')).toHaveValue('slow-width-sweep');
   await form.getByRole('button', { name: 'Create study' }).click();
-  await expect(dossier.locator('h2')).toHaveText('Slow width sweep');
+  await expect(dossier.locator('#studies-title')).toHaveText('Slow width sweep');
   await expect(page).not.toHaveURL(/new=1/);
   const created = (await call('study_get', { project, id: 'slow-width-sweep' })).study;
   assert.equal(created.baseline, base);
@@ -325,7 +325,7 @@ try {
   // Phone width: filters move into a popover; the dossier takes the page with a Back button.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
-  await expect(dossier.locator('h2')).toBeVisible();
+  await expect(dossier.locator('#studies-title')).toBeVisible();
   await expect(page.locator('.studies-list')).toBeHidden();
   await dossier.getByRole('button', { name: 'Back to studies' }).click();
   await expect(page.locator('.studies-list')).toBeVisible();

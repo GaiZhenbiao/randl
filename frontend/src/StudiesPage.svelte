@@ -774,7 +774,7 @@
     >
       <section class="studies-list" aria-label={$t('studies.list')}>
         <p class="studies-list-bar lineage-muted">
-          {shown.length === inTab
+          {narrow ? $t(statusLabels[tab]) + ' · ' : ''}{shown.length === inTab
             ? $t('studies.count', { count: inTab })
             : $t('studies.countFiltered', { shown: shown.length, total: inTab })}
         </p>
@@ -923,19 +923,35 @@
                   icon={Roadmap}
                   on:click={() => onPage('plans', { queue: study.id })}
                   >{$t('studies.action.queue')}</Button
-                ><Button
-                  kind="ghost"
-                  size="small"
-                  icon={ChartLine}
-                  disabled={!comparedIds.length}
-                  on:click={() => onCompare(comparedIds)}>{$t('studies.action.compare')}</Button
-                ><Button
-                  kind="ghost"
-                  size="small"
-                  icon={DecisionTree}
-                  disabled={!comparedIds.length}
-                  on:click={() => onLineage(comparedIds)}>{$t('studies.action.lineage')}</Button
-                >
+                >{#if narrow}<Button
+                    kind="ghost"
+                    size="small"
+                    icon={ChartLine}
+                    iconDescription={$t('studies.action.compare')}
+                    tooltipPosition="bottom"
+                    disabled={!comparedIds.length}
+                    on:click={() => onCompare(comparedIds)}
+                  />{:else}<Button
+                    kind="ghost"
+                    size="small"
+                    icon={ChartLine}
+                    disabled={!comparedIds.length}
+                    on:click={() => onCompare(comparedIds)}>{$t('studies.action.compare')}</Button
+                  >{/if}{#if narrow}<Button
+                    kind="ghost"
+                    size="small"
+                    icon={DecisionTree}
+                    iconDescription={$t('studies.action.lineage')}
+                    tooltipPosition="bottom"
+                    disabled={!comparedIds.length}
+                    on:click={() => onLineage(comparedIds)}
+                  />{:else}<Button
+                    kind="ghost"
+                    size="small"
+                    icon={DecisionTree}
+                    disabled={!comparedIds.length}
+                    on:click={() => onLineage(comparedIds)}>{$t('studies.action.lineage')}</Button
+                  >{/if}
               </div>
             </header>
 
@@ -1073,16 +1089,18 @@
                           class:baseline={arm.role === 'baseline'}
                           data-arm={arm.id}
                         >
-                          <td class="studies-arm-name">
-                            <RunName
-                              id={arm.id}
-                              name={arm.display_name}
-                              href={hrefOf(arm.id)}
-                              onclick={(event) => openRun(event, arm.id)}
-                            />{#if arm.role === 'baseline'}<Tag size="sm" type="cool-gray"
-                                >{$t('studies.arms.baseline')}</Tag
-                              >{/if}
-                          </td>
+                          <td
+                            ><div class="studies-arm-name">
+                              <RunName
+                                id={arm.id}
+                                name={arm.display_name}
+                                href={hrefOf(arm.id)}
+                                onclick={(event) => openRun(event, arm.id)}
+                              />{#if arm.role === 'baseline'}<Tag size="sm" type="cool-gray"
+                                  >{$t('studies.arms.baseline')}</Tag
+                                >{/if}
+                            </div></td
+                          >
                           <td>
                             <RunStateTag run={runOf(arm)} />{#if arm.progress !== null}<span
                                 class="lineage-muted studies-progress"
@@ -1154,7 +1172,7 @@
                           </td>
                         </tr>{/each}
                       {#each detail.plans as plan (plan.id)}<tr class="planned" data-plan={plan.id}>
-                          <td class="studies-arm-name">
+                          <td>
                             <button
                               type="button"
                               class="lineage-link"
@@ -1620,7 +1638,12 @@
     flex: 0 1 auto;
     min-width: 0;
   }
+  .studies-tabs :global(.bx--content-switcher) {
+    width: auto;
+  }
   .studies-tabs :global(.bx--content-switcher-btn) {
+    flex: 0 0 auto;
+    width: auto;
     white-space: nowrap;
   }
   .studies-layout {
@@ -1826,6 +1849,7 @@
     white-space: normal;
   }
   .studies-markdown {
+    font-size: 14px;
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -2043,8 +2067,9 @@
       padding: 0 16px 24px;
     }
     .studies-header {
+      position: static;
       margin: 0 -16px;
-      padding: 8px 8px 8px 8px;
+      padding: 8px;
     }
   }
 </style>
