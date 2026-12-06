@@ -356,7 +356,13 @@ is set back to planned.
 
 A plan with `resume_run` continues an existing run in its own directory. It binds only to a run
 that logs `lineage.plan` equal to the new plan's ID, never by name or by the old run's earlier
-state, so the earlier plan keeps how it ended. If a stopped run is resumed and logs new history,
+state, so the earlier plan keeps how it ended. The run then belongs to the studies of both
+plans.
+
+Saved without a `study`, a resume plan takes the study of the run it resumes: the
+`lineage.study` that run logs, else the study of the plan it logs, else that of another plan
+bound to it. This happens when the plan is created or its `resume_run` changes, so `plan_claim`
+hands the host agent the study to log. Give `"study": null` to keep it without one. If a stopped run is resumed and logs new history,
 it is running again (see [the stopped state](ledger.md#the-stopped-state)).
 
 ## 5. Studies

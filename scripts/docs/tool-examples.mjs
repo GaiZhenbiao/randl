@@ -297,7 +297,13 @@ export const examples = [
       citations: [{ run: run('wide02'), update: 10000 }],
       by: 'me',
     },
-    errors: ['CLAIM_CONFLICT', 'AREA_UNKNOWN', 'CLAIM_SUPERSEDE_SELF', 'LEDGER_NOT_FOUND'],
+    errors: [
+      'CLAIM_CONFLICT',
+      'AREA_UNKNOWN',
+      'CLAIM_SUPERSEDE_SELF',
+      'CLAIM_SUPERSEDE_CYCLE',
+      'LEDGER_NOT_FOUND',
+    ],
   },
   {
     tool: 'claim_supersede',
@@ -309,7 +315,7 @@ export const examples = [
       body: 'v2 led v1 at every update from 2000 on.',
       by: 'me',
     },
-    errors: ['CLAIM_SUPERSEDE_SELF', 'LEDGER_NOT_FOUND'],
+    errors: ['CLAIM_CONFLICT', 'CLAIM_SUPERSEDE_SELF', 'CLAIM_SUPERSEDE_CYCLE', 'LEDGER_NOT_FOUND'],
   },
   { tool: 'knowledge_list', request: { project, validity: 'current' } },
   {
