@@ -42,9 +42,14 @@ randl select --view ID [--visible run1,run2 | --visible-file PATH] [--solo run1,
   Files contain a JSON array of run IDs; use - to read one array from standard input. Up to 100,000 unique IDs per selection.
 randl plugins list|install|update|enable|disable|remove [--source PATH_OR_GITHUB_URL] [--id ID]
 randl artifacts list|show|log|download|alias [--id ID] [--path PATH] [--name NAME] [--project entity/project] [--type dataset] [--alias latest] [--output DIR]
-randl findings list|get|save|delete --project entity/project [--id ID] [--run RUN] [--topic T] [--title T] [--status finding|ruled_out] [--body TEXT | --body-file PATH|-] [--cite RUN[@UPDATE],…] [--by NAME]
+randl areas get|set --project entity/project [--areas 'A,B,C'] [--rename old=new] [--by NAME] [--dry-run]
+  The project's areas, which studies and claims are filed under; --rename renames one everywhere.
+randl studies list|get|save|attach|detach|delete --project entity/project [--id ID] [--status backlog|active|parked|concluded] [--area A] [--run RUN] [--title T] [--priority high|medium|low] [--outcome adopted|ruled_out|inconclusive] [--baseline RUN] [--metrics a,b] [--runs r1,r2] [--note TEXT] [--notes TEXT | --notes-file PATH|-] [--json '{"hypothesis":"…","waits_on":[{"kind":"run","id":"…"}]}'] [--version N] [--by NAME] [--dry-run]
+  attach and detach add or remove --runs (full run IDs) with an optional --note; list --run lists the studies a run belongs to.
+randl knowledge list|get|save|supersede|delete --project entity/project [--id ID] [--new-id ID] [--validity current|superseded|historical|all] [--area A] [--status established|ruled_out] [--run RUN] [--study ID] [--title T] [--body TEXT | --body-file PATH|-] [--cite RUN[@UPDATE],…] [--superseded-by ID] [--recipe-run RUN] [--json '{…}'] [--version N] [--by NAME] [--dry-run]
+  Claims: what was established or ruled out. supersede replaces --id with --new-id (created from --title and --body unless it exists).
 randl recipe get|set --project entity/project [--run RUN --reason TEXT [--since DATE]] [--by NAME]
-randl plans list|save|delete --project entity/project [--id ID] [--name NAME] [--json '{"resources":{"gpus":2,"min_memory_gb":48},"queue":1,"resume_run":"…"}'] [--config-yaml-file PATH|-] [--by NAME]
+randl plans list|save|delete --project entity/project [--id ID] [--name NAME] [--json '{"resources":{"gpus":2,"min_memory_gb":48},"queue":1,"resume_run":"…","study":"ID"}'] [--config-yaml-file PATH|-] [--by NAME]
 randl plans derive --project entity/project [--id ID] [--config-yaml-file PATH|-] [--json '{"baseline":"RUN","resources":{"gpus":2}}']
   derive prints what randl reads from a plan's config: starts_from, updates, the config changes against its baseline and an estimate at the measured pace.
 randl plans queue --project entity/project
@@ -57,8 +62,6 @@ randl hosts list|save|delete|heartbeat [--host HOST] [--rename-to NAME] [--hostn
   The server's hosts: the name the machine reports, settings for its agent; --rename-to keeps the old name as an alias.
 randl connectors list|save|delete|restart [--host HOST] [--destination ALIAS|user@host] [--enable | --disable] [--note TEXT] [--json '{"remote_port":8742,"check_seconds":40,"failures":3}'] [--by NAME]
   A host's SSH reverse tunnel to this server, kept up by a server started with --connectors.
-randl ideas list|save|delete|promote|from-plan --project entity/project [--id ID] [--title T] [--priority high|medium|low] [--status open|dropped] [--plan PLAN] [--json '{"hypothesis":"…","evidence":"…","waits_on":[{"kind":"run","id":"…"}]}'] [--by NAME] [--dry-run]
-  promote makes a plan from an idea (--plan names it, --json adds plan fields such as resources); from-plan turns a waiting plan into an idea and removes the plan.
 randl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--time DATE] [--key KEY] [--by NAME]
 randl tools
 randl tool NAME --json '{"arguments":"value"}'
