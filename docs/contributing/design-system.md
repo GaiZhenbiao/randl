@@ -51,8 +51,8 @@ A project page's controls live in the header rail after the page name, through
 ## Sidebars
 
 Every sidebar can be resized by its users: the run list, the side drawers (settings, panel
-settings, Assistant, deleted runs, best recipe promotions), the run panel on the Lineage page
-and the Knowledge reading pane. They all use `SidebarResize.svelte`:
+settings, Assistant, deleted runs, best recipe promotions), the run panel on the Lineage page,
+the Studies list and the Knowledge reading pane. They all use `SidebarResize.svelte`:
 
 ```svelte
 <SidebarResize

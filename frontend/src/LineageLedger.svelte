@@ -1,7 +1,7 @@
 <script lang="ts">
   // The ledger beside a run in the Lineage panel: its plan (for a planned run), whether it is
-  // the current best recipe, the chosen runs compared with it at matched updates, its journal
-  // and the findings citing it (RunLedger), and the evidence about it.
+  // the current best recipe, the chosen runs compared with it at matched updates, its journal,
+  // the studies it belongs to and the claims citing it (RunLedger), and the evidence about it.
   import RunName from './RunName.svelte';
   import { Button, InlineNotification, TextArea } from 'carbon-components-svelte';
   import RunLedger from './RunLedger.svelte';
@@ -270,7 +270,8 @@
   <RunLedger
     run={node.id}
     project={graph.project}
-    onFinding={(id) => onPage('findings', { finding: id })}
+    onClaim={(id) => onPage('knowledge', { claim: id })}
+    onStudy={(id) => onPage('studies', { study: id })}
   />
 
   {#if node.files.length}<section>
