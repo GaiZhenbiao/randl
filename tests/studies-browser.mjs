@@ -166,6 +166,15 @@ try {
     'Tabs count studies by status; area, search, ?status= and arrow keys narrow and move',
   );
 
+  // A backlog study's waits-on items show whether each is met and open where they live.
+  await page.goto(`${origin}/${project}/studies?study=cosine-lr`);
+  const waits = page.locator('.studies-waits li');
+  await expect(waits).toHaveCount(1);
+  await expect(waits).toHaveClass(/met/);
+  await waits.getByRole('button', { name: 'v2_wide' }).click();
+  await expect(page).toHaveURL(new RegExp(`/${project}/runs/v2_wide`));
+  checks.push('Waits-on items show met state and open their run');
+
   // A study opened by link: the baseline first, the arms with deltas, then the queued plan.
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
   const dossier = page.locator('.studies-study');
@@ -187,9 +196,33 @@ try {
   await expect(slowArm.locator('.studies-delta')).toHaveText('−0.1');
   await expect(slowArm.locator('.studies-delta')).toHaveClass(/worse/);
   await expect(wideArm).toContainText('width');
+  // A running arm that logs more history updates in place, chart included.
+  const live = await server.app.inject({
+    method: 'POST',
+    url: '/files/' + slow + '/file_stream',
+    payload: {
+      files: {
+        'wandb-history.jsonl': {
+          offset: 3,
+          content: [0.9, 0.9].map((value, index) =>
+            JSON.stringify({
+              _step: 3 + index,
+              update: 400 + index * 100,
+              [metric]: value,
+              loss: 1 - value,
+            }),
+          ),
+        },
+      },
+    },
+  });
+  assert.equal(live.statusCode, 200);
+  await expect(slowArm.locator('.studies-delta')).toHaveText('+0.35', { timeout: 20000 });
+  await expect(slowArm.locator('.studies-delta')).toHaveClass(/better/);
+  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
   await expect(dossier.locator('.studies-waits')).toHaveCount(0);
   checks.push(
-    'The dossier lists the baseline first, arms with signed deltas, then the queued plan',
+    'The dossier lists the baseline first, arms with signed deltas, then the queued plan; a running arm updates live',
   );
 
   // One chart of the baseline and the arms; a second pinned metric adds a switcher.
