@@ -54,6 +54,7 @@ const source = schema(
     document: { type: 'string', minLength: 1, maxLength: 500 },
     lines: { type: 'array', items: { type: 'integer', minimum: 0 }, minItems: 2, maxItems: 2 },
     quote: { type: 'string', maxLength: 5000 },
+    section: { type: 'string', maxLength: 500 },
   },
   ['document'],
 );
@@ -69,7 +70,7 @@ const gpuRequest = schema(
   },
   ['gpus'],
 );
-/** A planned run's fields, as plan_save and idea_promote take them. */
+/** A planned run's fields, as plan_save takes them. */
 const planFields = {
   name: { type: 'string', minLength: 1, maxLength: 256 },
   hypothesis: { type: 'string', maxLength: 20000 },
@@ -83,20 +84,43 @@ const planFields = {
   /** How long it is expected to run, in hours; preferred over the measured pace. */
   estimated_hours: orNull({ type: 'number', exclusiveMinimum: 0, maximum: 100000 }),
   resources: orNull(gpuRequest),
+  /** The study it belongs to. */
+  study: orNull(ledgerId),
 };
 /** What plans_list, plan_queue and plan_claim say randl derives from a plan's config_yaml. */
 const derivedPlanFields =
   "starts_from ({run, update, checkpoint, relation}: the run it resumes, else the run and update its config's lineage.parent block or first parent key (lineage settings) names, matched the way the lineage graph matches checkpoint paths; run null when the path matches no run; null without config_yaml) and updates (the config's budgetKey less its startKey, else less starts_from.update; for a resume, less the resumed run's progress; null when the config states no budget)";
-/** The runs, plans and findings an idea waits on. */
-const ideaLinks = {
+/** One of a project's areas: trimmed, 1 to 80 characters. */
+const areaName = { type: 'string', minLength: 1, maxLength: 80, pattern: '^\\S(?:.*\\S)?$' };
+/** A study's or claim's area: '' (unassigned) or one of the project's areas. */
+const area = { type: 'string', maxLength: 80 };
+/** The runs, plans, studies and claims a study waits on. */
+const studyLinks = {
   type: 'array',
   maxItems: 100,
   items: schema(
-    { kind: { type: 'string', enum: ['run', 'plan', 'finding'] }, id: { type: 'string', minLength: 1, maxLength: 512 } },
+    {
+      kind: { type: 'string', enum: ['run', 'plan', 'study', 'claim'] },
+      id: { type: 'string', minLength: 1, maxLength: 512 },
+    },
     ['kind', 'id'],
   ),
 };
-const ideaPriority = { type: 'string', enum: ['high', 'medium', 'low'] };
+const studyStatus = { type: 'string', enum: ['backlog', 'active', 'parked', 'concluded'] };
+const claimStatus = { type: 'string', enum: ['established', 'ruled_out'] };
+const claimValidity = { type: 'string', enum: ['current', 'superseded', 'historical'] };
+const citations = {
+  type: 'array',
+  maxItems: 500,
+  items: schema(
+    {
+      run: string,
+      update: { type: 'number' },
+      note: { type: 'string', maxLength: 2000 },
+    },
+    ['run'],
+  ),
+};
 /** Seconds since the epoch or an ISO date. */
 const when = { anyOf: [{ type: 'number' }, { type: 'string', maxLength: 64 }] };
 /** A metric key a rename may use; `_` keys belong to the SDK. */
@@ -340,7 +364,7 @@ export const toolCatalog = [
   {
     name: 'project_lineage',
     description:
-      "Read a project's run lineage graph: one node per run (state, verdict from verdict:* tags, hypothesis, latest and best value of the lineage metric) and one edge per run that started from another run's checkpoint (relation, parent update, explicit when the run logged a lineage config block, the first changed config keys and their count). Runs whose named parent matched no run carry unresolved.",
+      "Read a project's run lineage graph: one node per run (state, verdict from verdict:* tags, hypothesis, latest and best value of the lineage metric, study: lineage.study as logged, else the study of the plan it carries out) and one edge per run that started from another run's checkpoint (relation, parent update, explicit when the run logged a lineage config block, the first changed config keys and their count). Runs whose named parent matched no run carry unresolved.",
     parameters: schema({ id: string }, ['id']),
   },
   {
@@ -482,42 +506,74 @@ export const toolCatalog = [
   // The experiment ledger (ledger.ts, docs/guides/ledger.md). Records have caller-chosen
   // ids; saving identical content reports unchanged. The Assistant does not see the ledger.
   {
-    name: 'findings_list',
-    description: "List a project's findings by topic (status finding or ruled_out), or only those citing run.",
+    name: 'project_areas_get',
+    description:
+      "Read a project's areas: the ordered list of names its studies and claims are filed under.",
     agent: false,
-    parameters: schema({ project: string, run: string }, ['project']),
+    parameters: schema({ id: string }, ['id']),
   },
   {
-    name: 'finding_get',
-    description: 'Read one finding with all of its earlier versions.',
+    name: 'project_areas_update',
+    description:
+      "Change a project's areas. areas replaces the list (ordered, unique, trimmed, 1 to 80 characters each, at most 50); an area a study or claim still uses cannot be removed (AREA_IN_USE, with how many of each use it). rename {from, to} renames an area everywhere in one step: the list, and every study and claim filed under it, each saved as a new version; renaming onto an existing area merges the two. With both, the rename comes first. Returns {status, areas, renamed: {from, to, studies, claims}}.",
+    agent: false,
+    parameters: schema(
+      {
+        id: string,
+        areas: { type: 'array', items: areaName, maxItems: 50, uniqueItems: true },
+        rename: schema({ from: areaName, to: areaName }, ['from', 'to']),
+        dryRun,
+        by: author,
+      },
+      ['id'],
+    ),
+  },
+  {
+    name: 'studies_list',
+    description:
+      "List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. Returns {studies, primary_metric}.",
+    agent: false,
+    parameters: schema(
+      { project: string, status: studyStatus, area, run: string },
+      ['project'],
+    ),
+  },
+  {
+    name: 'study_get',
+    description:
+      "Read one study (as studies_list gives it) with its versions ({version, by, time}, newest first); its arms: the baseline first (role baseline), then by creation the runs that log the study or are bound to one of its plans (role arm) and the runs attached to it (role evidence for an evaluation, diagnostic or calibration attached only by hand, else arm), each {id, display_name, state, job_type, role, via (lineage, plan, attached), plan (the study's plan bound to the run, else the plan it logs), verdict, progress, budget, values, deltas, changes, note}, where values maps each of its metrics to the mean of the run's last values over the lineage window (as Lineage cards show), deltas to that value less the baseline's (null without a baseline or a value), and changes {count, keys (the first 6)} the config keys that differ from the baseline, leaving out the lineage settings' ignored, parent and identity keys; plans (its plans without a run yet, with their queue position); waits_on [{kind, id, label, state, met}] (a run is met once it exists and is not running, a plan once done, stopped or cancelled, a study once concluded, a claim once it exists; a missing one has state missing); claims made from it [{id, title, status, validity}]; and metrics.",
     agent: false,
     parameters: schema({ project: string, id: ledgerId }, ['project', 'id']),
   },
   {
-    name: 'finding_save',
+    name: 'study_save',
     description:
-      'Create or update a finding by its id: topic (a path such as optimizer/learning rate; findings_list gives those in use), title, body (Markdown), status (finding or ruled_out) and citations (runs, optionally at an update, with a note). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one. by names the author.',
+      "Create or update a study by its id: title, area ('' or one of the project's areas), status (backlog, active, parked, concluded), outcome (adopted, ruled_out, inconclusive; required when concluded, cleared when the status is anything else), decision (Markdown, the decision summary), priority (high, medium, low), hypothesis, notes (living Markdown), baseline (a full run id), metrics (up to 4 metric keys; none means the lineage settings' metric), waits_on (runs, plans, studies and claims), runs (attached runs: [{run, note}], full run ids; a run listed twice is kept once, as first listed), draft (plan fields kept for its next plan) and source. Omitted fields keep their value; saving the same content reports unchanged. Every change is kept as a version; version, when given, must be the current one (STUDY_CONFLICT otherwise). Runs log lineage.study equal to its id to join it.",
     agent: false,
     parameters: schema(
       {
         project: string,
         id: ledgerId,
-        topic: { type: 'string', maxLength: 200 },
-        title: { type: 'string', maxLength: 500 },
-        body: { type: 'string', maxLength: 200000 },
-        status: { type: 'string', enum: ['finding', 'ruled_out'] },
-        citations: {
+        title: { type: 'string', minLength: 1, maxLength: 500 },
+        area,
+        status: studyStatus,
+        outcome: orNull({ type: 'string', enum: ['adopted', 'ruled_out', 'inconclusive'] }),
+        decision: { type: 'string', maxLength: 20000 },
+        priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+        hypothesis: { type: 'string', maxLength: 20000 },
+        notes: { type: 'string', maxLength: 200000 },
+        baseline: orNull({ type: 'string', minLength: 1, maxLength: 4096 }),
+        metrics: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 512 }, maxItems: 4 },
+        waits_on: studyLinks,
+        runs: {
           type: 'array',
           maxItems: 500,
           items: schema(
-            {
-              run: string,
-              update: { type: 'number' },
-              note: { type: 'string', maxLength: 2000 },
-            },
+            { run: { type: 'string', minLength: 1, maxLength: 4096 }, note: { type: 'string', maxLength: 2000 } },
             ['run'],
           ),
         },
+        draft: orNull({ type: 'object' }),
         version: { type: 'integer', minimum: 0 },
         source,
         dryRun,
@@ -527,8 +583,100 @@ export const toolCatalog = [
     ),
   },
   {
-    name: 'finding_delete',
-    description: 'Delete a finding; its versions are kept.',
+    name: 'study_attach',
+    description:
+      'Attach runs (full run ids) to a study, such as diagnostics or runs that did not log lineage.study, with an optional note; remove: true detaches them instead. No version check; attaching an attached run again changes nothing unless note differs. An unknown run is refused (RUN_NOT_FOUND).',
+    agent: false,
+    parameters: schema(
+      {
+        project: string,
+        id: ledgerId,
+        runs: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 4096 }, minItems: 1, maxItems: 500 },
+        note: { type: 'string', maxLength: 2000 },
+        remove: { type: 'boolean' },
+        dryRun,
+        by: author,
+      },
+      ['project', 'id', 'runs'],
+    ),
+  },
+  {
+    name: 'study_delete',
+    description:
+      'Delete a study; its versions are kept, and plans and claims naming it keep the id.',
+    agent: false,
+    parameters: schema({ project: string, id: ledgerId, by: author }, ['project', 'id']),
+  },
+  {
+    name: 'knowledge_list',
+    description:
+      "List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed.",
+    agent: false,
+    parameters: schema(
+      { project: string, validity: claimValidity, area, status: claimStatus, run: string, study: ledgerId },
+      ['project'],
+    ),
+  },
+  {
+    name: 'claim_get',
+    description: 'Read one claim with all of its earlier versions. Returns {claim, versions}.',
+    agent: false,
+    parameters: schema({ project: string, id: ledgerId }, ['project', 'id']),
+  },
+  {
+    name: 'claim_save',
+    description:
+      "Create or update a claim by its id: area ('' or one of the project's areas), title, body (Markdown), status (established or ruled_out), validity (current, superseded, historical), superseded_by (another existing claim whose own chain of superseded_by does not lead back to this one, CLAIM_SUPERSEDE_CYCLE otherwise; setting it makes this one superseded unless validity is given, and clearing it to null makes a superseded claim current again unless validity is given), study_id (an existing study), recipe_run (by default a new claim records the project's current recipe run) and citations (runs, optionally at an update, with a note). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one (CLAIM_CONFLICT otherwise). by names the author; the first author stays in created_by.",
+    agent: false,
+    parameters: schema(
+      {
+        project: string,
+        id: ledgerId,
+        area,
+        title: { type: 'string', maxLength: 500 },
+        body: { type: 'string', maxLength: 200000 },
+        status: claimStatus,
+        validity: claimValidity,
+        superseded_by: orNull(ledgerId),
+        study_id: orNull(ledgerId),
+        recipe_run: orNull({ type: 'string', maxLength: 4096 }),
+        citations,
+        version: { type: 'integer', minimum: 0 },
+        source,
+        dryRun,
+        by: author,
+      },
+      ['project', 'id'],
+    ),
+  },
+  {
+    name: 'claim_supersede',
+    description:
+      "Replace a claim with another in one step: new_id is created from the fields given (title and body required; area, status and study_id default to the old claim's; recipe_run to the project's current recipe run), or updated with them when it exists; the old claim then names it in superseded_by and becomes superseded. version, when given, must be the old claim's current version (CLAIM_CONFLICT otherwise). A replacement whose chain of superseded_by leads back to the old claim is refused (CLAIM_SUPERSEDE_CYCLE). Both changes are kept as versions. Repeating it changes nothing. Returns {status, claim (the new one), superseded (the old one)}.",
+    agent: false,
+    parameters: schema(
+      {
+        project: string,
+        id: ledgerId,
+        new_id: ledgerId,
+        title: { type: 'string', maxLength: 500 },
+        body: { type: 'string', maxLength: 200000 },
+        status: claimStatus,
+        area,
+        citations,
+        study_id: orNull(ledgerId),
+        recipe_run: orNull({ type: 'string', maxLength: 4096 }),
+        version: { type: 'integer', minimum: 0 },
+        source,
+        dryRun,
+        by: author,
+      },
+      ['project', 'id', 'new_id'],
+    ),
+  },
+  {
+    name: 'claim_delete',
+    description: 'Delete a claim; its versions are kept.',
     agent: false,
     parameters: schema({ project: string, id: ledgerId, by: author }, ['project', 'id']),
   },
@@ -575,7 +723,7 @@ export const toolCatalog = [
   {
     name: 'plan_save',
     description:
-      'Create or update a planned run by its id. It turns into its run once a run logs lineage.plan equal to this id (or has this name, unless the plan has a resume_run: those bind only through lineage.plan). Callers set status planned or cancelled (planned also releases a claim waiting for its run); the server sets started, done and stopped from the claim and the run. config_yaml is the exact config file text, returned verbatim by plan_claim; randl derives the starting point and updates from it (see plans_list and plan_derive), so they are not saved. resume_run names a run the plan continues in its own directory. resources is the GPU request the allocator fills (default one GPU). queue is its position; after names what it waits for: plan:<id> lets it start once that plan starts (is claimed), on any host; a run id, once that run ends. estimated_hours is how long it is expected to run, in hours, which the GPU timeline uses before the derived updates at the measured pace; leave it unset to use the pace. Omitted fields keep their value; status cancelled keeps it for the record.',
+      'Create or update a planned run by its id. It turns into its run once a run logs lineage.plan equal to this id (or has this name, unless the plan has a resume_run: those bind only through lineage.plan). Callers set status planned or cancelled (planned also releases a claim waiting for its run); the server sets started, done and stopped from the claim and the run. config_yaml is the exact config file text, returned verbatim by plan_claim; randl derives the starting point and updates from it (see plans_list and plan_derive), so they are not saved. resume_run names a run the plan continues in its own directory. resources is the GPU request the allocator fills (default one GPU). queue is its position; after names what it waits for: plan:<id> lets it start once that plan starts (is claimed), on any host; a run id, once that run ends. estimated_hours is how long it is expected to run, in hours, which the GPU timeline uses before the derived updates at the measured pace; leave it unset to use the pace. study names the study it belongs to (an existing study; null removes it); its run belongs to that study too. A plan with resume_run saved without a study (absent or null) takes the study of the run it resumes (the one that run logs, else the study of a plan bound to it) when it is created or its resume_run changes; saving null later leaves it without one. Changing study leaves the claim, allocation, status and run of a claimed or started plan as they are. Omitted fields keep their value; status cancelled keeps it for the record.',
     agent: false,
     parameters: schema(
       {
@@ -618,7 +766,7 @@ export const toolCatalog = [
   {
     name: 'plan_claim',
     description:
-      "A host agent's request for work: given the host and the GPU ids (PCI order) it sees free, randl picks the first waiting plan in queue order whose GPU request fits those GPUs (count, minimum memory, model, hosts from gpus_save's inventory; reserved GPUs never), allocates specific GPUs and marks the plan started. A later plan may take GPUs the head cannot use yet, unless the head has waited over six hours and this host could run it (status 'held'). Returns {status: 'claimed', plan: {id, name, config_yaml, resume_run, estimated_hours, starts_from, updates, resources, host, gpu_ids}, gpu_ids, host, allocation: {host, gpus, at, by}, claim}, {status: 'empty', plan: null, waiting, free_gpus} or {status: 'held', plan: null, head, free_gpus}. Launch with those GPUs and log lineage.plan = plan.id; the GPUs are released when the run ends, when the claim lapses after 30 minutes without the run logging, or when plan_save sets the plan back to planned. The same agent asking again while its claim waits for its run, with those GPUs still free, gets the same claim (repeat: true).",
+      "A host agent's request for work: given the host and the GPU ids (PCI order) it sees free, randl picks the first waiting plan in queue order whose GPU request fits those GPUs (count, minimum memory, model, hosts from gpus_save's inventory; reserved GPUs never), allocates specific GPUs and marks the plan started. A later plan may take GPUs the head cannot use yet, unless the head has waited over six hours and this host could run it (status 'held'). Returns {status: 'claimed', plan: {id, name, config_yaml, resume_run, estimated_hours, study, starts_from, updates, resources, host, gpu_ids}, gpu_ids, host, allocation: {host, gpus, at, by}, claim}, {status: 'empty', plan: null, waiting, free_gpus} or {status: 'held', plan: null, head, free_gpus}. Launch with those GPUs and log lineage.plan = plan.id (and lineage.study = plan.study when set); the GPUs are released when the run ends, when the claim lapses after 30 minutes without the run logging, or when plan_save sets the plan back to planned. The same agent asking again while its claim waits for its run, with those GPUs still free, gets the same claim (repeat: true).",
     agent: false,
     parameters: schema(
       {
@@ -704,7 +852,7 @@ export const toolCatalog = [
   {
     name: 'host_save',
     description:
-      "Add or change a host of the server. hostname is the name the machine reports, so its agent can confirm it runs on this host; settings is a map of strings for the host's agent (such as python and checkout paths), replaced whole and never read by randl. rename_to renames it: GPU lists, plans' requests, allocations and claims, idea drafts and its connector take the new name, and the old one stays an alias, since runs logged it (gpus_save, plan_claim and host_heartbeat accept it too). Omitted fields keep their value.",
+      "Add or change a host of the server. hostname is the name the machine reports, so its agent can confirm it runs on this host; settings is a map of strings for the host's agent (such as python and checkout paths), replaced whole and never read by randl. rename_to renames it: GPU lists, plans' requests, allocations and claims, study drafts and its connector take the new name, and the old one stays an alias, since runs logged it (gpus_save, plan_claim and host_heartbeat accept it too). Omitted fields keep their value.",
     agent: false,
     parameters: schema(
       {
@@ -800,77 +948,6 @@ export const toolCatalog = [
     parameters: schema(
       { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
       ['host'],
-    ),
-  },
-  {
-    name: 'idea_list',
-    description:
-      "A project's ideas, the backlog of experiments not yet planned: open first, then by priority (high, medium, low), then latest changed. Each has title, hypothesis, evidence (why it is worth running), prerequisites (in words), waits_on (runs, plans and findings it waits on), priority, status (open, promoted, dropped), plan (the plan made from it) and draft (plan fields kept for its plan). status narrows the list.",
-    agent: false,
-    parameters: schema(
-      { project: string, status: { type: 'string', enum: ['open', 'promoted', 'dropped'] } },
-      ['project'],
-    ),
-  },
-  {
-    name: 'idea_save',
-    description:
-      'Create or update an idea by its id. Callers set status open or dropped; idea_promote makes it promoted. draft holds plan fields to use when it is promoted. Omitted fields keep their value.',
-    agent: false,
-    parameters: schema(
-      {
-        project: string,
-        id: ledgerId,
-        title: { type: 'string', minLength: 1, maxLength: 500 },
-        hypothesis: { type: 'string', maxLength: 20000 },
-        evidence: { type: 'string', maxLength: 20000 },
-        prerequisites: { type: 'string', maxLength: 5000 },
-        waits_on: ideaLinks,
-        priority: ideaPriority,
-        status: { type: 'string', enum: ['open', 'dropped'] },
-        draft: orNull({ type: 'object' }),
-        source,
-        dryRun,
-        by: author,
-      },
-      ['project', 'id'],
-    ),
-  },
-  {
-    name: 'idea_delete',
-    description: 'Delete an idea.',
-    agent: false,
-    parameters: schema({ project: string, id: ledgerId, by: author }, ['project', 'id']),
-  },
-  {
-    name: 'idea_promote',
-    description:
-      "Make a planned run from an idea: its draft's plan fields, then its hypothesis and source, then the plan fields given here (resources, estimated_hours, queue, name, change, rule, config_yaml, …). plan is the new plan's id (default: the plan the idea was made from, else the idea's id). The plan links to the idea (plan.idea) and the idea becomes promoted with plan set. Promoting again to the same plan changes nothing; IDEA_PLAN_EXISTS when that plan id is taken.",
-    agent: false,
-    parameters: schema(
-      { project: string, id: ledgerId, plan: ledgerId, ...planFields, dryRun, by: author },
-      ['project', 'id'],
-    ),
-  },
-  {
-    name: 'idea_from_plan',
-    description:
-      "Turn a waiting or cancelled plan into an idea and remove the plan, in one step. The idea (id, default the plan's id) takes the plan's name as title (or title), its hypothesis and source, what it was queued after as waits_on, and keeps the plan's fields as draft, so idea_promote restores them. A cancelled plan becomes a dropped idea. Plans queued after it are queued after what it was queued after. Repeating it after the plan is gone changes nothing.",
-    agent: false,
-    parameters: schema(
-      {
-        project: string,
-        plan: ledgerId,
-        id: ledgerId,
-        title: { type: 'string', minLength: 1, maxLength: 500 },
-        evidence: { type: 'string', maxLength: 20000 },
-        prerequisites: { type: 'string', maxLength: 5000 },
-        waits_on: ideaLinks,
-        priority: ideaPriority,
-        dryRun,
-        by: author,
-      },
-      ['project', 'plan'],
     ),
   },
   {
@@ -1239,11 +1316,18 @@ export class Tools {
         result = await this.db.call('historyWrite', a);
         if (a.dryRun) return result;
         break;
-      case 'findings_list':
+      case 'project_areas_get':
+        await this.db.call('projectGet', a.id);
+        return this.db.call('areasGet', a);
+      case 'studies_list':
+      case 'study_get':
+      case 'knowledge_list':
+      case 'claim_get':
         await this.db.call('projectGet', a.project);
-        return { findings: await this.db.call('findings', a) };
-      case 'finding_get':
-        return this.db.call('findingGet', a);
+        return this.db.call(
+          { studies_list: 'studiesList', study_get: 'studyGet', knowledge_list: 'knowledgeList', claim_get: 'claimGet' }[name]!,
+          a,
+        );
       case 'recipe_get':
         await this.db.call('projectGet', a.project);
         return this.db.call('recipe', a);
@@ -1254,9 +1338,8 @@ export class Tools {
         await this.db.call('projectGet', a.project);
         return this.db.call('planQueue', a);
       case 'gpus_list':
-      case 'idea_list':
         await this.db.call('projectGet', a.project);
-        return this.db.call(name === 'gpus_list' ? 'gpusList' : 'ideaList', a);
+        return this.db.call('gpusList', a);
       case 'hosts_list': {
         const [{ hosts }, connectors] = await Promise.all([
           this.db.call('hostsList'),
@@ -1316,21 +1399,31 @@ export class Tools {
         result = { status: 'restarted', host: connector.host, state: this.connectorState(connector.host) };
         break;
       }
+      case 'project_areas_update':
+        await this.db.call('projectGet', a.id);
+        result = await this.db.call('areasUpdate', a);
+        // A dry run or a repeat changes nothing, so it is not audited.
+        if (a.dryRun || result.status === 'unchanged') return result;
+        break;
       case 'gpus_save':
       case 'gpus_delete':
-      case 'idea_save':
-      case 'idea_delete':
-      case 'idea_promote':
-      case 'idea_from_plan':
+      case 'study_save':
+      case 'study_attach':
+      case 'study_delete':
+      case 'claim_save':
+      case 'claim_supersede':
+      case 'claim_delete':
         await this.db.call('projectGet', a.project);
         result = await this.db.call(
           {
             gpus_save: 'gpusSave',
             gpus_delete: 'gpusDelete',
-            idea_save: 'ideaSave',
-            idea_delete: 'ideaDelete',
-            idea_promote: 'ideaPromote',
-            idea_from_plan: 'ideaFromPlan',
+            study_save: 'studySave',
+            study_attach: 'studyAttach',
+            study_delete: 'studyDelete',
+            claim_save: 'claimSave',
+            claim_supersede: 'claimSupersede',
+            claim_delete: 'claimDelete',
           }[name]!,
           a,
         );
@@ -1354,8 +1447,6 @@ export class Tools {
         if (!a.run && !a.project)
           throw managementError('RUN_NOT_FOUND', 'Name a run or a project.', {}, 400);
         return { entries: await this.db.call('journal', a) };
-      case 'finding_save':
-      case 'finding_delete':
       case 'recipe_set':
       case 'plan_save':
       case 'plan_delete':
@@ -1363,8 +1454,6 @@ export class Tools {
         await this.db.call('projectGet', a.project);
         result = await this.db.call(
           {
-            finding_save: 'findingSave',
-            finding_delete: 'findingDelete',
             recipe_set: 'recipeSet',
             plan_save: 'planSave',
             plan_delete: 'planDelete',

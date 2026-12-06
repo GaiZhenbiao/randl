@@ -4,6 +4,7 @@
   import ProjectDeleteModal from './ProjectDeleteModal.svelte';
   import ProjectDeleteSummary from './ProjectDeleteSummary.svelte';
   import ProjectMediaLimit from './ProjectMediaLimit.svelte';
+  import AreasSettings from './AreasSettings.svelte';
   import { t, number, type Message } from './i18n';
   import { tool, apiMessage } from './api';
   import { imeKeys } from './ime';
@@ -185,6 +186,13 @@
         <Button kind="tertiary" size="small" on:click={onConnect}>{$t('connect.title')}</Button>
       </div>
     </div>
+  </section>
+  <section class="settings-section" aria-labelledby="settings-areas">
+    <div class="settings-intro">
+      <h2 id="settings-areas">{$t('projects.areas.title')}</h2>
+      <p>{$t('projects.areas.help')}</p>
+    </div>
+    <div class="settings-body">{#key project}<AreasSettings {project} />{/key}</div>
   </section>
   <section class="settings-section" aria-labelledby="settings-media-limit">
     <div class="settings-intro">

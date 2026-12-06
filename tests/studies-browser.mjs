@@ -1,0 +1,388 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect as baseExpect } from '@playwright/test';
+import { createServer } from '../backend/dist/server.js';
+import { launchBrowser, listen } from './helpers.mjs';
+// The Studies page with a synthetic project: status tabs with counts, the area filter and
+// search, a study's dossier (its baseline first, then arms with deltas and a queued plan, one
+// chart, verdicts, attached diagnostics, notes edited in place with a conflict, concluding and
+// distilling a claim), and the bridges from Lineage and the run page.
+const expect = baseExpect.configure({ timeout: 10000 });
+const directory = await mkdtemp(join(tmpdir(), 'randl-studies-browser-'));
+let server, browser;
+const checks = [],
+  errors = [];
+// Steps that open another agent's page (Plans, Knowledge) only check the URL they reach.
+let elsewhere = false;
+try {
+  server = await createServer(directory);
+  const origin = await listen(server);
+  const project = 'test/studies';
+  const call = (name, payload) => server.tools.execute(name, payload);
+  const metric = 'audit/rate';
+  const seed = async (name, { lineage = {}, values = [], state = 'finished', jobType } = {}) => {
+    const run = await server.db.call('upsert', {
+      entity: 'test',
+      project: 'studies',
+      name,
+      displayName: name,
+      state,
+      ...(jobType ? { jobType } : {}),
+      config: { lineage: { value: lineage }, width: { value: lineage.width ?? 1 } },
+    });
+    if (values.length)
+      await server.db.call('ingest', run.id, {
+        files: {
+          'wandb-history.jsonl': {
+            offset: 0,
+            content: values.map((value, index) =>
+              JSON.stringify({
+                _step: index,
+                update: (index + 1) * 100,
+                [metric]: value,
+                loss: 1 - value,
+              }),
+            ),
+          },
+        },
+        ...(state === 'running' ? {} : { complete: true }),
+      });
+    return run.id;
+  };
+  const base = await seed('v1_base', { lineage: { parent: null }, values: [0.4, 0.5, 0.6] });
+  const wide = await seed('v2_wide', {
+    lineage: { parent: { run_id: 'v1_base', update: 300 }, study: 'wider-heads', width: 2 },
+    values: [0.5, 0.6, 0.8],
+  });
+  const slow = await seed('v3_slow', {
+    lineage: { parent: { run_id: 'v1_base', update: 300 }, study: 'wider-heads', width: 3 },
+    values: [0.3, 0.4, 0.5],
+    state: 'running',
+  });
+  const audit = await seed('eval_v2', { jobType: 'evaluation' });
+  // Settings need the project, which its first run creates.
+  await call('project_areas_update', { id: project, areas: ['Model', 'Optimizer'] });
+  await call('project_lineage_settings_update', {
+    id: project,
+    metric,
+    goal: 'max',
+    window: 2,
+    progressKey: 'update',
+  });
+  await call('study_save', {
+    project,
+    id: 'wider-heads',
+    title: 'Wider heads hold more boxes',
+    area: 'Model',
+    status: 'active',
+    hypothesis: 'A wider head keeps more boxes in view.',
+    baseline: base,
+    runs: [{ run: audit, note: 'Video audit of v2' }],
+  });
+  await call('study_save', {
+    project,
+    id: 'deeper-trunk',
+    title: 'Deeper trunk',
+    status: 'active',
+  });
+  await call('study_save', {
+    project,
+    id: 'cosine-lr',
+    title: 'Cosine learning rate',
+    area: 'Optimizer',
+    status: 'backlog',
+    priority: 'high',
+    waits_on: [{ kind: 'run', id: wide }],
+  });
+  await call('study_save', { project, id: 'parked-one', title: 'Parked idea', status: 'parked' });
+  await call('study_save', {
+    project,
+    id: 'old-heads',
+    title: 'Narrow heads',
+    area: 'Model',
+    status: 'concluded',
+    outcome: 'ruled_out',
+  });
+  await call('plan_save', { project, id: 'v4-next', name: 'v4_next', study: 'wider-heads' });
+
+  browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', (error) => elsewhere || errors.push(String(error)));
+  page.on(
+    'console',
+    (message) => elsewhere || (message.type() === 'error' && errors.push(message.text())),
+  );
+  const leave = async (url) => {
+    elsewhere = false;
+    await page.goto(url);
+  };
+
+  // Tabs with counts, the area filter and search.
+  await page.goto(`${origin}/${project}/studies`);
+  const controls = page.getByRole('group', { name: 'Search and filter studies' });
+  for (const name of ['Active (2)', 'Backlog (1)', 'Parked (1)', 'Concluded (1)'])
+    await expect(controls.getByRole('tab', { name })).toBeVisible();
+  const rows = page.locator('.studies-row');
+  await expect(rows).toHaveCount(2);
+  const wideRow = rows.filter({ hasText: 'Wider heads hold more boxes' });
+  await expect(wideRow).toContainText('1 running');
+  await expect(wideRow).toContainText('1 queued');
+  await expect(wideRow).toContainText('vs v1_base');
+  await controls.getByRole('tab', { name: 'Backlog (1)' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('High priority');
+  await expect(rows.first()).toContainText('Ready');
+  await expect(page).toHaveURL(/status=backlog/);
+  await controls.getByRole('combobox', { name: 'Area' }).selectOption({ label: 'Model' });
+  await expect(page.locator('.studies-list')).toContainText('No studies match');
+  await controls.getByRole('combobox', { name: 'Area' }).selectOption({ label: 'Optimizer' });
+  await expect(rows).toHaveCount(1);
+  await controls.getByRole('combobox', { name: 'Area' }).selectOption({ label: 'All areas' });
+  await controls.getByRole('tab', { name: 'Active (2)' }).click();
+  await page.locator('.page-rail-search .bx--search-magnifier').click();
+  await controls.getByRole('searchbox', { name: 'Search studies' }).fill('trunk');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Deeper trunk');
+  await controls.getByRole('searchbox', { name: 'Search studies' }).fill('');
+  await expect(rows).toHaveCount(2);
+  // Keyboard: arrows move through the list and open each study.
+  const studyParam = () => new URL(page.url()).searchParams.get('study');
+  await rows.first().click();
+  await expect.poll(studyParam).not.toBeNull();
+  const first = studyParam();
+  await rows.first().focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(studyParam).not.toBe(first);
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(studyParam).toBe(first);
+  // ?status= opens on that tab.
+  await page.goto(`${origin}/${project}/studies?status=concluded`);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Narrow heads');
+  checks.push(
+    'Tabs count studies by status; area, search, ?status= and arrow keys narrow and move',
+  );
+
+  // A backlog study's waits-on items show whether each is met and open where they live.
+  await page.goto(`${origin}/${project}/studies?study=cosine-lr`);
+  const waits = page.locator('.studies-waits li');
+  await expect(waits).toHaveCount(1);
+  await expect(waits).toHaveClass(/met/);
+  await waits.getByRole('button', { name: 'v2_wide' }).click();
+  await expect(page).toHaveURL(new RegExp(`/${project}/runs/v2_wide`));
+  checks.push('Waits-on items show met state and open their run');
+
+  // A study opened by link: the baseline first, the arms with deltas, then the queued plan.
+  await page.goto(`${origin}/${project}/studies?study=wider-heads`);
+  const dossier = page.locator('.studies-study');
+  await expect(dossier.locator('#studies-title')).toHaveText('Wider heads hold more boxes');
+  await expect(controls.getByRole('tab', { name: 'Active (2)' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const armRows = dossier.locator('.studies-arms tbody tr');
+  await expect(armRows).toHaveCount(4);
+  await expect(armRows.nth(0)).toContainText('v1_base');
+  await expect(armRows.nth(0)).toContainText('Baseline');
+  await expect(armRows.nth(3)).toContainText('v4_next');
+  await expect(armRows.nth(3)).toContainText(/Queued|Planned/);
+  const wideArm = dossier.locator(`tr[data-arm="${wide}"]`),
+    slowArm = dossier.locator(`tr[data-arm="${slow}"]`);
+  await expect(wideArm.locator('.studies-delta')).toHaveText('+0.15');
+  await expect(wideArm.locator('.studies-delta')).toHaveClass(/better/);
+  await expect(slowArm.locator('.studies-delta')).toHaveText('−0.1');
+  await expect(slowArm.locator('.studies-delta')).toHaveClass(/worse/);
+  await expect(wideArm).toContainText('width');
+  // A running arm that logs more history updates in place, chart included.
+  const live = await server.app.inject({
+    method: 'POST',
+    url: '/files/' + slow + '/file_stream',
+    payload: {
+      files: {
+        'wandb-history.jsonl': {
+          offset: 3,
+          content: [0.9, 0.9].map((value, index) =>
+            JSON.stringify({
+              _step: 3 + index,
+              update: 400 + index * 100,
+              [metric]: value,
+              loss: 1 - value,
+            }),
+          ),
+        },
+      },
+    },
+  });
+  assert.equal(live.statusCode, 200);
+  await expect(slowArm.locator('.studies-delta')).toHaveText('+0.35', { timeout: 20000 });
+  await expect(slowArm.locator('.studies-delta')).toHaveClass(/better/);
+  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
+  await expect(dossier.locator('.studies-waits')).toHaveCount(0);
+  checks.push(
+    'The dossier lists the baseline first, arms with signed deltas, then the queued plan; a running arm updates live',
+  );
+
+  // One chart of the baseline and the arms; a second pinned metric adds a switcher.
+  await expect(dossier.locator('.studies-chart .chart')).toHaveCount(1);
+  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
+  await dossier.getByRole('button', { name: 'Pinned metrics' }).click();
+  const pins = page.getByRole('dialog', { name: 'Pinned metrics' });
+  await pins.getByRole('combobox', { name: 'Pin a metric' }).fill('loss');
+  await page.getByRole('option', { name: 'loss' }).click();
+  await expect(dossier.locator('.studies-chart').getByRole('tab', { name: 'loss' })).toBeVisible();
+  assert.deepEqual((await call('study_get', { project, id: 'wider-heads' })).study.metrics, [
+    metric,
+    'loss',
+  ]);
+  await page.keyboard.press('Escape');
+  await dossier.locator('.studies-chart').getByRole('tab', { name: 'loss' }).click();
+  await expect(dossier.locator('.studies-chart .chart-title')).toHaveText('loss');
+  checks.push('One chart plots the baseline and arms; pinning a metric adds it to the switcher');
+
+  // A verdict is the run's verdict:* tag.
+  await wideArm.getByRole('combobox', { name: 'Verdict of v2_wide' }).selectOption('adopted');
+  await expect
+    .poll(async () => {
+      const { nodes } = await call('project_lineage', { id: project });
+      return nodes.find((node) => node.id === wide).verdict;
+    })
+    .toBe('adopted');
+  await expect(wideArm.getByRole('combobox', { name: 'Verdict of v2_wide' })).toHaveValue(
+    'adopted',
+  );
+  checks.push('The verdict selector sets the run’s verdict tag');
+
+  // Attached diagnostics fold away; they detach from their menu and attach from a picker.
+  const evidence = dossier.locator('.studies-evidence');
+  await evidence.getByRole('button', { name: '1 diagnostic or evidence run' }).click();
+  await expect(evidence).toContainText('eval_v2');
+  await expect(evidence).toContainText('Video audit of v2');
+  await evidence.getByRole('button', { name: 'Actions for eval_v2' }).click();
+  await page.getByRole('menuitem', { name: 'Detach from study' }).click();
+  await expect(evidence).toHaveCount(0);
+  await dossier.getByRole('button', { name: 'Attach run or diagnostic' }).click();
+  const picker = page.getByRole('dialog', { name: 'Attach a run or diagnostic' });
+  await picker.getByRole('combobox', { name: 'Run' }).fill('eval');
+  await page.getByRole('option', { name: 'eval_v2' }).click();
+  await picker.getByRole('button', { name: 'Attach run' }).click();
+  await expect(picker).toBeHidden();
+  await expect(evidence).toHaveCount(1);
+  checks.push('Diagnostics detach from a row menu and attach again from a run picker');
+
+  // Notes: edited in place; a newer version refuses the save, keeps the draft, and reloads.
+  const notes = dossier.locator('.studies-notes');
+  await notes.getByRole('button', { name: 'Edit notes' }).click();
+  await notes.getByRole('textbox').fill('Width **2** helps.');
+  await notes.getByRole('button', { name: 'Save notes' }).click();
+  await expect(notes.locator('strong')).toHaveText('2');
+  await notes.getByRole('button', { name: 'Edit notes' }).click();
+  await notes.getByRole('textbox').fill('Width 2 helps; width 3 is slower.');
+  await call('study_save', { project, id: 'wider-heads', hypothesis: 'Changed elsewhere.' });
+  await notes.getByRole('button', { name: 'Save notes' }).click();
+  await expect(dossier.getByText('This study changed')).toBeVisible();
+  await expect(notes.getByRole('textbox')).toHaveValue('Width 2 helps; width 3 is slower.');
+  await dossier.getByRole('button', { name: 'Reload study' }).click();
+  await expect(dossier.locator('.studies-summary')).toContainText('Changed elsewhere.');
+  await notes.getByRole('button', { name: 'Save notes' }).click();
+  await expect(notes).toContainText('width 3 is slower');
+  assert.equal(
+    (await call('study_get', { project, id: 'wider-heads' })).study.hypothesis,
+    'Changed elsewhere.',
+  );
+  checks.push('Notes edit in place; a conflicting save keeps the draft and saves after Reload');
+
+  // Queue plan opens the Plans page's editor for this study.
+  elsewhere = true;
+  await dossier.getByRole('button', { name: 'Queue plan' }).click();
+  // The Plans page takes `?queue=` off the URL and opens its editor on a new plan.
+  await expect(page).toHaveURL(new RegExp(`/${project}/plans$`));
+  await expect(page.getByRole('dialog', { name: /plan/i })).toBeVisible();
+  await leave(`${origin}/${project}/studies?study=wider-heads`);
+  checks.push('Queue plan opens the Plans editor on a new plan for the study');
+
+  // Concluding asks for the outcome and decision, then offers to distill a claim.
+  await dossier.getByRole('combobox', { name: 'Status' }).selectOption('concluded');
+  const conclude = dossier.locator('.studies-conclude');
+  await expect(conclude.getByRole('button', { name: 'Conclude study' })).toBeDisabled();
+  await conclude.getByText('Adopted', { exact: true }).click();
+  await conclude.getByLabel('Decision').fill('Adopt width 2.');
+  await conclude.getByRole('button', { name: 'Conclude study' }).click();
+  await expect(dossier.locator('.studies-fields .bx--tag')).toHaveText('Adopted');
+  const prompt = dossier.locator('.studies-distill-prompt');
+  await expect(prompt).toBeVisible();
+  const concluded = (await call('study_get', { project, id: 'wider-heads' })).study;
+  assert.equal(concluded.status, 'concluded');
+  assert.equal(concluded.outcome, 'adopted');
+  elsewhere = true;
+  await prompt.getByRole('button', { name: 'Distill claim' }).click();
+  await expect(page).toHaveURL(/\/knowledge\?/);
+  const distill = new URL(page.url()).searchParams;
+  assert.equal(distill.get('new'), '1');
+  assert.equal(distill.get('study'), 'wider-heads');
+  assert.equal(distill.get('area'), 'Model');
+  assert.deepEqual(distill.get('cite').split(',').sort(), ['v2_wide', 'v3_slow']);
+  checks.push('Concluding asks for an outcome and decision and surfaces Distill claim');
+
+  // Lineage: a run's study chip, and a new study from the selected runs.
+  await leave(`${origin}/${project}/lineage?run=${encodeURIComponent(wide)}`);
+  const details = page.locator('.lineage-details');
+  await details.locator('.lineage-details-meta .study-chip').click();
+  await expect(page).toHaveURL(/\/studies\?study=wider-heads/);
+  await expect(dossier.locator('#studies-title')).toHaveText('Wider heads hold more boxes');
+  await page.goto(`${origin}/${project}/lineage?select=v1_base,v3_slow`);
+  await page.getByRole('button', { name: 'New study from 2 selected runs' }).click();
+  await expect(page).toHaveURL(/\/studies/);
+  const form = page.getByRole('dialog', { name: 'New study' });
+  await expect(form.locator('.studies-form-runs')).toContainText('v1_base');
+  await expect(form.locator('.studies-form-runs')).toContainText('v3_slow');
+  await expect(form.getByRole('combobox', { name: 'Baseline run' })).toHaveValue('v1_base');
+  await form.getByLabel('Title').fill('Slow width sweep');
+  await expect(form.getByLabel('Study ID')).toHaveValue('slow-width-sweep');
+  await form.getByRole('button', { name: 'Create study' }).click();
+  await expect(dossier.locator('#studies-title')).toHaveText('Slow width sweep');
+  await expect(page).not.toHaveURL(/new=1/);
+  const created = (await call('study_get', { project, id: 'slow-width-sweep' })).study;
+  assert.equal(created.baseline, base);
+  assert.deepEqual(
+    created.runs.map((item) => item.run),
+    [base, slow],
+  );
+  checks.push('Lineage opens a run’s study and starts a new study from the selected runs');
+
+  // The run page lists the studies a run belongs to.
+  await page.goto(`${origin}/${project}/runs/v2_wide/overview`);
+  await page.locator('.run-ledger .study-chip', { hasText: 'Wider heads hold more boxes' }).click();
+  await expect(page).toHaveURL(/\/studies\?study=wider-heads/);
+  checks.push('The run page’s study chips open the study');
+
+  // Phone width: filters move into a popover; the dossier takes the page with a Back button.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/${project}/studies?study=wider-heads`);
+  await expect(dossier.locator('#studies-title')).toBeVisible();
+  await expect(page.locator('.studies-list')).toBeHidden();
+  await dossier.getByRole('button', { name: 'Back to studies' }).click();
+  await expect(page.locator('.studies-list')).toBeVisible();
+  await page.getByRole('button', { name: 'Filter studies' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Filter studies' }).getByRole('combobox', { name: 'Status' }),
+  ).toBeVisible();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+    'no page-level horizontal scrolling at 390 px',
+  );
+  checks.push('At phone width the filters fold into a popover and the dossier has a Back button');
+
+  // The refused notes save is the only failed request.
+  assert.deepEqual(errors, [
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+  ]);
+  console.log(JSON.stringify({ checks }, null, 2));
+} finally {
+  await browser?.close();
+  await server?.app.close();
+  await rm(directory, { recursive: true, force: true });
+}

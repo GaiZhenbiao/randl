@@ -30,7 +30,7 @@ data directory (`Store` in `backend/src/database.ts`) works like this:
 
 1. If the database has tables and `user_version` is not 2, the server refuses to start with
    "This data directory uses an unsupported randl storage format". There is no reader for
-   older formats and no conversion at startup.
+   older formats and no conversion between formats at startup.
 2. A new, empty database gets 4096-byte pages and `auto_vacuum=INCREMENTAL`. These can only
    be set before the first table exists.
 3. Every database is opened in WAL mode with `journal_size_limit` at 64 MiB.
@@ -61,6 +61,42 @@ it at the next start. `tests/schema-upgrade.test.mjs` covers this.
 One-off data repairs are scripts rather than startup steps: `scripts/rebuild-runtimes.mjs --data-dir DIR`
 recomputes every run's runtime from its stored history. Stop
 the server before running it.
+
+### Ledger migration
+
+Startup moves the ledger from the earlier `ideas` and `findings` tables to studies and claims
+once. When `Ledger` in `backend/src/ledger.ts` opens a database that still has those tables and
+not their successors, it converts them in one transaction, so later starts find nothing to do.
+
+- `findings` and `finding_versions` are renamed to `claims` and `claim_versions`. A finding's
+  topic is kept in the read-only `legacy_topic`, and status `finding` becomes `established`.
+  `created_by` is the author of the earliest version written at or after the claim's
+  creation (an ID reused after a delete has older versions of the earlier claim), else its
+  `by`. Earlier version records are left as they were. A claim's or study's next version is
+  numbered past both its current number and every kept version, since a finding may have kept
+  fewer versions than its number.
+- Each idea becomes a study with the same ID (open as `backlog`, promoted as `active`, dropped
+  as `parked`), with its evidence and prerequisites as sections of the notes and the whole idea
+  kept under `migrated_from` in the study's first version. An idea whose record is not a JSON
+  object stops startup with an error naming its project and ID, and nothing moves.
+- Plans that named an idea name the study instead, with `study` where `plan_save` puts it, so
+  saving such a plan unchanged reports `unchanged`. Then `ideas` is dropped.
+
+`tests/schema-upgrade.test.mjs` covers it from the oldest `findings` shape, and
+`tests/studies.test.mjs` covers the ideas.
+
+#### Rolling back
+
+The migration has no reverse. To roll back a deploy that ran it, restore the database
+snapshot taken before the deploy (see [rolling back](../guides/deployment.md#rolling-back));
+anything logged after the deploy is lost.
+
+Running an earlier release on a migrated database instead recreates empty `findings`,
+`finding_versions` and `ideas` tables beside the new ones, and its plan saves drop each plan's
+`study`. When the current release starts again, it drops those tables while they are still
+empty. If the earlier release wrote rows into one of them, startup stops with an error naming
+the table and its row count: restore the pre-migration snapshot, or move the rows into
+`claims`, `claim_versions` or `studies` by hand and drop the table.
 
 ## History tables
 

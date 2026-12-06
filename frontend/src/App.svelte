@@ -79,7 +79,8 @@
   import StopFilled from 'carbon-icons-svelte/lib/StopFilled.svelte';
   import ProjectPages from './ProjectPages.svelte';
   import ProjectLineage from './ProjectLineage.svelte';
-  import FindingsPage from './FindingsPage.svelte';
+  import StudiesPage from './StudiesPage.svelte';
+  import KnowledgePage from './KnowledgePage.svelte';
   import PlansPage from './PlansPage.svelte';
   import ServerOverview from './ServerOverview.svelte';
   import ConnectSdk from './ConnectSdk.svelte';
@@ -89,6 +90,7 @@
   import Table from 'carbon-icons-svelte/lib/Table.svelte';
   import DecisionTree from 'carbon-icons-svelte/lib/DecisionTree.svelte';
   import Notebook from 'carbon-icons-svelte/lib/Notebook.svelte';
+  import Microscope from 'carbon-icons-svelte/lib/Microscope.svelte';
   import Roadmap from 'carbon-icons-svelte/lib/Roadmap.svelte';
   import ChartLine from 'carbon-icons-svelte/lib/ChartLine.svelte';
   import Archive from 'carbon-icons-svelte/lib/Archive.svelte';
@@ -479,7 +481,8 @@
     { id: 'workspace', name: 'nav.workspace', icon: ChartLine },
     { id: 'runs', name: 'nav.runs', icon: Table },
     { id: 'lineage', name: 'nav.lineage', icon: DecisionTree },
-    { id: 'findings', name: 'nav.findings', icon: Notebook },
+    { id: 'studies', name: 'nav.studies', icon: Microscope },
+    { id: 'knowledge', name: 'nav.knowledge', icon: Notebook },
     { id: 'plans', name: 'nav.plans', icon: Roadmap },
     { id: 'artifacts', name: 'nav.artifacts', icon: Archive },
     { id: 'settings', name: 'nav.settings', icon: Settings },
@@ -1718,14 +1721,14 @@
    */
   /** Where the Lineage page puts its controls: the header's page bar. */
   // Pages whose controls sit in the header rail (PageRail.svelte) while the window is wide.
-  const railPages = new Set(['lineage', 'plans', 'findings']);
+  const railPages = new Set(['lineage', 'studies', 'knowledge', 'plans']);
   let pageRail = $state<HTMLDivElement>();
   async function compareInWorkspace(ids: string[]) {
     if (!view || !selection(view.body.visible, ids, message('lineage.compare.done', { count: ids.length })))
       return;
     await navigate('workspace');
   }
-  /** Opens a project page with query parameters, such as a finding or a run in the lineage. */
+  /** Opens a project page with query parameters, such as a study or a run in the lineage. */
   async function openPage(next: string, params: Record<string, string> = {}) {
     const url = new URL(pageURL(project, next), location.origin);
     for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
@@ -3153,7 +3156,8 @@
     <main
       class:runs-page={page === 'runs'}
       class:lineage-main={page === 'lineage' && !routeError}
-      class:findings-main={page === 'findings' && !routeError}
+      class:studies-main={page === 'studies' && !routeError}
+      class:knowledge-main={page === 'knowledge' && !routeError}
       tabindex="-1"
       use:observeCanvas
       id="main"
@@ -3203,7 +3207,8 @@
           }}
           run={runs.find((r) => r.id === activeRun!.id) || activeRun}
           onArtifact={openArtifact}
-          onFinding={(id) => void openPage('findings', { finding: id })}
+          onClaim={(id) => void openPage('knowledge', { claim: id })}
+          onStudy={(id) => void openPage('studies', { study: id })}
           metricsActions={runPanelTools}
           ><Workspace
             bind:search={runPanelSearch}
@@ -3283,7 +3288,19 @@
           onPage={(next, params) => void openPage(next, params)}
           rail={pageRail}
             narrow={width <= 760}
-        />{:else if page === 'findings' && project}{#key project}<FindingsPage
+        />{:else if page === 'studies' && project}{#key project}<StudiesPage
+            {project}
+            runs={projectRuns}
+            revision={projectRuns.reduce((sum, run) => sum + run.revision, 0)}
+            {plugins}
+            {dark}
+            rail={pageRail}
+            narrow={width <= 760}
+            onRun={(run) => details(run)}
+            onCompare={compareInWorkspace}
+            onLineage={(ids) => void openLineage(ids)}
+            onPage={(next, params) => void openPage(next, params)}
+          />{/key}{:else if page === 'knowledge' && project}{#key project}<KnowledgePage
             {project}
             runs={projectRuns}
             {plugins}
@@ -3291,6 +3308,7 @@
             rail={pageRail}
             narrow={width <= 760}
             onRun={(run) => details(run)}
+            onPage={(next, params) => void openPage(next, params)}
           />{/key}{:else if page === 'plans' && project}{#key project}<PlansPage
             {project}
             runs={projectRuns}

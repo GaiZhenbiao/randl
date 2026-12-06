@@ -54,7 +54,7 @@ node --test tests/history-store.test.mjs
 | Media                     | `media-items`, `media-cap`, `video-poster` (skips its ffmpeg cases when `ffmpeg` is missing)                                                                                                                                                                                                                                                                 |
 | Tools, auth, plugins      | `tool-clients`, `tool-concurrency`, `structured-errors`, `auth`, `plugin-management`, `plugin-options`, `project-lifecycle`, `project-confirmations`, `artifact-detail`                                                                                                                                                                                      |
 | Assistant                 | `pi-agent`, `agent-isolation`, `agent-recovery`, `agent-routing`, `agent-settings`, `agent-redaction`, `conversations`                                                                                                                                                                                                                                       |
-| Ledger and planning       | `ledger`, `ideas`, `plan-queue`, `occupancy`, `lineage`, `lineage-graph`                                                                                                                                                                                                                                                                                     |
+| Ledger and planning       | `ledger`, `studies`, `plan-queue`, `occupancy`, `lineage`, `lineage-graph`                                                                                                                                                                                                                                                                                   |
 | Docs                      | `docs` (see [Documentation checks](#documentation-checks))                                                                                                                                                                                                                                                                                                   |
 
 Several of these run the built CLI (`backend/dist/cli.js`) as a child process, so CLI
@@ -104,15 +104,15 @@ after `npm run build`.
 
 ### Projects, ledger and shell
 
-| Command                   | Covers                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `npm run test:projects`   | Project lifecycle and connect instructions; with `RANDL_SDK_PYTHON` set, also a real SDK first run            |
-| `npm run test:lineage`    | Lineage page, experiment ledger, Plans page and GPU timeline, Findings page with 500 findings, long run names |
-| `npm run test:shell`      | Shell, run page, project page and settings details                                                            |
-| `npm run test:mobile-nav` | The phone header menu and overlay navigation                                                                  |
-| `npm run test:languages`  | Rail labels, workspace controls and settings fit in every interface language                                  |
-| `npm run test:auth`       | A server with an API key: invalid key, sign-in and sign-out                                                   |
-| `npm run test:agent`      | The Assistant against a local test provider (see [Assistant tests](#assistant-tests))                         |
+| Command                   | Covers                                                                                                     |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `npm run test:projects`   | Project lifecycle and connect instructions; with `RANDL_SDK_PYTHON` set, also a real SDK first run         |
+| `npm run test:lineage`    | Lineage page, experiment ledger, Plans page and GPU timeline, Knowledge page, Studies page, long run names |
+| `npm run test:shell`      | Shell, run page, project page and settings details                                                         |
+| `npm run test:mobile-nav` | The phone header menu and overlay navigation                                                               |
+| `npm run test:languages`  | Rail labels, workspace controls and settings fit in every interface language                               |
+| `npm run test:auth`       | A server with an API key: invalid key, sign-in and sign-out                                                |
+| `npm run test:agent`      | The Assistant against a local test provider (see [Assistant tests](#assistant-tests))                      |
 
 ### Performance
 

@@ -2691,17 +2691,333 @@ export class Store {
     return { status: 'updated', id: a.id, state: shown(state), previous: shown(run.state), reason };
   }
   // The experiment ledger (ledger.ts). Journal entries need their run to exist.
-  findingSave(a: Row) {
-    return this.ledger.findingSave(a);
+  claimSave(a: Row) {
+    return this.ledger.claimSave(a);
   }
-  findingGet(a: Row) {
-    return this.ledger.findingGet(a.project, a.id);
+  claimSupersede(a: Row) {
+    return this.ledger.claimSupersede(a);
   }
-  findingDelete(a: Row) {
-    return this.ledger.findingDelete(a.project, a.id);
+  claimGet(a: Row) {
+    return this.ledger.claimGet(a.project, a.id);
   }
-  findings(a: Row) {
-    return this.ledger.findings(a.project, a.run);
+  claimDelete(a: Row) {
+    return this.ledger.claimDelete(a.project, a.id);
+  }
+  knowledgeList(a: Row) {
+    return { claims: this.ledger.claims(a.project, a) };
+  }
+  areasGet(a: Row) {
+    return { areas: this.ledger.areas(a.id) };
+  }
+  areasUpdate(a: Row) {
+    return this.ledger.areasUpdate(a);
+  }
+  // Studies (ledger.ts) and the runs that test each: runs logging `lineage.study`, runs carrying
+  // out a plan of the study, and runs attached by hand.
+  studySave(a: Row) {
+    if (a.draft?.resources)
+      a = { ...a, draft: { ...a.draft, resources: this.canonicalRequest(a.draft.resources) } };
+    return this.ledger.studySave(a);
+  }
+  studyAttach(a: Row) {
+    return this.ledger.studyAttach(a);
+  }
+  studyDelete(a: Row) {
+    return this.ledger.studyDelete(a.project, a.id);
+  }
+  /**
+   * The plans bound to a run: the plan it logs as `lineage.plan` first, then every plan whose
+   * run syncPlans set to it (by its id or name). A resumed run logs its resume plan while the
+   * plan it first carried out keeps it as its run, so it is bound to both. Every run logging a
+   * plan's id counts, not only the one syncPlans keeps.
+   */
+  private plansOfRun(plans: Row[]) {
+    const byId = new Map(plans.map((plan) => [plan.id, plan])),
+      byRun = new Map<string, Row[]>();
+    for (const plan of plans) if (plan.run) byRun.set(plan.run, [...(byRun.get(plan.run) ?? []), plan]);
+    return (run: string, logged: unknown): Row[] => {
+      const named = typeof logged === 'string' ? byId.get(logged) : undefined;
+      return [...(named ? [named] : []), ...(byRun.get(run) ?? []).filter((plan) => plan !== named)];
+    };
+  }
+  /** A run's study: the one it logs, else its logged plan's, else that of any plan bound to it. */
+  private static studyOfRun(logged: unknown, bound: Row[]): string | null {
+    if (typeof logged === 'string' && logged) return logged;
+    return (bound.find((plan) => typeof plan.study === 'string' && plan.study)?.study as string) ?? null;
+  }
+  /**
+   * What studies_list and study_get read once per call: the project's plans (synced), its runs
+   * with the study each logs and the plan each carries out, and a lookup for runs of any
+   * project (a baseline or an attached run may belong to another).
+   */
+  private studyIndex(project: string) {
+    const [entity, name] = project.split('/'),
+      { plans } = this.syncPlans(project),
+      plansOf = this.plansOfRun(plans),
+      columns =
+        "id,display_name,name,state,job_type,tags,created,json_extract(config,'$.lineage.value') lineage";
+    const entry = (row: Row) => {
+      let lineage: Row | null = null;
+      try {
+        const parsed = row.lineage ? JSON.parse(row.lineage) : null;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) lineage = parsed;
+      } catch {
+        // A scalar `lineage` value is not a lineage block.
+      }
+      return {
+        id: row.id as string,
+        display_name: (row.display_name || row.name) as string,
+        state: row.state as string,
+        job_type: (row.job_type || '') as string,
+        created: row.created as number,
+        verdict: verdictOf(JSON.parse(row.tags || '[]'), lineage),
+        study: typeof lineage?.study === 'string' && lineage.study ? (lineage.study as string) : null,
+        plans: plansOf(row.id, lineage?.plan),
+      };
+    };
+    const runs = (
+      this.db
+        .prepare(
+          `SELECT ${columns} FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL ORDER BY created ASC, id ASC`,
+        )
+        .all(entity, name) as Row[]
+    ).map(entry);
+    const byId = new Map<string, ReturnType<typeof entry> | undefined>(runs.map((run) => [run.id, run])),
+      single = this.db.prepare(`SELECT ${columns} FROM runs WHERE id=? AND deleted_at IS NULL`);
+    const run = (id: string) => {
+      if (!byId.has(id)) {
+        const row = single.get(id) as Row | undefined;
+        byId.set(id, row ? entry(row) : undefined);
+      }
+      return byId.get(id);
+    };
+    return { plans, runs, run };
+  }
+  /**
+   * A study's runs: the baseline first (role baseline), then by creation the runs that log the
+   * study or carry out one of its plans (role arm) and those attached to it (role evidence
+   * when an evaluation, diagnostic or calibration attached only by hand, else arm).
+   */
+  private studyMembers(study: Row, index: ReturnType<Store['studyIndex']>) {
+    const members = new Map<string, { via: string[]; note: string | null; plan: string | null }>(),
+      add = (id: string, via: string, note: string | null = null) => {
+        const member = members.get(id) ?? { via: [], note: null, plan: null };
+        if (!member.via.includes(via)) member.via.push(via);
+        if (note !== null) member.note = note;
+        members.set(id, member);
+        return member;
+      };
+    for (const run of index.runs) {
+      if (run.study === study.id) add(run.id, 'lineage');
+      // Any plan bound to the run puts it in that plan's study; the arm shows that plan.
+      const plan = run.plans.find((item) => item.study === study.id);
+      if (plan) add(run.id, 'plan').plan = plan.id;
+    }
+    // A run attached twice (stored before saves dropped repeats) counts once, as first attached.
+    const attached = new Set<string>();
+    for (const item of study.runs as Row[])
+      if (!attached.has(item.run) && index.run(item.run)) {
+        attached.add(item.run);
+        add(item.run, 'attached', item.note ?? null);
+      }
+    const evidence = new Set(['evaluation', 'diagnostic', 'calibration']),
+      baseline = study.baseline ? index.run(study.baseline) : undefined,
+      listed = [...members]
+        .filter(([id]) => id !== baseline?.id)
+        .map(([id, member]) => {
+          const run = index.run(id)!;
+          return {
+            run,
+            role:
+              member.via.length === 1 && member.via[0] === 'attached' && evidence.has(run.job_type)
+                ? 'evidence'
+                : 'arm',
+            ...member,
+          };
+        })
+        .sort((x, y) => x.run.created - y.run.created || (x.run.id < y.run.id ? -1 : 1));
+    return [
+      ...(baseline
+        ? [
+            {
+              run: baseline,
+              role: 'baseline',
+              via: members.get(baseline.id)?.via ?? [],
+              note: members.get(baseline.id)?.note ?? null,
+              plan: members.get(baseline.id)?.plan ?? null,
+            },
+          ]
+        : []),
+      ...listed,
+    ];
+  }
+  /** What a study's waits_on items are now, and whether each is met. */
+  private waitsOn(project: string, study: Row, index: ReturnType<Store['studyIndex']>, studies: Map<string, Row>, claims: Map<string, Row>) {
+    const plans = new Map(index.plans.map((plan) => [plan.id, plan]));
+    return (study.waits_on as Row[]).map((link) => {
+      const found = (label: string, state: string, met: boolean) => ({ kind: link.kind, id: link.id, label, state, met });
+      if (link.kind === 'run') {
+        const run =
+          index.run(link.id) ??
+          index.run(project + '/' + link.id) ??
+          index.runs.find((item) => item.display_name === link.id);
+        if (run) return found(run.display_name, run.state, run.state !== 'running');
+      } else if (link.kind === 'plan') {
+        const plan = plans.get(link.id);
+        if (plan) return found(plan.name, plan.status, ['done', 'stopped', 'cancelled'].includes(plan.status));
+      } else if (link.kind === 'study') {
+        const other = studies.get(link.id);
+        if (other) return found(other.title, other.status, other.status === 'concluded');
+      } else {
+        const claim = claims.get(link.id);
+        if (claim) return found(claim.title, claim.status, true);
+      }
+      return found(link.id, 'missing', false);
+    });
+  }
+  /**
+   * A study with what its runs and plans say now: activity counts the arms (role arm, so not
+   * the baseline or evidence) running and finished, and its plans without a run yet (queued).
+   */
+  private studySummary(
+    project: string,
+    study: Row,
+    members: ReturnType<Store['studyMembers']>,
+    index: ReturnType<Store['studyIndex']>,
+    context: { settings: LineageSettings; studies: Map<string, Row>; claims: Map<string, Row> },
+  ): Row {
+    const arms = members.filter((member) => member.role === 'arm'),
+      running = arms.filter((member) => member.run.state === 'running').length,
+      queued = index.plans.filter(
+        (plan) => plan.study === study.id && (plan.status === 'planned' || (plan.status === 'started' && !plan.run)),
+      ).length,
+      waits = this.waitsOn(project, study, index, context.studies, context.claims);
+    return {
+      ...study,
+      activity: { running, queued, arms: arms.length, finished: arms.length - running },
+      ready: waits.every((item) => item.met),
+      needs_verdict: study.status === 'active' && arms.length > 0 && !running && !queued,
+      baseline_name: members.find((member) => member.role === 'baseline')?.run.display_name ?? null,
+      metrics_effective: study.metrics.length
+        ? study.metrics
+        : context.settings.metric
+          ? [context.settings.metric]
+          : [],
+    };
+  }
+  private studyContext(project: string) {
+    return {
+      settings: this.lineageSettingsOf(project),
+      studies: new Map(this.ledger.studies(project).map((study) => [study.id, study as Row])),
+      claims: new Map(this.ledger.claims(project).map((claim) => [claim.id, claim as Row])),
+    };
+  }
+  /**
+   * A project's studies (studies_list): active, backlog, parked, then concluded; backlog by
+   * priority; then the latest changed. `run` keeps the studies that run is a member of.
+   */
+  studiesList(a: Row) {
+    const index = this.studyIndex(a.project),
+      context = this.studyContext(a.project),
+      order: Row = { active: 0, backlog: 1, parked: 2, concluded: 3 },
+      priority: Row = { high: 0, medium: 1, low: 2 };
+    const studies = [...context.studies.values()]
+      .filter((study) => (!a.status || study.status === a.status) && (a.area === undefined || study.area === a.area))
+      .map((study) => ({ study, members: this.studyMembers(study, index) }))
+      .filter(({ members }) => !a.run || members.some((member) => member.run.id === a.run))
+      .map(({ study, members }) => this.studySummary(a.project, study, members, index, context))
+      .sort(
+        (x, y) =>
+          order[x.status] - order[y.status] ||
+          (x.status === 'backlog' ? priority[x.priority] - priority[y.priority] : 0) ||
+          y.updated - x.updated,
+      );
+    return { studies, primary_metric: context.settings.metric };
+  }
+  /**
+   * One study with its versions, its arms measured against its baseline (recent means over the
+   * lineage window, their differences, and the config keys each changes), its plans without a
+   * run yet, what it waits on and the claims made from it (study_get).
+   */
+  studyGet(a: Row) {
+    const study = this.ledger.studyRecord(a.project, a.id);
+    if (!study) throw managementError('LEDGER_NOT_FOUND', `Study not found: ${a.id}`, { id: a.id }, 404);
+    const index = this.studyIndex(a.project),
+      context = this.studyContext(a.project),
+      { settings } = context,
+      members = this.studyMembers(study, index),
+      summary = this.studySummary(a.project, study, members, index, context),
+      metrics: string[] = summary.metrics_effective,
+      ignore = [...settings.ignoreKeys, ...settings.parentKeys, ...settings.identityKeys],
+      read = this.db.prepare(
+        `SELECT config,json_extract(summary,?) progress${settings.budgetKey ? ',json_extract(config,?) budget' : ''} FROM runs WHERE id=?`,
+      ),
+      finite = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+    const measured = members.map((member) => {
+      const row = read.get(
+          '$."' + settings.progressKey.replace(/"/g, '""') + '"',
+          ...(settings.budgetKey ? [configPath(settings.budgetKey)] : []),
+          member.run.id,
+        ) as Row,
+        values: Record<string, number | null> = {};
+      for (const metric of metrics) {
+        const recent = this.history.lastValues(member.run.id, metric, settings.window);
+        values[metric] = recent.length ? recent.reduce((sum, value) => sum + value, 0) / recent.length : null;
+      }
+      return {
+        member,
+        values,
+        config: flattenConfig(configValues(JSON.parse(row.config || '{}'))),
+        progress:
+          finite(row.progress) ??
+          (settings.progressKey ? (this.history.lastPoint(member.run.id, settings.progressKey)?.value ?? null) : null),
+        budget: finite(row.budget),
+      };
+    });
+    const base = measured.find((item) => item.member.role === 'baseline');
+    const arms = measured.map(({ member, values, config, progress, budget }) => {
+      const changes = base && member.role !== 'baseline' ? diffConfigs(base.config, config, ignore) : [];
+      return {
+        id: member.run.id,
+        display_name: member.run.display_name,
+        state: member.run.state,
+        job_type: member.run.job_type,
+        role: member.role,
+        via: member.via,
+        plan: member.plan ?? member.run.plans[0]?.id ?? null,
+        verdict: member.run.verdict,
+        progress,
+        budget,
+        values,
+        deltas: Object.fromEntries(
+          metrics.map((metric) => [
+            metric,
+            base && values[metric] !== null && base.values[metric] !== null
+              ? values[metric]! - base.values[metric]!
+              : null,
+          ]),
+        ),
+        changes: { count: changes.length, keys: changes.slice(0, 6).map((change) => change.key) },
+        note: member.note,
+      };
+    });
+    const position = new Map(this.waiting(index.plans).map((plan, place) => [plan.id, place + 1]));
+    return {
+      study: summary,
+      versions: this.ledger.studyVersions(a.project, a.id),
+      arms,
+      plans: this.withDerived(
+        a.project,
+        index.plans.filter(
+          (plan) => plan.study === a.id && (plan.status === 'planned' || (plan.status === 'started' && !plan.run)),
+        ),
+      ).map((plan) => ({ ...plan, position: position.get(plan.id) ?? null })),
+      waits_on: this.waitsOn(a.project, study, index, context.studies, context.claims),
+      claims: this.ledger
+        .claims(a.project, { study: a.id })
+        .map(({ id, title, status, validity }) => ({ id, title, status, validity })),
+      metrics,
+    };
   }
   recipeSet(a: Row) {
     return this.ledger.recipeSet(a);
@@ -2717,7 +3033,40 @@ export class Store {
   }
   planSave(a: Row) {
     if (a.resources) a = { ...a, resources: this.canonicalRequest(a.resources) };
+    const stored = this.ledger.planRecord(a.project, a.id);
+    // A study named anew must exist; one already named may since have been deleted.
+    if (a.study != null && a.study !== stored?.study && !this.ledger.studyRecord(a.project, a.study))
+      throw managementError('LEDGER_NOT_FOUND', `Study not found: ${a.study}`, { id: a.study }, 404);
+    // A plan resuming a run belongs to that run's study unless it names one: inherited when the
+    // plan is created or its resume_run changes, so plan_claim hands the host agent the study
+    // to log. The plan editor sends null for no study, so null inherits too; a later save
+    // with null leaves the plan without one.
+    if (
+      a.study == null &&
+      !stored?.study &&
+      typeof a.resume_run === 'string' &&
+      a.resume_run !== stored?.resume_run
+    ) {
+      const study = this.studyOfResumed(a.project, a.resume_run);
+      if (study) a = { ...a, study };
+    }
     return this.ledger.planSave(a);
+  }
+  /** The study of the run a plan resumes (studyOfRun), or null when it has none or is unknown. */
+  private studyOfResumed(project: string, reference: string) {
+    const run = this.projectRun(project, reference);
+    if (!run) return null;
+    let lineage: Row | null = null;
+    try {
+      const parsed = JSON.parse(run.config || '{}').lineage?.value;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) lineage = parsed;
+    } catch {
+      // An unreadable config names no study.
+    }
+    return Store.studyOfRun(
+      lineage?.study,
+      this.plansOfRun(this.syncPlans(project).plans)(run.id, lineage?.plan),
+    );
   }
   planDelete(a: Row) {
     return this.ledger.planDelete(a.project, a.id);
@@ -2733,14 +3082,18 @@ export class Store {
    * runs, done once it finishes and stopped once it is stopped, crashes or fails; a claim
    * whose run has not appeared after `claimTimeout` returns its plan to the queue. Changes
    * are stored with an event, so the first read also brings older plans up to date.
+   * `loaded` is the project's runs ({id, display_name, state, plan}, by creation then id) when
+   * the caller has read them already; the runs returned are then those.
    */
-  syncPlans(project: string, now = Date.now() / 1000) {
+  syncPlans(project: string, now = Date.now() / 1000, loaded?: Row[]) {
     const [entity, name] = String(project).split('/');
-    const runs = this.db
-      .prepare(
-        "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.plan') plan,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL ORDER BY created ASC, id ASC",
-      )
-      .all(entity, name) as Row[];
+    const runs =
+      loaded ??
+      (this.db
+        .prepare(
+          "SELECT id,display_name,state,heartbeat,state_at,json_extract(config,'$.lineage.value.plan') plan,json_extract(config,'$.lineage.value.compute') compute FROM runs WHERE entity=? AND project=? AND deleted_at IS NULL ORDER BY created ASC, id ASC",
+        )
+        .all(entity, name) as Row[]);
     const byId = new Map(runs.map((run) => [run.id, run])),
       byPlan = new Map(runs.filter((run) => run.plan).map((run) => [run.plan, run])),
       byName = new Map(runs.map((run) => [run.display_name, run]));
@@ -2749,7 +3102,9 @@ export class Store {
       // that once carried this plan leaves it as it ended.
       const mine = (run: Row | undefined) =>
         run && (!run.plan || run.plan === plan.id) ? run : undefined;
-      const record = this.ledger.planRecord(project, plan.id)!,
+      // The stored record is the plan without its row fields.
+      const { project: _project, id: _id, created: _created, updated: _updated, by: _by, ...record } =
+          plan as Row,
         logged = byPlan.get(plan.id),
         // A plan resuming a run shares that run's name and id but not its past: it binds only
         // to a run logging its id, and keeps a run it had only while that run logged it.
@@ -2820,7 +3175,7 @@ export class Store {
     return { plans, runs };
   }
   /**
-   * Brings plans and ideas' plan drafts to the current shape: a host, slot and GPU list become
+   * Brings plans and studies' plan drafts to the current shape: a host, slot and GPU list become
    * the plan's GPU request when it has none (as many GPUs as the list, else as the slot's last
    * run used, on that host); the starting point, updates and config object, which randl
    * derives from the config file, are dropped, as is a claim's slot.
@@ -2834,10 +3189,10 @@ export class Store {
         `SELECT project,id,record FROM planned_runs WHERE ${stale('$')} OR json_type(record,'$.claim.slot') IS NOT NULL`,
       )
       .all() as Row[];
-    const ideas = this.db
-      .prepare(`SELECT project,id,record FROM ideas WHERE ${stale('$.draft')}`)
+    const studies = this.db
+      .prepare(`SELECT project,id,record FROM studies WHERE ${stale('$.draft')}`)
       .all() as Row[];
-    if (!plans.length && !ideas.length) return;
+    if (!plans.length && !studies.length) return;
     const slotGpus = new Map<string, number>();
     for (const row of this.db
       .prepare(
@@ -2869,11 +3224,12 @@ export class Store {
           .prepare('UPDATE planned_runs SET record=? WHERE project=? AND id=?')
           .run(JSON.stringify(strip(record)), row.project, row.id);
       }
-      for (const row of ideas) {
+      // A study's draft is rewritten in place: its versions keep what it was.
+      for (const row of studies) {
         const record = JSON.parse(row.record);
         strip(record.draft);
         this.db
-          .prepare('UPDATE ideas SET record=? WHERE project=? AND id=?')
+          .prepare('UPDATE studies SET record=? WHERE project=? AND id=?')
           .run(JSON.stringify(record), row.project, row.id);
       }
     })();
@@ -3175,6 +3531,8 @@ export class Store {
         config_yaml: plan.config_yaml ?? null,
         resume_run: plan.resume_run ?? null,
         estimated_hours: plan.estimated_hours ?? null,
+        // The study the run belongs to, for the agent to log as lineage.study.
+        study: plan.study ?? null,
         ...this.derivePlan(a.project, settings, plan),
         resources: Store.requestOf(plan),
         host: a.host,
@@ -3452,187 +3810,6 @@ export class Store {
     return this.hosts.connectorDelete(a.host);
   }
 
-  // Ideas: the backlog (ledger.ts). Promoting one makes a plan from it; a plan can become one.
-  ideaSave(a: Row) {
-    if (a.status === 'promoted')
-      throw managementError(
-        'IDEA_STATUS_INVALID',
-        'An idea is promoted by idea_promote, which makes its plan.',
-        { id: a.id },
-      );
-    if (a.draft?.resources)
-      a = { ...a, draft: { ...a.draft, resources: this.canonicalRequest(a.draft.resources) } };
-    return this.ledger.ideaSave(a);
-  }
-  ideaList(a: Row) {
-    return { ideas: this.ledger.ideas(a.project, a.status) };
-  }
-  ideaDelete(a: Row) {
-    return this.ledger.ideaDelete(a.project, a.id);
-  }
-  /** Plan fields an idea keeps for its plan, from a plan it was made from or set on it. */
-  private static planFields = [
-    'name',
-    'hypothesis',
-    'change',
-    'baseline',
-    'rule',
-    'queue',
-    'after',
-    'resources',
-    'estimated_hours',
-    'config_yaml',
-    'resume_run',
-  ];
-  /**
-   * Makes a plan from an idea (idea_promote): the idea's draft fields, then its hypothesis and
-   * source, then those given. The plan links back to the idea, and the idea becomes promoted.
-   */
-  ideaPromote(args: Row) {
-    const a: Row = args.resources ? { ...args, resources: this.canonicalRequest(args.resources) } : args;
-    return this.db.transaction(() => {
-      const idea = this.ledger.ideaRecord(a.project, a.id);
-      if (!idea) throw managementError('LEDGER_NOT_FOUND', `Idea not found: ${a.id}`, { id: a.id }, 404);
-      const planId: string = a.plan ?? idea.draft?.from_plan ?? idea.id;
-      if (idea.status === 'promoted' && idea.plan) {
-        if (planId === idea.plan)
-          return {
-            status: 'unchanged',
-            idea,
-            plan: this.ledger.plans(a.project).find((plan) => plan.id === idea.plan) ?? null,
-          };
-        throw managementError(
-          'IDEA_PROMOTED',
-          `Idea ${a.id} was already promoted to plan ${idea.plan}.`,
-          { id: a.id, plan: idea.plan },
-          409,
-        );
-      }
-      if (this.ledger.planRecord(a.project, planId))
-        throw managementError(
-          'IDEA_PLAN_EXISTS',
-          `A plan with id ${planId} already exists; name another with plan.`,
-          { id: a.id, plan: planId },
-          409,
-        );
-      const fields: Row = {};
-      for (const key of Store.planFields) if (idea.draft?.[key] !== undefined) fields[key] = idea.draft[key];
-      if (!fields.hypothesis) fields.hypothesis = idea.hypothesis;
-      fields.name ??= planId;
-      for (const key of Store.planFields) if (a[key] !== undefined) fields[key] = a[key];
-      if (a.dryRun) return { status: 'promoted', dryRun: true, plan: { id: planId, ...fields } };
-      this.planSave({
-        project: a.project,
-        id: planId,
-        ...fields,
-        source: idea.source ?? null,
-        status: 'planned',
-        by: a.by,
-      });
-      this.ledger.planWrite(
-        a.project,
-        planId,
-        { ...this.ledger.planRecord(a.project, planId)!, idea: idea.id },
-        a.by || 'randl',
-      );
-      const saved = this.ledger.ideaSave({
-        project: a.project,
-        id: idea.id,
-        status: 'promoted',
-        plan: planId,
-        by: a.by,
-      });
-      return {
-        status: 'promoted',
-        idea: saved.idea,
-        plan: this.syncPlans(a.project).plans.find((plan) => plan.id === planId) ?? null,
-      };
-    })();
-  }
-  /**
-   * Turns a waiting or cancelled plan into an idea (idea_from_plan), keeping its plan fields
-   * for when it is promoted, and removes the plan. Plans queued after it are queued after what
-   * it was queued after.
-   */
-  ideaFromPlan(a: Row) {
-    return this.db.transaction(() => {
-      const ideaId: string = a.id ?? a.plan,
-        existing = this.ledger.ideaRecord(a.project, ideaId),
-        record = this.ledger.planRecord(a.project, a.plan);
-      if (!record) {
-        if (existing?.draft?.from_plan === a.plan) return { status: 'unchanged', idea: existing };
-        throw managementError('LEDGER_NOT_FOUND', `Plan not found: ${a.plan}`, { id: a.plan }, 404);
-      }
-      if (existing)
-        throw managementError(
-          'IDEA_EXISTS',
-          `An idea with id ${ideaId} already exists; name another with id.`,
-          { id: ideaId },
-          409,
-        );
-      const plan = this.syncPlans(a.project).plans.find((item) => item.id === a.plan)!;
-      if (!['planned', 'cancelled'].includes(plan.status))
-        throw managementError(
-          'PLAN_NOT_WAITING',
-          `Only a waiting or cancelled plan becomes an idea; ${a.plan} is ${plan.status}`,
-          { id: a.plan, status: plan.status },
-          409,
-        );
-      const draft: Row = { from_plan: a.plan };
-      for (const key of Store.planFields)
-        if (plan[key] !== undefined && plan[key] !== null && plan[key] !== '') draft[key] = plan[key];
-      delete draft.queue;
-      const after: string | null = plan.after ?? null,
-        waits: Row[] = [];
-      if (after) {
-        const id = after.replace(/^plan:/, '');
-        waits.push(
-          after.startsWith('plan:') || this.ledger.planRecord(a.project, id)
-            ? { kind: 'plan', id }
-            : { kind: 'run', id: after },
-        );
-      }
-      const follows = this.ledger
-        .plans(a.project)
-        .filter((item) => item.after === 'plan:' + a.plan || item.after === a.plan);
-      if (a.dryRun)
-        return {
-          status: 'converted',
-          dryRun: true,
-          plan: a.plan,
-          idea: ideaId,
-          requeued: follows.map((item) => item.id),
-        };
-      const saved = this.ledger.ideaSave({
-        project: a.project,
-        id: ideaId,
-        title: a.title ?? plan.name,
-        hypothesis: plan.hypothesis ?? '',
-        evidence: a.evidence ?? '',
-        prerequisites: a.prerequisites ?? '',
-        waits_on: a.waits_on ?? waits,
-        priority: a.priority ?? 'medium',
-        status: plan.status === 'cancelled' ? 'dropped' : 'open',
-        draft,
-        source: plan.source ?? null,
-        by: a.by,
-      });
-      for (const item of follows)
-        this.ledger.planWrite(
-          a.project,
-          item.id,
-          { ...this.ledger.planRecord(a.project, item.id)!, after },
-          a.by || 'randl',
-        );
-      this.ledger.planDelete(a.project, a.plan);
-      return {
-        status: 'converted',
-        idea: saved.idea,
-        plan: a.plan,
-        requeued: follows.map((item) => item.id),
-      };
-    })();
-  }
   /**
    * GPU occupancy for the Plans page (occupancy.ts): runs by the GPUs their `lineage.compute`
    * segments name, the running ones to their estimated end, then the open plans in queue order.
@@ -4107,7 +4284,6 @@ export class Store {
         entity,
         name,
       ) as Row[];
-    yield;
     const path = (value: unknown) => (typeof value === 'string' && value ? value : null);
     const runs: LineageRun[] = rows.map((row) => {
       let lineage: Row | null = null;
@@ -4137,6 +4313,24 @@ export class Store {
         ),
       };
     });
+    // The plans are brought up to date with the runs just read, rather than reading them again,
+    // before anything else can run: a sync from runs read earlier could undo a newer one.
+    const plansOf = this.plansOfRun(
+      this.syncPlans(
+        project,
+        undefined,
+        rows
+          .map((row, index) => ({
+            id: row.id,
+            display_name: row.display_name,
+            state: row.state,
+            created: row.created,
+            plan: runs[index].lineage?.plan ?? null,
+          }))
+          .sort((x, y) => x.created - y.created || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
+      ).plans,
+    );
+    yield;
     const extents = settings.metric
       ? this.history.extents(
           runs.map((run) => run.id),
@@ -4184,6 +4378,8 @@ export class Store {
           changeSource: 'lineage',
         });
     }
+    // A run's study: the one it logs, else its logged plan's, else that of any plan bound to it.
+    for (const node of nodes) node.study = Store.studyOfRun(node.study, plansOf(node.id, node.plan));
     const edges = acyclic(found, created),
       configs = new Map<string, Map<string, any>>(),
       config = this.db.prepare('SELECT config FROM runs WHERE id=?').pluck();

@@ -18,6 +18,7 @@ run.config.update({"lineage": {
     "result": "Return 131 at update 20000, +11 over v2",
     "verdict": {"status": "adopted", "reason": "Higher return at equal compute"},
     "plan": "v5",
+    "study": "width",
     "examines": [],
     "compute": {"host": "gpu-a", "gpu_count": 2, "segments": [
         {"from_update": 10000, "to_update": None, "host": "gpu-a", "gpu_count": 2,
@@ -39,6 +40,7 @@ run.config.update({"lineage": {
 | `extends`    | object[]           | Config bases, each `{kind, reference}`. Entries of kind `run` draw a weaker config-base link.                                                                                                        |
 | `recipe`     | string             | The recipe name the run follows.                                                                                                                                                                     |
 | `plan`       | string             | The ID of the [plan](../guides/planning.md) this run carries out. Binds the run to the plan.                                                                                                         |
+| `study`      | string             | The ID of the [study](../guides/ledger.md#studies) this run is an arm of. A run bound to a plan also belongs to that plan's study.                                                                   |
 | `examines`   | string[]           | For evaluation and diagnostic runs: the full IDs of the runs they examine. Those runs list them as evidence.                                                                                         |
 | `compute`    | object             | Where the run trains; see below.                                                                                                                                                                     |
 

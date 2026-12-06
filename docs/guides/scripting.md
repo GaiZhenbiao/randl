@@ -63,7 +63,7 @@ response.
 
 - **Name yourself.** Pass `by` (`--by`) on every change; the audit log records it with the
   arguments.
-- **Use your own IDs.** Ledger records, plans, ideas and journal entries take caller-chosen IDs,
+- **Use your own IDs.** Studies, claims, plans and journal entries take caller-chosen IDs,
   so a script that runs twice changes nothing the second time.
 - **Dry-run first.** Ledger, planning and history tools take `dryRun` (`--dry-run`) and report
   what they would do.
@@ -77,12 +77,12 @@ response.
 The CLI is built to be driven by agents: it never prompts, prints JSON and reports errors with a
 non-zero status. The repository ships skills for Claude Code in `.claude/skills/`:
 
-| Skill                 | For                                                                    |
-| --------------------- | ---------------------------------------------------------------------- |
-| `randl-tracking`      | Logging runs, journals, verdicts, findings, the stopped state, recipes |
-| `randl-planning`      | GPUs, plans, the queue, ideas, resume plans, host agents               |
-| `randl-workspace`     | Views, panels, selections, comparisons, lineage navigation             |
-| `randl-custom-panels` | Writing, testing and installing a panel plugin                         |
-| `randl-deploy`        | Building, testing, backing up, restarting and rolling back             |
+| Skill                 | For                                                                 |
+| --------------------- | ------------------------------------------------------------------- |
+| `randl-tracking`      | Logging runs, journals, verdicts, studies, claims, areas, recipes   |
+| `randl-planning`      | GPUs, plans and their studies, the queue, resume plans, host agents |
+| `randl-workspace`     | Views, panels, selections, comparisons, lineage navigation          |
+| `randl-custom-panels` | Writing, testing and installing a panel plugin                      |
+| `randl-deploy`        | Building, testing, backing up, restarting and rolling back          |
 
 Other agents can read `randl --help`, `randl tools` and these docs.

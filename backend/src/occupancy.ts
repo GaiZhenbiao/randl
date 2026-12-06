@@ -40,7 +40,7 @@ export type OccupancyRun = {
   /** The GPUs the ledger plan it carries out was allocated, for a run that logs no compute block. */
   placement?: { host: string; gpus: number[] } | null;
 };
-export type OccupancyPlan = Pick<Plan, 'id' | 'name' | 'queue' | 'after' | 'created'> & {
+export type OccupancyPlan = Pick<Plan, 'id' | 'name' | 'queue' | 'after' | 'created' | 'study'> & {
   /** How many updates it trains, from its config file (plan-config.ts). */
   updates?: number | null;
   estimated_hours?: number | null;
@@ -67,6 +67,8 @@ export type OccupancyBar = {
   id: string;
   run: string | null;
   plan: string | null;
+  /** A plan's study. */
+  study?: string | null;
   name: string;
   host: string;
   slot: string;
@@ -414,6 +416,7 @@ export function occupancy(
       id: 'plan:' + plan.id,
       run: null,
       plan: plan.id,
+      study: plan.study ?? null,
       name: plan.name,
       host,
       slot: '',
