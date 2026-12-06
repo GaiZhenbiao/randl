@@ -404,8 +404,6 @@
   "extensions.settings.shown.off": "Jamais",
   "extensions.settings.shown.on": "Toujours",
   "extensions.settings.title": "Extensions affichées et leurs emplacements",
-  "findings.status.finding": "Constat",
-  "findings.status.ruledOut": "Écarté",
   "hosts.add.button": "Ajouter l’hôte",
   "hosts.add.help": "Le nom que ses exécutions consignent dans lineage.compute, par exemple gpu-a.",
   "hosts.add.label": "Nouvel hôte",

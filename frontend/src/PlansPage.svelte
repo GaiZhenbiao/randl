@@ -95,6 +95,10 @@
   const openStudy = (id: string) => onPage('studies', { study: id });
   const backlogURL = $derived(pageURL(project, 'studies') + '?status=backlog');
   const openBacklog = () => onPage('studies', { status: 'backlog' });
+  // The backlog link folds to its icon before the header's other buttons do, so the header
+  // keeps one row in the longer locales.
+  let windowWidth = $state(Infinity);
+  const compactBacklog = $derived(narrow || windowWidth < 1100);
 
   async function load() {
     try {
@@ -1277,9 +1281,11 @@
     </tr>{/if}
 {/snippet}
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <PageRail target={rail} label={$t('plans.controls')}>
   <span class="page-rail-end"
-    >{#if backlogReady}{#if narrow}<Button
+    >{#if backlogReady}{#if compactBacklog}<Button
           kind="ghost"
           size="small"
           icon={Microscope}

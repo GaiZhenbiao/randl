@@ -404,8 +404,6 @@
   "extensions.settings.shown.off": "표시 안 함",
   "extensions.settings.shown.on": "항상",
   "extensions.settings.title": "표시할 확장과 슬롯",
-  "findings.status.finding": "발견",
-  "findings.status.ruledOut": "제외됨",
   "hosts.add.button": "호스트 추가",
   "hosts.add.help": "실행이 lineage.compute에 기록하는 이름(예: gpu-a).",
   "hosts.add.label": "새 호스트",

@@ -404,8 +404,6 @@
   "extensions.settings.shown.off": "永不",
   "extensions.settings.shown.on": "一律",
   "extensions.settings.title": "顯示的擴充功能及其插槽",
-  "findings.status.finding": "發現",
-  "findings.status.ruledOut": "已排除",
   "hosts.add.button": "新增主機",
   "hosts.add.help": "其執行記錄在 lineage.compute 中的名稱，例如 gpu-a。",
   "hosts.add.label": "新主機",

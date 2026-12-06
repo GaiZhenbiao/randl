@@ -404,8 +404,6 @@
   "extensions.settings.shown.off": "表示しない",
   "extensions.settings.shown.on": "常に",
   "extensions.settings.title": "表示する拡張機能とスロット",
-  "findings.status.finding": "知見",
-  "findings.status.ruledOut": "除外",
   "hosts.add.button": "ホストを追加",
   "hosts.add.help": "実行が lineage.compute に記録する名前（例: gpu-a）。",
   "hosts.add.label": "新しいホスト",

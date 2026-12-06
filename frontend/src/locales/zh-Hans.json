@@ -404,8 +404,6 @@
   "extensions.settings.shown.off": "从不",
   "extensions.settings.shown.on": "始终",
   "extensions.settings.title": "显示的扩展及其插槽",
-  "findings.status.finding": "发现",
-  "findings.status.ruledOut": "已排除",
   "hosts.add.button": "添加主机",
   "hosts.add.help": "其运行记录在 lineage.compute 中的名称，例如 gpu-a。",
   "hosts.add.label": "新主机",

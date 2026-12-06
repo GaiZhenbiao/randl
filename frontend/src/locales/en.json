@@ -404,8 +404,6 @@
   "extensions.settings.shown.off": "Never",
   "extensions.settings.shown.on": "Always",
   "extensions.settings.title": "Extensions shown and their slots",
-  "findings.status.finding": "Finding",
-  "findings.status.ruledOut": "Ruled out",
   "hosts.add.button": "Add host",
   "hosts.add.help": "The name its runs log in lineage.compute, such as gpu-a.",
   "hosts.add.label": "New host",
