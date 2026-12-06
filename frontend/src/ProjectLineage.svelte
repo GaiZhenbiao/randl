@@ -25,6 +25,7 @@
   import InProgress from 'carbon-icons-svelte/lib/InProgress.svelte';
   import SettingsAdjust from 'carbon-icons-svelte/lib/SettingsAdjust.svelte';
   import ChartLine from 'carbon-icons-svelte/lib/ChartLine.svelte';
+  import Microscope from 'carbon-icons-svelte/lib/Microscope.svelte';
   import { tool, apiMessage } from './api';
   import { t, number, type Message } from './i18n';
   import StarFilled from 'carbon-icons-svelte/lib/StarFilled.svelte';
@@ -84,7 +85,7 @@
     onRun: (run: Run) => void;
     /** Opens the workspace with exactly these runs shown. */
     onCompare: (ids: string[]) => void;
-    /** Opens another project page, such as a finding. */
+    /** Opens another project page, such as a study. */
     onPage: (page: string, params?: Record<string, string>) => void;
     /** The header element the controls move into on wide screens; without it they form a row. */
     rail?: HTMLElement;
@@ -784,6 +785,17 @@
             iconDescription={$t('lineage.selection.clear')}
             tooltipPosition="bottom"
             on:click={() => pick([])}
+          /><Button
+            kind="ghost"
+            size="small"
+            icon={Microscope}
+            iconDescription={$t('studies.fromSelection', { count: pickedRuns.length })}
+            tooltipPosition="bottom"
+            on:click={() =>
+              onPage('studies', {
+                new: '1',
+                runs: pickedRuns.map((id) => id.split('/')[2]).join(','),
+              })}
           />{#if narrow}<Button
               kind="primary"
               size="small"
