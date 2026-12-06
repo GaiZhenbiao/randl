@@ -148,13 +148,17 @@
   let layout = $state<HTMLElement>(),
     listWidth = $state(loadWidth('studies-list'));
 
+  // Only the latest request's answer is shown, so an older reload never replaces a newer one.
+  let listRequest = 0;
   async function loadList() {
+    const request = ++listRequest;
     try {
       const result = await tool('studies_list', { project });
+      if (request !== listRequest) return;
       studies = result.studies;
       error = '';
     } catch (reason) {
-      error = apiMessage(reason);
+      if (request === listRequest) error = apiMessage(reason);
     }
   }
   onMount(() => {
@@ -185,23 +189,38 @@
       url.searchParams.delete('runs');
       history.replaceState(history.state, '', url);
     }
-    // Arms train and plans start while the page is open: refresh while it is visible.
+    // Plans start and studies change elsewhere without a run changing: refresh every thirty
+    // seconds while the page is visible, unless a run change just did.
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh();
-    }, 20_000);
+      if (document.visibilityState === 'visible' && Date.now() - lastRefresh > 25_000)
+        void refresh();
+    }, 30_000);
     return () => clearInterval(timer);
   });
+  let lastRefresh = 0,
+    pending: ReturnType<typeof setTimeout> | undefined;
   async function refresh() {
+    lastRefresh = Date.now();
     await Promise.all([loadList(), open ? loadDetail(open) : null]);
   }
-  // A run changed (new history, a new state): refresh once the changes settle.
+  // A run changed (new history, a new state): refresh, at most every fifteen seconds.
+  const refreshInterval = 15_000;
   let seenRevision = untrack(() => revision);
   $effect(() => {
     if (revision === seenRevision) return;
     seenRevision = revision;
-    const timer = setTimeout(() => void refresh(), 1500);
-    return () => clearTimeout(timer);
+    untrack(() => {
+      if (pending) return;
+      pending = setTimeout(
+        () => {
+          pending = undefined;
+          void refresh();
+        },
+        Math.max(1000, lastRefresh + refreshInterval - Date.now()),
+      );
+    });
   });
+  onMount(() => () => clearTimeout(pending));
   // The open study and the tab (unless Active) stay in the URL, so a reload or a link opens them.
   $effect(() => {
     const url = new URL(location.href),
@@ -283,18 +302,20 @@
     // A save another client made first: the dossier offers to reload.
     conflict = $state(false),
     saving = $state(false),
-    // Bumped when a save fails, so the header's selects show the stored values again.
+    // Bumped when a save or verdict does not apply, so the selects show the stored values again.
     attempt = $state(0),
     loadedFor = '';
+  let detailRequest = 0;
   async function loadDetail(id: string) {
     loadedFor = id;
+    const request = ++detailRequest;
     try {
       const result: StudyDetail = await tool('study_get', { project, id });
-      if (loadedFor !== id) return;
+      if (request !== detailRequest) return;
       detail = result;
       detailError = '';
     } catch (reason) {
-      if (loadedFor === id) detailError = apiMessage(reason);
+      if (request === detailRequest) detailError = apiMessage(reason);
     }
   }
   $effect(() => {
@@ -414,6 +435,9 @@
     } catch (reason) {
       detailError = apiMessage(reason);
     }
+    // A verdict the reload does not show (a failed call, or one the run's lineage block still
+    // gives) puts the menu back to the stored value.
+    if ((detail?.arms.find((other) => other.id === arm.id)?.verdict ?? '') !== next) attempt++;
   }
 
   // Attaching runs and diagnostics by hand; detaching them from a row's menu.
@@ -1150,28 +1174,31 @@
                                 >{/if}
                             </td>{/each}
                           <td>
-                            <Select
-                              size="sm"
-                              inline
-                              hideLabel
-                              labelText={$t('studies.arms.verdictOf', { name: arm.display_name })}
-                              selected={arm.verdict ?? ''}
-                              on:change={(event) =>
-                                void setVerdict(
-                                  arm,
-                                  (event.target as HTMLSelectElement).value as VerdictChoice,
-                                )}
-                              ><SelectItem value="" text={$t('studies.verdict.none')} /><SelectItem
-                                value="running"
-                                text={$t(verdictLabels.running)}
-                              /><SelectItem
-                                value="adopted"
-                                text={$t(verdictLabels.adopted)}
-                              /><SelectItem
-                                value="rejected"
-                                text={$t(verdictLabels.rejected)}
-                              /></Select
-                            >
+                            {#key attempt}<Select
+                                size="sm"
+                                inline
+                                hideLabel
+                                labelText={$t('studies.arms.verdictOf', { name: arm.display_name })}
+                                selected={arm.verdict ?? ''}
+                                on:change={(event) =>
+                                  void setVerdict(
+                                    arm,
+                                    (event.target as HTMLSelectElement).value as VerdictChoice,
+                                  )}
+                                ><SelectItem
+                                  value=""
+                                  text={$t('studies.verdict.none')}
+                                /><SelectItem
+                                  value="running"
+                                  text={$t(verdictLabels.running)}
+                                /><SelectItem
+                                  value="adopted"
+                                  text={$t(verdictLabels.adopted)}
+                                /><SelectItem
+                                  value="rejected"
+                                  text={$t(verdictLabels.rejected)}
+                                /></Select
+                              >{/key}
                           </td>
                           <td class="studies-row-menu">
                             {#if arm.via.includes('attached') && arm.role !== 'baseline'}<OverflowMenu
