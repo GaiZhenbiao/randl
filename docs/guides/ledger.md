@@ -125,8 +125,10 @@ randl studies save --project team/navigation --id width --status concluded --out
 
 Deleting a study keeps its versions; plans and claims that name it keep the ID.
 
-On the **Studies** page, studies sit under status tabs with search and an area filter. The open
-study shows its arms against the baseline, a chart of the baseline and arms, its waiting plans,
+On the **Studies** page, studies sit under status tabs with search and an area filter. The sort
+button at the top of the list orders a tab by last modification or creation, newest or oldest
+first, and each row then shows that time; the page's own order puts backlog studies by priority
+and the rest by last modification. The open study shows its arms against the baseline, a chart of the baseline and arms, its waiting plans,
 notes and the claims distilled from it. **Queue plan** opens the plan editor for the study,
 **Attach run or diagnostic** attaches a run, and a concluded study offers **Distill claim**.
 The Lineage panel and a run's overview link to the studies the run belongs to.
@@ -158,7 +160,8 @@ randl knowledge get --project team/navigation --id width-helps
 
 `knowledge list` returns claims of every validity unless `--validity` names one (`--validity all`
 is the same as leaving it out); `--status`, `--study` and `--run` (claims citing that run)
-narrow it further.
+narrow it further. `--sort updated` or `--sort created` lists claims by last modification or
+creation, newest first unless `--order asc`; `studies list` takes the same two flags.
 
 ### Supersession
 
@@ -192,7 +195,9 @@ over a newer version is refused with `CLAIM_CONFLICT`. Deleting a claim keeps it
 run's overview and its Lineage panel list the claims that cite it.
 
 The **Knowledge** page lists claims by area, current ones by default, with search and filters
-for area, type (established or ruled out) and validity. The open claim shows beside the list
+for area, type (established or ruled out) and validity. The sort button at the top of the list
+orders the claims by last modification or creation instead, newest or oldest first, as one list
+whose rows show their area and that time. The open claim shows beside the list
 with one chart of its cited runs on the Lineage metric, marking each cited update, and links
 to the claim that superseded it. **Supersede…** replaces the open claim.
 

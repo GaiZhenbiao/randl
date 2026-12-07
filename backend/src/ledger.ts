@@ -244,6 +244,15 @@ const inPlanOrder = (record: Row): Row =>
   ]);
 
 
+/**
+ * studies_list and knowledge_list with `sort` (updated or created): by that time, newest first
+ * unless `order` is asc, ties by id. Null keeps the list's own order.
+ */
+export function byTime({ sort, order }: Row) {
+  if (sort !== 'updated' && sort !== 'created') return null;
+  const sign = order === 'asc' ? 1 : -1;
+  return (a: Row, b: Row) => sign * (a[sort] - b[sort]) || String(a.id).localeCompare(String(b.id));
+}
 /** Seconds since the epoch from seconds or an ISO date, else now. */
 export function seconds(value: number | string | undefined, now = Date.now() / 1000) {
   if (value === undefined) return now;
@@ -892,12 +901,13 @@ export class Ledger {
     return { status: 'deleted' };
   }
   /**
-   * A project's claims by area, then status, newest first, narrowed by validity, area, status,
-   * a cited run or the study they came from.
+   * A project's claims by area, then status, newest first (or by `sort`, see byTime), narrowed
+   * by validity, area, status, a cited run or the study they came from.
    */
   claims(project: string, filter: Row = {}) {
-    const supersedes = this.supersededBy(project);
-    return (
+    const supersedes = this.supersededBy(project),
+      compare = byTime(filter);
+    const claims = (
       this.db
         .prepare(
           'SELECT * FROM claims WHERE project=? AND deleted IS NULL ORDER BY area,status,created DESC',
@@ -913,6 +923,7 @@ export class Ledger {
           (!filter.study || claim.study_id === filter.study) &&
           (!filter.run || claim.citations.some((citation) => citation.run === filter.run)),
       );
+    return compare ? claims.sort(compare) : claims;
   }
 
   // The current best recipe: the latest event by `since`, with the whole history.

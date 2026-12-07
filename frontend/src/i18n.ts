@@ -89,6 +89,11 @@ export const date=derived(locale,lang=>{
   const day=new Intl.DateTimeFormat(lang,{dateStyle:'medium'}),timestamp=new Intl.DateTimeFormat(lang,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short',hourCycle:'h23'});
   return (seconds:number,dateOnly=false)=>(dateOnly?day:timestamp).format(new Date(seconds*1000));
 });
+/** A date and time to the minute, for list rows ordered by time. */
+export const dateMinute=derived(locale,lang=>{
+  const format=new Intl.DateTimeFormat(lang,{dateStyle:'medium',timeStyle:'short'});
+  return (seconds:number)=>format.format(new Date(seconds*1000));
+});
 export async function setLanguage(preference: LanguagePreference) {
   const next = preference === 'auto' ? browserLocale(navigator.languages) : preference;
   const messages = next === 'en' ? english : (await loaders[next]()).default;

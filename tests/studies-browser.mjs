@@ -81,6 +81,8 @@ try {
     baseline: base,
     runs: [{ run: audit, note: 'Video audit of v2' }],
   });
+  // The sort check below needs deeper-trunk created and changed after wider-heads.
+  await new Promise((resolve) => setTimeout(resolve, 20));
   await call('study_save', {
     project,
     id: 'deeper-trunk',
@@ -165,6 +167,33 @@ try {
   checks.push(
     'Tabs count studies by status; area, search, ?status= and arrow keys narrow and move',
   );
+
+  // The sort button orders a tab by creation or last change, kept in ?sort= across a reload.
+  await page.goto(`${origin}/${project}/studies`);
+  const titles = () => page.locator('.studies-row-title').allTextContents();
+  const sortButton = page.locator('.studies-list-bar').getByRole('button', { name: 'Sort' });
+  await expect(sortButton).toHaveAttribute('title', 'Sort: Default order');
+  await expect.poll(titles).toEqual(['Deeper trunk', 'Wider heads hold more boxes']);
+  await sortButton.click();
+  const sortDialog = page.getByRole('dialog', { name: 'Sort studies' });
+  await expect(sortDialog.getByRole('combobox', { name: 'Order' })).toBeDisabled();
+  await sortDialog.getByRole('combobox', { name: 'Sort by' }).selectOption({ label: 'Created' });
+  await sortDialog.getByRole('combobox', { name: 'Order' }).selectOption({ label: 'Oldest first' });
+  await expect.poll(titles).toEqual(['Wider heads hold more boxes', 'Deeper trunk']);
+  await expect(rows.first()).toContainText('Created ');
+  await expect(sortButton).toHaveAttribute('title', 'Sort: Created, Oldest first');
+  await expect(page.locator('.studies-list-bar .list-sort-dot')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBe('created:asc');
+  await page.reload();
+  await expect.poll(titles).toEqual(['Wider heads hold more boxes', 'Deeper trunk']);
+  await sortButton.click();
+  await sortDialog
+    .getByRole('combobox', { name: 'Sort by' })
+    .selectOption({ label: 'Default order' });
+  await expect.poll(titles).toEqual(['Deeper trunk', 'Wider heads hold more boxes']);
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBeNull();
+  await page.keyboard.press('Escape');
+  checks.push('The sort button orders studies by creation or last change and keeps it in ?sort=');
 
   // A backlog study's waits-on items show whether each is met and open where they live.
   await page.goto(`${origin}/${project}/studies?study=cosine-lr`);

@@ -1766,7 +1766,7 @@ Error codes: `LEDGER_NOT_FOUND`, `RUN_NOT_FOUND`.
 
 ### studies_list
 
-List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. Returns {studies, primary_metric}.
+List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc. Returns {studies, primary_metric}.
 
 Not available to the Assistant.
 
@@ -1776,6 +1776,8 @@ Not available to the Assistant.
 | `status`  | "backlog", "active", "parked", "concluded" |          |                       |
 | `area`    | string                                     |          | at most 80 characters |
 | `run`     | string                                     |          |                       |
+| `sort`    | "updated", "created"                       |          |                       |
+| `order`   | "desc", "asc"                              |          |                       |
 
 Example:
 
@@ -2123,7 +2125,7 @@ Error codes: `CLAIM_CONFLICT`, `CLAIM_SUPERSEDE_SELF`, `CLAIM_SUPERSEDE_CYCLE`, 
 
 ### knowledge_list
 
-List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed.
+List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc.
 
 Not available to the Assistant.
 
@@ -2135,6 +2137,8 @@ Not available to the Assistant.
 | `status`   | "established", "ruled_out"            |          |                                           |
 | `run`      | string                                |          |                                           |
 | `study`    | string                                |          | non-empty; at most 200 characters; no `/` |
+| `sort`     | "updated", "created"                  |          |                                           |
+| `order`    | "desc", "asc"                         |          |                                           |
 
 Example:
 

@@ -20,7 +20,7 @@ import { metricDefinitions, definitionFor, environmentMetadata } from './run-met
 import { advanceRuntime, plausibleRuntime, type RuntimeState } from './run-runtime.js';
 import { parseLoggedJSON } from './logged-json.js';
 import { Artifacts } from './artifact-store.js';
-import { Ledger, seconds, claimTimeout, type GpuRequest, type Plan, type PlanEvent } from './ledger.js';
+import { Ledger, byTime, seconds, claimTimeout, type GpuRequest, type Plan, type PlanEvent } from './ledger.js';
 import { choose, moveWithin, queueOrder, statusFromRun } from './plan-queue.js';
 import { ensureTables } from './schema.js';
 import { Hosts } from './hosts.js';
@@ -2914,7 +2914,8 @@ export class Store {
   }
   /**
    * A project's studies (studies_list): active, backlog, parked, then concluded; backlog by
-   * priority; then the latest changed. `run` keeps the studies that run is a member of.
+   * priority; then the latest changed. `sort` (updated or created) orders them by that time
+   * instead, newest first unless `order` is asc. `run` keeps the studies that run is a member of.
    */
   studiesList(a: Row) {
     const index = this.studyIndex(a.project),
@@ -2927,10 +2928,11 @@ export class Store {
       .filter(({ members }) => !a.run || members.some((member) => member.run.id === a.run))
       .map(({ study, members }) => this.studySummary(a.project, study, members, index, context))
       .sort(
-        (x, y) =>
-          order[x.status] - order[y.status] ||
-          (x.status === 'backlog' ? priority[x.priority] - priority[y.priority] : 0) ||
-          y.updated - x.updated,
+        byTime(a) ??
+          ((x, y) =>
+            order[x.status] - order[y.status] ||
+            (x.status === 'backlog' ? priority[x.priority] - priority[y.priority] : 0) ||
+            y.updated - x.updated),
       );
     return { studies, primary_metric: context.settings.metric };
   }

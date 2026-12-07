@@ -222,6 +222,39 @@ try {
   assert.equal(firstModel, modelClaims[0].id);
   checks.push('Claims group by area in the project order; collapsed groups are remembered');
 
+  // Sorted by time, the claims form one list without area groups, collapsed ones included.
+  await page.getByRole('button', { name: /^Model/ }).click();
+  await expect(rows).toHaveCount(current - modelCurrent);
+  const byTime = (field, sign) =>
+    all
+      .filter(isCurrent)
+      .sort((a, b) => sign * (a[field] - b[field]) || a.id.localeCompare(b.id))
+      .map((claim) => claim.id);
+  const sortButton = page.locator('.knowledge-list-bar').getByRole('button', { name: 'Sort' });
+  await sortButton.click();
+  const sortDialog = page.getByRole('dialog', { name: 'Sort claims' });
+  await sortDialog
+    .getByRole('combobox', { name: 'Sort by' })
+    .selectOption({ label: 'Last modified' });
+  await expect(page.locator('.knowledge-group-row')).toHaveCount(0);
+  await expect(rows).toHaveCount(current);
+  const ids = () =>
+    rows.evaluateAll((items) => items.slice(0, 5).map((item) => item.dataset.claim));
+  await expect.poll(ids).toEqual(byTime('updated', -1).slice(0, 5));
+  await expect(rows.first()).toContainText('Modified ');
+  await sortDialog.getByRole('combobox', { name: 'Sort by' }).selectOption({ label: 'Created' });
+  await sortDialog.getByRole('combobox', { name: 'Order' }).selectOption({ label: 'Oldest first' });
+  await expect.poll(ids).toEqual(byTime('created', 1).slice(0, 5));
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBe('created:asc');
+  await sortDialog.getByRole('combobox', { name: 'Sort by' }).selectOption({ label: 'Area' });
+  await expect(page.locator('.knowledge-group-name')).toHaveText([...areas, 'Unassigned']);
+  await expect(rows).toHaveCount(current - modelCurrent);
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBeNull();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Model/ }).click();
+  await expect(rows).toHaveCount(current);
+  checks.push('Sorting by last change or creation lists the claims without area groups');
+
   // The superseded claim: a banner links to its replacement, which lists what it supersedes.
   await page.goto(url('?claim=c0'));
   await expect(title).toHaveText('Claim 0: stalls');
