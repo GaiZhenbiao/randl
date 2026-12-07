@@ -105,8 +105,8 @@ on or off, place their slots and set their options. A video that extensions draw
 download button in its upper left corner, also in Quick Look, that saves the video as the tile
 shows it, with what the extensions draw over and beside it. The dashboard decodes the file and
 copies the tile's layout at each of its frames into an MP4 (H.264; WebM where the browser cannot
-encode H.264) at the file's frame times, at least 720 pixels tall and at most 4K, while a dialog
-shows the progress; the tile's own player is left alone. The copy has no sound, and it needs a
+encode H.264) at the file's frame times, at least 720 pixels tall where that fits in 4K UHD, while
+a dialog shows the progress; the tile's own player is left alone. The copy has no sound, and it needs a
 browser that decodes the file's codec with WebCodecs.
 
 Each run keeps at most 500 MiB of media by default. Over the limit, media are thinned evenly

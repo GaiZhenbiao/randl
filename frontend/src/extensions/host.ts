@@ -531,9 +531,9 @@ export class Site {
   }
   /**
    * Resolves once every extension here has loaded, had the current context and settled into
-   * its layout: the layout stays the same over two frames.
+   * its layout: the layout stays the same over two frames. Rejects when `signal` aborts.
    */
-  async settle() {
+  async settle(signal?: AbortSignal) {
     const shape = () =>
       JSON.stringify([
         this.geometry(),
@@ -545,8 +545,19 @@ export class Site {
     for (let round = 0; round < 20 && !this.destroyed; round++) {
       const before = shape();
       await Promise.all([...this.mounted.values()].map((mounted) => this.send(mounted)));
-      await new Promise(requestAnimationFrame);
-      await new Promise(requestAnimationFrame);
+      // Frames, or a short wait in a hidden tab, where no frames come.
+      for (let wait = 0; wait < 2; wait++)
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) return reject(signal.reason);
+          const done = () => {
+            signal?.removeEventListener('abort', done);
+            resolve();
+          };
+          signal?.addEventListener('abort', done, { once: true });
+          if (document.hidden) setTimeout(done, 50);
+          else requestAnimationFrame(done);
+        });
+      if (signal?.aborted) throw signal.reason;
       if (shape() === before) return;
     }
   }

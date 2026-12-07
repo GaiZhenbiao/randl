@@ -247,6 +247,8 @@ export function create({
       height = from.clientHeight;
     frame.style.width = width + 'px';
     frame.style.height = height + 'px';
+    // The frame's own background, as Coverflow's differs from the grid's.
+    frame.style.background = getComputedStyle(from).backgroundColor;
     box.className = 'media-box';
     image.className = 'media-poster';
     image.alt = '';
@@ -271,7 +273,13 @@ export function create({
       stage.style.height = height * Math.max(0.1, room) + 'px';
     };
     fit();
+    window.addEventListener('resize', fit);
     dialog.addEventListener('close', () => controller.abort());
+    // A panel laid out anew may remove the dialog, which then closes without its close event.
+    const detached = new MutationObserver(() => {
+      if (!dialog.isConnected) controller.abort();
+    });
+    detached.observe(element, { childList: true });
     dialog.showModal();
     const site = extensions.mount(point, {
       container: frame,
@@ -285,7 +293,11 @@ export function create({
     site.setMedia(image);
     try {
       const { composeVideo } = await import('../media-export');
-      const background = getComputedStyle(element).getPropertyValue('--cds-background').trim();
+      const own = getComputedStyle(from).backgroundColor,
+        background =
+          own && own !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(own)
+            ? own
+            : getComputedStyle(element).getPropertyValue('--cds-background').trim();
       const result = await composeVideo({
         frame,
         image,
@@ -300,6 +312,7 @@ export function create({
           status.textContent = ctx!.translate('media.export.progress', { done, total });
         },
       });
+      if (controller.signal.aborted) return;
       const link = document.createElement('a'),
         url = URL.createObjectURL(result.blob);
       link.href = url;
@@ -322,6 +335,8 @@ export function create({
         bar.hidden = true;
       }
     } finally {
+      detached.disconnect();
+      window.removeEventListener('resize', fit);
       site.destroy();
       if (exporting === controller) exporting = undefined;
       if (!dialog.open) dialog.remove();
@@ -866,7 +881,8 @@ export function create({
       onScreen.delete(frame);
     }
     for (const media of element.querySelectorAll<HTMLMediaElement>('audio,video')) detach(media);
-    for (const icon of element.querySelectorAll('.media-play,.media-icon')) releaseIcon(icon);
+    for (const icon of element.querySelectorAll('.media-play,.media-icon,.media-download'))
+      releaseIcon(icon);
     for (const image of element.querySelectorAll('img')) image.removeAttribute('src');
   }
   // Coverflow's items. When a run logged several files at the step, the items are one run's

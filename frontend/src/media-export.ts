@@ -15,7 +15,7 @@ export type ExportSite = {
   time(media: MediaTime): void;
   setPicture(width: number, height: number, fit?: 'contain' | 'cover'): void;
   setPixelRatio(ratio: number | undefined): void;
-  settle(): Promise<void>;
+  settle(signal?: AbortSignal): Promise<void>;
   /** The video's pixels per CSS pixel of the picture shown. */
   nativeScale(): number;
 };
@@ -48,7 +48,8 @@ const aborted = (signal: AbortSignal) => {
 
 /**
  * The scale of the composed picture over the frame's CSS pixels: at least the display's own and
- * two, enough for a picture 720 pixels tall and for the video's native pixels, within 4K UHD.
+ * two, enough for a picture 720 pixels tall and for the video's native pixels; 4K UHD bounds
+ * all of these, scaling a larger frame down.
  */
 export function exportScale(frame: { width: number; height: number }, native: number, display = 1) {
   // In quarters, so the extensions' canvases map onto whole pixels more often.
@@ -62,7 +63,7 @@ export function exportScale(frame: { width: number; height: number }, native: nu
           Math.sqrt(maxPixels / (frame.width * frame.height)),
         ),
     );
-  return Math.max(1, Math.min(wanted, limit) / 4);
+  return Math.max(1, Math.min(wanted, limit)) / 4;
 }
 
 // Computed styles are written out where they differ from the element's default or from its
@@ -70,21 +71,30 @@ export function exportScale(frame: { width: number; height: number }, native: nu
 // values, and interaction and motion are left out.
 const skipped =
   /^(--|transition|animation|cursor|pointer-events|user-select|-webkit-user|caret|will-change|view-transition|content-visibility|contain-intrinsic)/;
+const xhtml = 'http://www.w3.org/1999/xhtml',
+  svgNamespace = 'http://www.w3.org/2000/svg';
 function defaults() {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
   document.body.append(frame);
-  const doc = frame.contentDocument!,
-    known = new Map<string, Map<string, string>>();
+  const doc = frame.contentDocument!;
+  // In standards mode, as the copy's XHTML renders.
+  doc.open();
+  doc.write('<!doctype html><html><head></head><body></body></html>');
+  doc.close();
+  const known = new Map<string, Map<string, string>>();
   return {
-    of(element: Element) {
-      const key = element.namespaceURI + ' ' + element.localName;
+    /** The default styles of an element, or of an element of `tag` (its HTML copy). */
+    of(element: Element, tag?: string) {
+      const namespace = tag ? xhtml : element.namespaceURI,
+        name = tag || element.localName,
+        key = namespace + ' ' + name;
       let values = known.get(key);
       if (!values) {
-        const blank = doc.createElementNS(element.namespaceURI, element.localName);
-        (element instanceof SVGElement && element.localName !== 'svg'
-          ? doc.body.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'svg'))
+        const blank = doc.createElementNS(namespace, name);
+        (namespace === svgNamespace && name !== 'svg'
+          ? doc.body.appendChild(doc.createElementNS(svgNamespace, 'svg'))
           : doc.body
         ).append(blank);
         const style = frame.contentWindow!.getComputedStyle(blank);
@@ -119,16 +129,24 @@ function imageURL(image: HTMLImageElement) {
     return '';
   }
 }
+// Characters XML does not allow, which would make the copy unreadable.
+const unwritable =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const escapeText = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  text.replace(unwritable, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escapeAttribute = (text: string) => escapeText(text).replace(/"/g, '&quot;');
 
 /** The frame's elements as XHTML with inline styles, canvases and the video as images. */
 function serialize(root: HTMLElement, base: ReturnType<typeof defaults>) {
   const parts: string[] = [];
-  const declarations = (element: Element, parent: CSSStyleDeclaration | null, extra = '') => {
+  const declarations = (
+    element: Element,
+    parent: CSSStyleDeclaration | null,
+    extra = '',
+    tag?: string,
+  ) => {
     const style = getComputedStyle(element),
-      initial = base.of(element);
+      initial = base.of(element, tag);
     let text = '';
     for (let index = 0; index < style.length; index++) {
       const name = style.item(index);
@@ -140,7 +158,12 @@ function serialize(root: HTMLElement, base: ReturnType<typeof defaults>) {
     }
     return { style, text: text + extra };
   };
-  const visit = (node: Node, parent: CSSStyleDeclaration | null, top = false) => {
+  const visit = (
+    node: Node,
+    parent: CSSStyleDeclaration | null,
+    namespace: string | null,
+    top = false,
+  ) => {
     if (node.nodeType === Node.TEXT_NODE) {
       parts.push(escapeText(node.textContent || ''));
       return;
@@ -152,28 +175,45 @@ function serialize(root: HTMLElement, base: ReturnType<typeof defaults>) {
     const place = top ? 'margin:0;left:0;top:0;right:auto;bottom:auto;transform:none;' : '';
     if (node instanceof HTMLCanvasElement || node instanceof HTMLImageElement) {
       const source = node instanceof HTMLCanvasElement ? canvasURL(node) : imageURL(node);
-      const { text } = declarations(node, parent, place);
+      // Compared with an image's defaults, and always at its own box.
+      const { text } = declarations(
+        node,
+        parent,
+        place + `width:${computed.width};height:${computed.height};`,
+        'img',
+      );
       if (source)
-        parts.push(`<img src="${escapeAttribute(source)}" style="${escapeAttribute(text)}"/>`);
+        parts.push(
+          `<img${namespace === xhtml ? '' : ` xmlns="${xhtml}"`} src="${escapeAttribute(source)}" ` +
+            `style="${escapeAttribute(text)}"/>`,
+        );
       return;
     }
     // Other media are left out.
     if (node instanceof HTMLMediaElement) return;
     const tag = node.localName,
       { style, text } = declarations(node, parent, place);
-    let attributes = '';
-    if (top) attributes += ' xmlns="http://www.w3.org/1999/xhtml"';
+    const own = node.namespaceURI || xhtml;
+    let attributes = top || own !== namespace ? ` xmlns="${own}"` : '';
     if (node instanceof SVGElement) {
-      if (tag === 'svg') attributes += ' xmlns="http://www.w3.org/2000/svg"';
-      for (const { name, value } of node.attributes)
-        if (name !== 'style' && name !== 'class' && !name.startsWith('xmlns'))
-          attributes += ` ${name}="${escapeAttribute(value)}"`;
+      // Attributes in a namespace, such as xlink:href, declare it on the element.
+      const prefixes = new Set<string>();
+      for (const attribute of node.attributes) {
+        const { name, value, prefix, namespaceURI } = attribute;
+        if (name === 'style' || name === 'class' || name === 'xmlns' || prefix === 'xmlns')
+          continue;
+        if (prefix && namespaceURI && !prefixes.has(prefix)) {
+          prefixes.add(prefix);
+          attributes += ` xmlns:${prefix}="${escapeAttribute(namespaceURI)}"`;
+        }
+        attributes += ` ${name}="${escapeAttribute(value)}"`;
+      }
     }
     parts.push(`<${tag}${attributes} style="${escapeAttribute(text)}">`);
-    for (const child of node.childNodes) visit(child, style);
+    for (const child of node.childNodes) visit(child, style, own);
     parts.push(`</${tag}>`);
   };
-  visit(root, null, true);
+  visit(root, null, null, true);
   return parts.join('');
 }
 
@@ -204,44 +244,52 @@ async function fontRules(signal: AbortSignal) {
       binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
     return `data:${response.headers.get('content-type') || 'font/woff2'};base64,${btoa(binary)}`;
   };
-  for (const sheet of document.styleSheets) {
-    let list: CSSRuleList;
-    try {
-      list = sheet.cssRules;
-    } catch {
-      continue;
-    }
+  // Font faces at the top of each style sheet, in grouping rules and in imported sheets.
+  const faces: { rule: CSSFontFaceRule; base: string }[] = [];
+  const collect = (list: CSSRuleList, base: string) => {
     for (const rule of list) {
-      if (!(rule instanceof CSSFontFaceRule)) continue;
-      const style = rule.style,
-        key = descriptor(
-          style.getPropertyValue('font-family'),
-          style.getPropertyValue('font-weight'),
-          style.getPropertyValue('font-style'),
-          style.getPropertyValue('unicode-range'),
-        );
-      if (!loaded.has(key)) continue;
-      const src = style.getPropertyValue('src'),
-        match = /url\((["']?)([^"')]+)\1\)/.exec(src);
-      if (!match) continue;
-      const url = new URL(match[2], sheet.href || location.href).href;
-      try {
-        const inlined = await read(url);
-        const descriptors = [
-          'font-family',
-          'font-weight',
-          'font-style',
-          'font-stretch',
-          'unicode-range',
-        ]
-          .map((name) => [name, style.getPropertyValue(name)])
-          .filter(([, value]) => value)
-          .map(([name, value]) => `${name}:${value};`)
-          .join('');
-        rules.push(`@font-face{${descriptors}src:url("${inlined}");}`);
-      } catch (error) {
-        if ((error as DOMException).name === 'AbortError') throw error;
-      }
+      if (rule instanceof CSSFontFaceRule) faces.push({ rule, base });
+      else if (rule instanceof CSSImportRule && rule.styleSheet) readSheet(rule.styleSheet);
+      else if ('cssRules' in rule) collect((rule as CSSGroupingRule).cssRules, base);
+    }
+  };
+  const readSheet = (sheet: CSSStyleSheet) => {
+    try {
+      collect(sheet.cssRules, sheet.href || location.href);
+    } catch {
+      // A sheet from another origin cannot be read.
+    }
+  };
+  for (const sheet of document.styleSheets) readSheet(sheet);
+  for (const { rule, base } of faces) {
+    const style = rule.style,
+      key = descriptor(
+        style.getPropertyValue('font-family'),
+        style.getPropertyValue('font-weight'),
+        style.getPropertyValue('font-style'),
+        style.getPropertyValue('unicode-range'),
+      );
+    if (!loaded.has(key)) continue;
+    const src = style.getPropertyValue('src'),
+      match = /url\((["']?)([^"')]+)\1\)/.exec(src);
+    if (!match) continue;
+    const url = new URL(match[2], base).href;
+    try {
+      const inlined = await read(url);
+      const descriptors = [
+        'font-family',
+        'font-weight',
+        'font-style',
+        'font-stretch',
+        'unicode-range',
+      ]
+        .map((name) => [name, style.getPropertyValue(name)])
+        .filter(([, value]) => value)
+        .map(([name, value]) => `${name}:${value};`)
+        .join('');
+      rules.push(`@font-face{${descriptors}src:url("${inlined}");}`);
+    } catch (error) {
+      if ((error as DOMException).name === 'AbortError') throw error;
     }
   }
   return rules.join('\n');
@@ -262,13 +310,19 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw Error('no video track');
     if (!(await track.canDecode())) throw Error('undecodable');
-    // The frames' count, for the progress, from their packets alone.
-    let total = 0;
-    for await (const _ of new mediabunny.EncodedPacketSink(track).packets(undefined, undefined, {
-      metadataOnly: true,
-    })) {
+    // The frames' count, for the progress, and their span, from their packets alone.
+    let total = 0,
+      first = Infinity,
+      last = -Infinity;
+    for await (const packet of new mediabunny.EncodedPacketSink(track).packets(
+      undefined,
+      undefined,
+      { metadataOnly: true },
+    )) {
       aborted(signal);
       total++;
+      first = Math.min(first, packet.timestamp);
+      last = Math.max(last, packet.timestamp);
     }
     if (!total) throw Error('no frames');
     const pictureWidth = track.displayWidth,
@@ -276,10 +330,10 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
     site.setPicture(pictureWidth, pictureHeight, options.fit);
     const width = frame.clientWidth,
       height = frame.clientHeight;
-    await site.settle();
+    await site.settle(signal);
     const scale = exportScale({ width, height }, site.nativeScale(), devicePixelRatio || 1);
     site.setPixelRatio(scale);
-    await site.settle();
+    await site.settle(signal);
     aborted(signal);
     const fonts = await fontRules(signal);
     // Codecs take even sizes; the edge left over shows the background.
@@ -293,8 +347,8 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
     still.width = pictureWidth;
     still.height = pictureHeight;
     const stillPen = still.getContext('2d')!;
-    const duration = await track.computeDuration(),
-      rate = duration > 0 ? total / duration : 30;
+    // The mean rate, a hint for choosing the codec only: the frames keep their own times.
+    const rate = total > 1 && last > first ? (total - 1) / (last - first) : 30;
     const codec = await mediabunny.getFirstEncodableVideoCodec(['avc', 'vp9'], {
       width: pixelWidth,
       height: pixelHeight,
@@ -310,7 +364,7 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
       target: new mediabunny.BufferTarget(),
     });
     const source = new mediabunny.CanvasSource(canvas, { codec, quality: mediabunny.QUALITY_HIGH });
-    output.addVideoTrack(source, { frameRate: rate });
+    output.addVideoTrack(source);
     await output.start();
     let index = 0,
       start: number | undefined;
@@ -320,6 +374,7 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
         length = sample.duration;
       try {
         aborted(signal);
+        stillPen.clearRect(0, 0, pictureWidth, pictureHeight);
         sample.draw(stillPen, 0, 0, pictureWidth, pictureHeight);
       } finally {
         sample.close();
@@ -336,6 +391,8 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
       const composed = new Image();
       composed.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
       const decoded = composed.decode();
+      // Handled at once, as an earlier frame's failure ends the loop before it is awaited.
+      decoded.catch(() => {});
       await pending;
       const done = ++index,
         at = time - start;
@@ -350,7 +407,9 @@ export async function composeVideo(options: ExportOptions): Promise<ExportResult
       pending.catch(() => {});
     }
     await pending;
+    aborted(signal);
     await output.finalize();
+    aborted(signal);
     const buffer = (output.target as InstanceType<typeof mediabunny.BufferTarget>).buffer!;
     return {
       blob: new Blob([buffer], { type: codec === 'avc' ? 'video/mp4' : 'video/webm' }),

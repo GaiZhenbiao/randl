@@ -91,12 +91,13 @@ the panel's settings, the theme, the language or the layout change:
 `time(media)` is called on every frame a video presents while it plays (its
 `requestVideoFrameCallback` media time), and after seeks, pauses and playback rate changes.
 `time` is in seconds of media time; the extension maps it to its own frames, usually
-`floor(time * fps)`. A video item that is not playing has time 0. Keep `time` cheap: it runs on
+`floor(time * fps)`. A video item that is not playing has time 0, except while it is composed
+for download (below). Keep `time` cheap: it runs on
 every frame.
 
 A video item downloaded as shown ([Media](../guides/workspace.md#media)) is composed by a site of
 its own at the tile's size: its `media` is an image that shows each decoded frame in turn,
-`geometry.devicePixelRatio` is the composition's scale, larger than the display's, and `time`
+`geometry.devicePixelRatio` is the composition's scale, which usually exceeds the display's, and `time`
 reports each frame's middle while it is paused. After each `time` call the host copies the
 layer and slots as they are then: canvases, images, HTML and inline SVG with their computed
 styles. Draw every frame within `time`, and size canvases from `geometry.devicePixelRatio`
@@ -198,6 +199,9 @@ export function create({ element, extensions }) {
   // site.status: a warning icon listing why extensions do not show, when asked for with status: true
   // site.setPicture(width, height, fit): the content's picture size and object-fit
   // site.time({time, playing, rate}): a time-based item's media time
+  // site.setPixelRatio(ratio): the ratio extensions draw at instead of the display's; undefined resets it
+  // site.nativeScale(): the item's pixels per CSS pixel of the picture shown
+  // await site.settle(signal): until the extensions have loaded and their layout holds
   // site.destroy()
   return {
     update() {},
