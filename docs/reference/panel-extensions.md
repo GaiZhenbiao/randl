@@ -94,6 +94,15 @@ the panel's settings, the theme, the language or the layout change:
 `floor(time * fps)`. A video item that is not playing has time 0. Keep `time` cheap: it runs on
 every frame.
 
+A video item downloaded as shown ([Media](../guides/workspace.md#media)) is composed by a site of
+its own at the tile's size: its `media` is an image that shows each decoded frame in turn,
+`geometry.devicePixelRatio` is the composition's scale, larger than the display's, and `time`
+reports each frame's middle while it is paused. After each `time` call the host copies the
+layer and slots as they are then: canvases, images, HTML and inline SVG with their computed
+styles. Draw every frame within `time`, and size canvases from `geometry.devicePixelRatio`
+rather than the window's; pseudo-elements, CSS animations and content drawn later are not in
+the copy.
+
 `resize()` is called when the layer's size changes; `update` follows with the new `geometry`, and also follows a change of a slot's size alone.
 `destroy()` releases what the extension made; the host then removes `element` and the slots.
 An exception in any method is caught and named in the item's extension status; the content and

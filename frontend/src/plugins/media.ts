@@ -1,4 +1,4 @@
-import { chevronIcon, playIcon } from './icons';
+import { chevronIcon, downloadIcon, playIcon } from './icons';
 import { Carousel, TileGrid } from './tile-view';
 import {
   attachPlayer,
@@ -109,27 +109,34 @@ export function create({
   /** The box inside a frame that holds the file itself, beside the extensions' slots. */
   const contentOf = (frame: HTMLElement) =>
     frame.querySelector<HTMLElement>(':scope > .media-box') || frame;
+  /** What a site of a tile's file shows: the item and its companion data. */
+  function siteItem(tile: Tile) {
+    const { entry } = tile,
+      item = tile.item!,
+      announced = companionOf(tile);
+    return {
+      item: {
+        run: entry.run,
+        runName: entry.runName,
+        metric: entry.metric,
+        step: entry.step,
+        path: item.path,
+        ...(item.sha256 ? { sha256: item.sha256 } : {}),
+        ...(item.width ? { width: item.width, height: item.height } : {}),
+      },
+      ...(announced
+        ? { companion: { ...announced, url: preview(entry, announced.path, announced.digest) } }
+        : {}),
+    };
+  }
   function attachSite(tile: Tile, frame: HTMLElement, use: SiteUse) {
     if (!extensions || !tile.item) return;
-    const announced = companionOf(tile);
-    if (!announced && !extensions.has(point)) return;
-    const { entry, item } = tile;
+    if (!companionOf(tile) && !extensions.has(point)) return;
     let site: Site | undefined = undefined;
     site = extensions.mount(point, {
         container: frame,
         content: contentOf(frame),
-        item: {
-          run: entry.run,
-          runName: entry.runName,
-          metric: entry.metric,
-          step: entry.step,
-          path: item.path,
-          ...(item.sha256 ? { sha256: item.sha256 } : {}),
-          ...(item.width ? { width: item.width, height: item.height } : {}),
-        },
-        ...(announced
-          ? { companion: { ...announced, url: preview(entry, announced.path, announced.digest) } }
-          : {}),
+        ...siteItem(tile),
         use,
         status: use !== 'peek',
         // A video showing extensions has no browser full-screen button (noFullscreen).
@@ -139,6 +146,7 @@ export function create({
           const video = contentOf(frame).querySelector('video');
           if (video) noFullscreen(video, active);
           frame.classList.toggle('media-extended', active);
+          downloadButton(tile, frame, use, active);
           // Grid tiles decide their items' heights; a Coverflow neighbour may show none.
           if (use === 'tile') markExtended(contentKey(tile), active);
           placeCaption(frame);
@@ -173,6 +181,7 @@ export function create({
           reflow();
         },
       });
+    const { item } = tile;
     if (item.width && item.height) site.setPicture(item.width, item.height, pictureFit(use));
     // A site with nothing to show says so here, as it reports only changes, and an aspect a
     // released site left behind no longer holds.
@@ -183,6 +192,156 @@ export function create({
     sites.set(frame, site);
     siteKeys.set(frame, contentKey(tile));
     syncMedia(frame);
+  }
+  /**
+   * A video that extensions draw on has a button that downloads it as shown: the video with
+   * what they draw over and beside it, composed frame by frame (media-export.ts).
+   */
+  function downloadButton(tile: Tile, frame: HTMLElement, use: SiteUse, active: boolean) {
+    const old = frame.querySelector<HTMLElement>(':scope > .media-download');
+    if (old) {
+      releaseIcon(old);
+      old.remove();
+    }
+    if (!active || use === 'peek' || kind() !== 'video') return;
+    const button = document.createElement('button'),
+      label = ctx!.translate('media.tile.download', { name: name(tile) });
+    button.type = 'button';
+    button.className = 'media-download bx--btn bx--btn--ghost bx--btn--icon-only';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    if (frame.closest('.tile-grid')) button.tabIndex = -1;
+    icons.set(button, downloadIcon(button));
+    button.onclick = (event) => {
+      event.stopPropagation();
+      void exportVideo(tile, frame, use);
+    };
+    frame.append(button);
+  }
+  /** The composition running, which the panel stops when it goes. */
+  let exporting: AbortController | undefined;
+  /**
+   * Composes a tile's video as the frame shows it, in a dialog that shows the composition and
+   * its progress, and downloads it. The dialog lays the item out again at the frame's size with
+   * a site of its own, so the tile's player and its sound are left alone.
+   */
+  async function exportVideo(tile: Tile, from: HTMLElement, use: SiteUse) {
+    if (exporting || !extensions || !tile.item) return;
+    const controller = (exporting = new AbortController()),
+      dialog = document.createElement('dialog'),
+      title = document.createElement('h2'),
+      stage = document.createElement('div'),
+      frame = document.createElement('div'),
+      box = document.createElement('div'),
+      image = document.createElement('img'),
+      bar = document.createElement('progress'),
+      status = document.createElement('p'),
+      cancel = document.createElement('button');
+    dialog.className = 'media-export';
+    title.className = 'media-export-title';
+    title.textContent = ctx!.translate('media.export.title');
+    dialog.setAttribute('aria-label', title.textContent);
+    stage.className = 'media-export-stage';
+    frame.className = 'media-frame media-extended';
+    const width = from.clientWidth,
+      height = from.clientHeight;
+    frame.style.width = width + 'px';
+    frame.style.height = height + 'px';
+    box.className = 'media-box';
+    image.className = 'media-poster';
+    image.alt = '';
+    box.append(image);
+    frame.append(box);
+    stage.append(frame);
+    bar.className = 'media-export-progress';
+    status.className = 'media-export-status';
+    status.setAttribute('role', 'status');
+    status.textContent = ctx!.translate('media.export.preparing');
+    cancel.type = 'button';
+    cancel.className = 'bx--btn bx--btn--secondary';
+    cancel.textContent = ctx!.translate('common.action.cancel');
+    cancel.onclick = () => dialog.close();
+    dialog.append(title, stage, bar, status, cancel);
+    element.append(dialog);
+    // The composition shows whole, scaled down where the dialog is smaller than the frame.
+    const fit = () => {
+      const room = Math.min(1, (window.innerWidth - 96) / width, (window.innerHeight - 240) / height);
+      frame.style.transform = `scale(${Math.max(0.1, room)})`;
+      stage.style.width = width * Math.max(0.1, room) + 'px';
+      stage.style.height = height * Math.max(0.1, room) + 'px';
+    };
+    fit();
+    dialog.addEventListener('close', () => controller.abort());
+    dialog.showModal();
+    const site = extensions.mount(point, {
+      container: frame,
+      content: box,
+      ...siteItem(tile),
+      use,
+      status: false,
+    });
+    if (tile.item.width && tile.item.height)
+      site.setPicture(tile.item.width, tile.item.height, pictureFit(use));
+    site.setMedia(image);
+    try {
+      const { composeVideo } = await import('../media-export');
+      const background = getComputedStyle(element).getPropertyValue('--cds-background').trim();
+      const result = await composeVideo({
+        frame,
+        image,
+        source: source(tile),
+        site,
+        fit: pictureFit(use),
+        background: background || (ctx!.dark ? '#161616' : '#ffffff'),
+        signal: controller.signal,
+        progress: (done, total) => {
+          bar.max = total;
+          bar.value = done;
+          status.textContent = ctx!.translate('media.export.progress', { done, total });
+        },
+      });
+      const link = document.createElement('a'),
+        url = URL.createObjectURL(result.blob);
+      link.href = url;
+      link.download = exportName(tile) + '.' + result.extension;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      dialog.close();
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const message = (error as Error).message;
+        status.textContent = ctx!.translate(
+          message === 'unsupported'
+            ? 'media.export.unsupported'
+            : message === 'undecodable'
+              ? 'media.export.undecodable'
+              : 'media.export.failed',
+          { message },
+        );
+        cancel.textContent = ctx!.translate('common.action.close');
+        bar.hidden = true;
+      }
+    } finally {
+      site.destroy();
+      if (exporting === controller) exporting = undefined;
+      if (!dialog.open) dialog.remove();
+      else dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    }
+  }
+  /** A composed video's file name: its run, metric, step and item. */
+  function exportName(tile: Tile) {
+    const { entry } = tile,
+      parts = [
+        entry.runName || entry.run.split('/').at(-1)!,
+        entry.metric,
+        entry.step === undefined || entry.step === null ? '' : 'step' + entry.step,
+        tile.files > 1 ? String(tile.index + 1) : '',
+      ];
+    return parts
+      .filter(Boolean)
+      .join('_')
+      .replace(/[^\w.-]+/g, '-')
+      .replace(/^[-.]+|[-.]+$/g, '');
   }
   /** Items' aspects as their extensions lay them out, by content and site. */
   const siteAspects = new Map<string, Map<Site, number>>();
@@ -1028,6 +1187,7 @@ export function create({
     resize() {},
     destroy() {
       controller?.abort();
+      exporting?.abort();
       stopWatching?.();
       cancelAnimationFrame(reflowFrame);
       visibility.disconnect();

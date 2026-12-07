@@ -473,6 +473,95 @@ try {
     }
     // Videos with extensions have no browser full-screen button.
     assert.equal(await markedVideo.evaluate((el) => el.controlsList.contains('nofullscreen')), true);
+    // Download as shown: the button composes the video with what the extension draws, in a
+    // dialog that a viewer may cancel, and leaves the tile's player as it was.
+    const markedFrame = marked.locator('.media-frame').first(),
+      download = markedFrame.locator(':scope > .media-download'),
+      exportDialog = page.locator('dialog.media-export');
+    await expect(download).toHaveAttribute('aria-label', /^Download .+ as shown$/);
+    // It shows while the pointer or focus is on the frame.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.activeElement?.blur());
+    await expect(download).toHaveCSS('opacity', '0');
+    await markedFrame.hover();
+    await expect(download).toHaveCSS('opacity', '1');
+    await download.click();
+    await expect(page.getByRole('dialog', { name: 'Composing video' })).toBeVisible();
+    await exportDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(exportDialog).toHaveCount(0);
+    const [frameRect, boxRect, reelSize, playedAt] = await Promise.all([
+      markedFrame.evaluate((node) => node.getBoundingClientRect().toJSON()),
+      markedFrame.locator('.media-box').evaluate((node) => node.getBoundingClientRect().toJSON()),
+      markedVideo.evaluate((el) => [el.videoWidth, el.videoHeight]),
+      markedVideo.evaluate((el) => el.currentTime),
+    ]);
+    await markedFrame.hover();
+    const [composed] = await Promise.all([
+      page.waitForEvent('download', { timeout: 120000 }),
+      download.click(),
+    ]);
+    assert.match(composed.suggestedFilename(), /^[\w.-]+_reels_step8\.mp4$/);
+    await expect(exportDialog).toHaveCount(0);
+    assert.equal(await markedVideo.evaluate((el) => el.currentTime), playedAt);
+    const bytes = await readFile(await composed.path());
+    // Every frame of the file at its own time, at least 720 pixels tall and of even size.
+    const { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } = await import('mediabunny');
+    const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS }),
+      track = await input.getPrimaryVideoTrack();
+    let packets = 0;
+    for await (const _ of new EncodedPacketSink(track).packets(undefined, undefined, { metadataOnly: true }))
+      packets++;
+    assert.equal(packets, 80);
+    assert.equal(track.codec, 'avc');
+    assert.ok(Math.abs((await track.computeDuration()) - 8) < 0.05);
+    const [outWidth, outHeight] = [track.displayWidth, track.displayHeight];
+    assert.ok(outHeight >= 720 && outWidth % 2 === 0 && outHeight % 2 === 0, `${outWidth}x${outHeight}`);
+    input.dispose();
+    // The extension's marker moves along the top of the picture with the frame, in its colour.
+    // The composition's scale is a whole number of quarters.
+    const scale = Math.round((4 * outWidth) / frameRect.width) / 4,
+      fit = Math.min(boxRect.width / reelSize[0], boxRect.height / reelSize[1]),
+      picture = {
+        left: boxRect.left - frameRect.left + (boxRect.width - reelSize[0] * fit) / 2,
+        top: boxRect.top - frameRect.top + (boxRect.height - reelSize[1] * fit) / 2,
+        width: reelSize[0] * fit,
+      };
+    // Decoded in a blank page: the dashboard's policy admits no blob: media.
+    const blank = await browser.newPage();
+    const marks = await blank.evaluate(
+      async ({ data, frames, picture, scale }) => {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'video/mp4' }));
+        await new Promise((resolve) => video.addEventListener('loadeddata', resolve, { once: true }));
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const pen = canvas.getContext('2d', { willReadFrequently: true });
+        const found = [];
+        for (const frame of frames) {
+          video.currentTime = (frame + 0.5) / 10;
+          await new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
+          pen.drawImage(video, 0, 0);
+          // The marker's colour (#ff4fe0) around where the frame puts it, and at the far end.
+          const marked = (x) => {
+            const pixels = pen.getImageData(Math.round(x * scale) - 4, Math.round((picture.top + 10) * scale) - 4, 9, 9).data;
+            for (let i = 0; i < pixels.length; i += 4)
+              if (pixels[i] > 200 && pixels[i + 1] < 140 && pixels[i + 2] > 170) return true;
+            return false;
+          };
+          found.push([
+            marked(picture.left + (picture.width * (frame + 0.5)) / 80),
+            marked(picture.left + (picture.width * (frame < 40 ? 79.5 : 0.5)) / 80),
+          ]);
+        }
+        URL.revokeObjectURL(video.src);
+        return found;
+      },
+      { data: bytes.toString('base64'), frames: [0, 37, 79], picture, scale },
+    );
+    await blank.close();
+    assert.deepEqual(marks, [[true, false], [true, false], [true, false]]);
     // Coverflow: the current item has the extension, with its slot moved to the right.
     await open(
       await createView(
