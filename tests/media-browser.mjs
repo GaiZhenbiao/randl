@@ -669,31 +669,56 @@ try {
     auto.locator('video').evaluateAll((all) => all.filter((el) => !el.paused && el.muted).length);
   await expect.poll(playing).toBe(6);
   assert.ok((await auto.locator('video').count()) <= 6, 'at most six videos per panel');
-  await expect(auto.locator('.media-unmute')).toHaveCount(6);
+  // The browser's own controls carry the sound toggle; the panel adds none.
+  await expect(auto.locator('.media-unmute')).toHaveCount(0);
   assert.ok(
     await auto
       .locator('video')
       .first()
       .evaluate((el) => el.loop),
   );
-  // Unmuting gives a video sound; the others keep playing muted.
-  await auto.locator('.media-unmute').first().click();
-  await expect(auto.locator('.media-unmute')).toHaveCount(5);
-  await expect
-    .poll(() => auto.locator('video').evaluateAll((all) => all.filter((el) => !el.muted).length))
-    .toBe(1);
+  // Counts the panel's videos that play (or not, when null) and are muted (or not, when null).
+  const count = (playing, muted) =>
+    auto
+      .locator('video')
+      .evaluateAll(
+        (all, [p, m]) =>
+          all.filter((el) => (p === null || !el.paused === p) && (m === null || el.muted === m))
+            .length,
+        [playing, muted],
+      );
+  // Turning a video's sound on, as its control does, gives it sound; the others keep playing muted.
+  await auto
+    .locator('video')
+    .first()
+    .evaluate((el) => {
+      el.dataset.mark = 'chosen';
+      el.muted = false;
+    });
+  await expect.poll(() => count(null, false)).toBe(1);
   await expect.poll(playing).toBe(5);
+  // Off screen, nothing plays: autoplay is released and the video the viewer took over is held.
+  const chosen = auto.locator('video[data-mark="chosen"]'),
+    chosenState = () => chosen.evaluate((el) => ({ paused: el.paused, muted: el.muted }));
   await panel('filler-video').scrollIntoViewIfNeeded();
-  await expect
-    .poll(() =>
-      auto.locator('video:not([muted])').evaluateAll((all) => all.filter((el) => el.muted).length),
-    )
-    .toBe(0);
-  await expect
-    .poll(() => auto.locator('video').evaluateAll((all) => all.filter((el) => !el.paused).length))
-    .toBe(0);
+  await expect.poll(() => count(true, null)).toBe(0);
+  assert.deepEqual(await chosenState(), { paused: true, muted: false }, 'the chosen video is held');
+  // Back on screen, the held video resumes and autoplay keeps the sound the viewer chose.
   await auto.scrollIntoViewIfNeeded();
-  await expect.poll(playing).toBeGreaterThanOrEqual(5);
+  await expect.poll(chosenState).toEqual({ paused: false, muted: false });
+  await expect.poll(() => count(true, false)).toBeGreaterThanOrEqual(5);
+  assert.equal(await count(true, true), 0, 'no autoplay comes back muted');
+  // Muting one is the new choice: videos autoplay starts from then on are muted.
+  await auto
+    .locator('video:not([data-mark])')
+    .first()
+    .evaluate((el) => (el.muted = true));
+  await panel('filler-video').scrollIntoViewIfNeeded();
+  await expect.poll(() => count(true, null)).toBe(0);
+  await auto.scrollIntoViewIfNeeded();
+  await expect.poll(playing).toBeGreaterThanOrEqual(4);
+  await expect.poll(chosenState).toEqual({ paused: false, muted: false });
+  assert.equal(await count(true, false), 1, 'only the chosen video keeps sound');
   // Reduced motion turns autoplay off.
   const calm = await browser.newPage({
     viewport: { width: 1440, height: 900 },
@@ -704,7 +729,9 @@ try {
   await calm.waitForTimeout(1000);
   assert.equal(await calm.locator('[data-panel-id="auto"] video').count(), 0);
   await calm.close();
-  checks.push('autoplay: muted on screen, six per panel, unmute, stops off screen, reduced motion');
+  checks.push(
+    'autoplay: muted on screen, six per panel, keeps the chosen sound, held off screen, reduced motion',
+  );
 
   // Media options show in the Display tab in every layout and at every settings level, on by
   // default, and toggling them saves the layer that was edited.

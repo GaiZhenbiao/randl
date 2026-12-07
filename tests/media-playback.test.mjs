@@ -11,15 +11,24 @@ globalThis.document = {
   hidden: false,
   addEventListener: (type, listener) => (listeners[type] = listener),
 };
-const { attachPlayer, detachPlayers, pausePlayers, playbackLimits } = await import(
-  'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
-);
+const {
+  attachPlayer,
+  autoplaying,
+  detachPlayers,
+  heldBack,
+  hold,
+  holdPlayers,
+  pausePlayers,
+  playbackLimits,
+  takeOver,
+} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 // A media element stand-in: play events, pause, and its source.
 function element(tagName) {
   const handlers = new Set();
   return {
     tagName,
     paused: true,
+    muted: false,
     src: 'file',
     play() {
       this.paused = false;
@@ -77,22 +86,25 @@ test('videos play together, audio one at a time, and the least recently used pau
   assert.ok([...videos, ...more, ...audio].every((item) => item.src === ''));
 });
 
-test('muted autoplay yields to the newest; videos started by hand play on past the limits', () => {
+test('autoplay yields to the newest, with or without sound, until the viewer takes it over', () => {
   globalThis.document.hidden = false;
   const panel = {},
     released = [];
+  // Autoplay may carry sound the viewer chose earlier; it yields all the same.
   const autoplay = Array.from({ length: playbackLimits.videoPerPanel + 1 }, (_, i) => {
-    const video = Object.assign(element('VIDEO'), { muted: true });
+    const video = Object.assign(element('VIDEO'), { muted: i % 2 === 0 });
     attachPlayer(panel, video, () => released.push(i), true);
     video.play();
     return video;
   });
-  // Six play muted at once; the seventh replaced the oldest although it was playing.
+  // Six play at once; the seventh replaced the oldest although it was playing.
   assert.deepEqual(released, [0]);
   assert.equal(autoplay.slice(1).filter((video) => !video.paused).length, 6);
-  // Unmuting an autoplaying video keeps it: it is no longer released while it plays.
-  autoplay[6].muted = false;
-  // Videos the viewer starts take the places of muted autoplay, then exceed the limits rather
+  assert.equal(autoplaying(autoplay[6]), true);
+  // The viewer using a video's sound control takes it over: kept while it plays.
+  takeOver(autoplay[6]);
+  assert.equal(autoplaying(autoplay[6]), false);
+  // Videos the viewer starts take the places of autoplay, then exceed the limits rather
   // than stop one another.
   const manual = Array.from({ length: playbackLimits.video + 1 }, () => element('VIDEO'));
   for (const video of manual) {
@@ -104,4 +116,50 @@ test('muted autoplay yields to the newest; videos started by hand play on past t
   assert.deepEqual(released, [0, 1, 2, 3, 4, 5]);
   assert.equal(autoplay[6].paused, false);
   detachPlayers(panel);
+});
+
+test('media the panel or a hidden page pauses is held for resuming; the viewer pausing is not', () => {
+  globalThis.document.hidden = false;
+  const panel = {},
+    other = {},
+    third = {},
+    released = [],
+    [watched, stopped, idle] = [element('VIDEO'), element('VIDEO'), element('VIDEO')];
+  for (const video of [watched, stopped, idle])
+    attachPlayer(panel, video, () => released.push(video));
+  watched.play();
+  stopped.play();
+  stopped.pause();
+  // A hidden page holds what plays; what the viewer paused or never started is not held.
+  globalThis.document.hidden = true;
+  listeners.visibilitychange();
+  assert.deepEqual(
+    [watched.paused, heldBack(watched), heldBack(stopped), heldBack(idle)],
+    [true, true, false, false],
+  );
+  // Playing again ends the hold; a panel leaving the viewport holds only media that plays,
+  // and pausing for good does not hold.
+  globalThis.document.hidden = false;
+  watched.play();
+  assert.equal(heldBack(watched), false);
+  holdPlayers(panel);
+  assert.equal(heldBack(watched), true);
+  hold(stopped);
+  assert.equal(heldBack(stopped), false);
+  watched.play();
+  pausePlayers(panel);
+  assert.deepEqual([watched.paused, heldBack(watched)], [true, false]);
+  // Held media is kept past the limits; paused media that is not held gives way.
+  watched.play();
+  holdPlayers(panel);
+  // Two other panels autoplay six each, past the twelve kept across panels.
+  for (let i = 0; i < 2 * playbackLimits.videoPerPanel; i++) {
+    const video = element('VIDEO');
+    attachPlayer(i % 2 ? other : third, video, () => {}, true);
+    video.play();
+  }
+  assert.ok(!released.includes(watched) && released.includes(stopped) && released.includes(idle));
+  detachPlayers(panel);
+  detachPlayers(other);
+  detachPlayers(third);
 });

@@ -5921,12 +5921,6 @@ aside {
 .media-frame audio {
   width: 100%;
 }
-/* An autoplaying video keeps an unmute button in its corner until it has sound. */
-.media-unmute {
-  position: absolute;
-  top: var(--cds-spacing-03, 0.5rem);
-  right: var(--cds-spacing-03, 0.5rem);
-}
 /* The file itself sits in a box that panel extensions may move aside for their slots. */
 .media-box {
   position: relative;
