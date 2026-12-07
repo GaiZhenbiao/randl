@@ -1,6 +1,16 @@
-import { chevronIcon, mutedIcon, playIcon } from './icons';
+import { chevronIcon, playIcon } from './icons';
 import { Carousel, TileGrid } from './tile-view';
-import { attachPlayer, detach, detachPlayers, pausePlayers } from '../media-playback';
+import {
+  attachPlayer,
+  autoplaying,
+  detach,
+  detachPlayers,
+  heldBack,
+  hold,
+  holdPlayers,
+  pausePlayers,
+  takeOver,
+} from '../media-playback';
 import { axisPosition } from '../media-axis';
 import { cachedPoster, loadPoster } from '../media-poster';
 import { color } from '../run-colors';
@@ -273,14 +283,16 @@ export function create({
     const shown = document.fullscreenElement;
     return !!shown && element.contains(shown);
   };
-  // Media pauses when the whole panel leaves the viewport, except a full-screen video.
+  // Media is held when the whole panel leaves the viewport, except a full-screen video.
   const visibility = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting && !fullscreen()) pausePlayers(owner);
+    if (!entry.isIntersecting && !fullscreen()) holdPlayers(owner);
   });
   visibility.observe(element);
-  // A video plays while any part of its tile is on screen. When the tile has left entirely,
-  // a muted video is released and one with sound pauses. Autoplay starts a video muted while
-  // its tile is on screen; the playback limits keep the newest. Reduced motion turns it off.
+  // A video plays while any part of its tile is on screen. When the tile has left entirely, an
+  // autoplaying video is released and one the viewer started or took over is held, to resume
+  // when the tile returns. Autoplay starts a video while its tile is on screen, with the sound
+  // the viewer last chose in the panel's videos, muted until they turn it on; the playback
+  // limits keep the newest. Reduced motion turns it off.
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)'),
     autoplay = () => kind() === 'video' && ctx!.options.autoplay === true && !reducedMotion.matches,
     framed = new WeakMap<HTMLElement, Tile>(),
@@ -295,19 +307,37 @@ export function create({
         onScreen.delete(frame);
         const media = frame.querySelector('video');
         if (!media || media === document.fullscreenElement) continue;
-        if (media.muted) detach(media);
-        else media.pause();
+        if (autoplaying(media)) detach(media);
+        else hold(media);
       }
     }
   });
   function autostart(frame: HTMLElement) {
-    const tile = framed.get(frame);
-    if (!tile || !autoplay() || document.hidden) return;
-    const media = frame.querySelector('video');
-    if (!media) startPlayer(tile, frame, true);
-    else if (media.paused && media.muted && !media.ended) void media.play().catch(() => {});
+    const tile = framed.get(frame),
+      media = frame.querySelector('video');
+    if (!tile || document.hidden) return;
+    // Held autoplay resumes only while autoplay is still on.
+    if (media) {
+      if (heldBack(media) && (autoplay() || !autoplaying(media)))
+        void media.play().catch(() => {});
+    } else if (autoplay()) startPlayer(tile, frame, true);
   }
-  // The workspace pauses media while the page is hidden; autoplay resumes on return.
+  // Whether the viewer wants sound: the last mute or unmute in any of the panel's players,
+  // through the browser's own control or the M key. The panel's own assignments are not
+  // choices; a choice makes an autoplaying player the viewer's.
+  let sound = false;
+  const assigned = new WeakMap<HTMLMediaElement, boolean>();
+  function mute(media: HTMLMediaElement, muted: boolean) {
+    assigned.set(media, muted);
+    media.muted = muted;
+  }
+  function choose(this: HTMLMediaElement) {
+    if (this.muted === assigned.get(this)) return;
+    assigned.set(this, this.muted);
+    sound = !this.muted;
+    takeOver(this);
+  }
+  // The workspace holds media while the page is hidden; the panel resumes it on return.
   const resume = () => {
     for (const frame of onScreen) autostart(frame);
   };
@@ -462,7 +492,8 @@ export function create({
     if (site?.active && media instanceof HTMLVideoElement) noFullscreen(media, true);
     media.controls = true;
     media.preload = 'metadata';
-    media.muted = auto;
+    mute(media, auto && !sound);
+    media.addEventListener('volumechange', choose);
     if (media instanceof HTMLVideoElement) {
       media.playsInline = true;
       media.loop = ctx!.options.loop === true;
@@ -490,7 +521,6 @@ export function create({
         site.setPicture(media.videoWidth, media.videoHeight),
       );
     }
-    if (auto) box.append(unmuteButton(tile, media, tabbable));
     attachPlayer(
       owner,
       media,
@@ -501,27 +531,12 @@ export function create({
       },
       auto,
     );
-    void media.play().catch(() => {});
-  }
-  function unmuteButton(tile: Tile, media: HTMLMediaElement, tabbable: boolean) {
-    const button = document.createElement('button'),
-      label = ctx!.translate('media.tile.unmute', { name: name(tile) });
-    button.type = 'button';
-    button.className = 'media-unmute bx--btn bx--btn--secondary bx--btn--sm bx--btn--icon-only';
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    if (!tabbable) button.tabIndex = -1;
-    icons.set(button, mutedIcon(button));
-    button.onclick = () => {
-      media.muted = false;
-      if (media.paused) void media.play().catch(() => {});
-    };
-    media.addEventListener('volumechange', () => {
-      if (media.muted || !button.isConnected) return;
-      releaseIcon(button);
-      button.remove();
+    // A browser that refuses autoplay with sound plays the video muted; the choice stands.
+    void media.play().catch((error: unknown) => {
+      if (!auto || media.muted || (error as DOMException).name !== 'NotAllowedError') return;
+      mute(media, true);
+      void media.play().catch(() => {});
     });
-    return button;
   }
   function releaseIcon(button: Element) {
     icons.get(button as HTMLElement)?.();
@@ -692,8 +707,7 @@ export function create({
       onScreen.delete(frame);
     }
     for (const media of element.querySelectorAll<HTMLMediaElement>('audio,video')) detach(media);
-    for (const icon of element.querySelectorAll('.media-play,.media-icon,.media-unmute'))
-      releaseIcon(icon);
+    for (const icon of element.querySelectorAll('.media-play,.media-icon')) releaseIcon(icon);
     for (const image of element.querySelectorAll('img')) image.removeAttribute('src');
   }
   // Coverflow's items. When a run logged several files at the step, the items are one run's
