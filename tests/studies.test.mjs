@@ -1063,6 +1063,48 @@ test('claims supersede each other, record the recipe and filter by validity, are
   assert.equal(audited.filter((tool) => tool === 'claim_supersede').length, 1);
 });
 
+test('studies and claims list by last change or creation, newest or oldest first', async (t) => {
+  const { call } = await fixture(t);
+  await call('project_areas_update', { id: 'e/p', areas: ['Model', 'Data'] });
+  // Created in the order a, b, c; then a is edited, so it changed last. Saves within one
+  // millisecond would tie, so each waits a little.
+  const save = async (name, payload) => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return call(name, { project: 'e/p', ...payload });
+  };
+  await save('study_save', { id: 'a', title: 'A', status: 'backlog', priority: 'low' });
+  await save('study_save', { id: 'b', title: 'B', status: 'active' });
+  await save('study_save', { id: 'c', title: 'C', status: 'backlog', priority: 'high' });
+  await save('study_save', { id: 'a', title: 'A again' });
+  const studies = async (filter) =>
+    (await call('studies_list', { project: 'e/p', ...filter })).studies.map((study) => study.id);
+  assert.deepEqual(await studies({}), ['b', 'c', 'a']);
+  assert.deepEqual(await studies({ sort: 'updated' }), ['a', 'c', 'b']);
+  assert.deepEqual(await studies({ sort: 'updated', order: 'asc' }), ['b', 'c', 'a']);
+  assert.deepEqual(await studies({ sort: 'created' }), ['c', 'b', 'a']);
+  assert.deepEqual(await studies({ sort: 'created', order: 'asc' }), ['a', 'b', 'c']);
+  assert.deepEqual(await studies({ sort: 'created', status: 'backlog' }), ['c', 'a']);
+  // order alone keeps the list's own order.
+  assert.deepEqual(await studies({ order: 'asc' }), ['b', 'c', 'a']);
+  await call('studies_list', { project: 'e/p', sort: 'title' }, 400);
+
+  for (const [id, area] of [
+    ['x', 'Model'],
+    ['y', 'Data'],
+    ['z', 'Model'],
+  ])
+    await save('claim_save', { id, title: id, body: id, area });
+  await save('claim_save', { id: 'x', body: 'x again' });
+  const claims = async (filter) =>
+    (await call('knowledge_list', { project: 'e/p', ...filter })).claims.map((claim) => claim.id);
+  assert.deepEqual(await claims({}), ['y', 'z', 'x']);
+  assert.deepEqual(await claims({ sort: 'updated' }), ['x', 'z', 'y']);
+  assert.deepEqual(await claims({ sort: 'created' }), ['z', 'y', 'x']);
+  assert.deepEqual(await claims({ sort: 'created', order: 'asc' }), ['x', 'y', 'z']);
+  assert.deepEqual(await claims({ sort: 'updated', area: 'Model' }), ['x', 'z']);
+  await call('knowledge_list', { project: 'e/p', sort: 'created', order: 'up' }, 400);
+});
+
 test('randl areas, studies and knowledge from the command line', async (t) => {
   const { server } = await fixture(t);
   const url = await listen(server);
@@ -1174,6 +1216,18 @@ test('randl areas, studies and knowledge from the command line', async (t) => {
       (claim) => claim.id,
     ),
     ['c1'],
+  );
+  assert.deepEqual(
+    (
+      await cli('knowledge', 'list', '--project', 'e/p', '--sort', 'created', '--order', 'asc')
+    ).claims.map((claim) => claim.id),
+    ['c1', 'c2'],
+  );
+  assert.deepEqual(
+    (await cli('studies', 'list', '--project', 'e/p', '--sort', 'updated')).studies.map(
+      (study) => study.id,
+    ),
+    ['s1'],
   );
   await cli('studies', 'delete', '--project', 'e/p', '--id', 's1');
   assert.deepEqual((await cli('studies', 'list', '--project', 'e/p')).studies, []);

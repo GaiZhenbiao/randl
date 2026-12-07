@@ -39,13 +39,15 @@
   import ContextPopover from './ContextPopover.svelte';
   import SidebarResize from './SidebarResize.svelte';
   import Choice from './Choice.svelte';
+  import ListSortControl from './ListSortControl.svelte';
+  import { readSort, syncSortParam, timeComparator } from './list-sort';
   import RunName from './RunName.svelte';
   import RunStateTag from './RunStateTag.svelte';
   import PanelCard from './Panel.svelte';
   import { loadWidth } from './sidebar-width';
   import { runColors } from './run-name';
   import { api, ApiError, apiMessage, tool } from './api';
-  import { t, number, date, type Message, type MessageKey } from './i18n';
+  import { t, number, date, dateMinute, type Message, type MessageKey } from './i18n';
   import { filterChoice, interceptLink, resultCount, runChoices, runURL, slug } from './ui';
   import {
     formatMetric,
@@ -144,6 +146,8 @@
     // null: every area; '': studies without one.
     area = $state<string | null>(null),
     search = $state(''),
+    // `?sort=` orders the list by when each study was last modified or created.
+    sort = $state(readSort(params.get('sort'))),
     open = $state(params.get('study') || '');
   let layout = $state<HTMLElement>(),
     listWidth = $state(loadWidth('studies-list'));
@@ -236,6 +240,7 @@
     else url.searchParams.delete('status');
     history.replaceState(history.state, '', url);
   });
+  $effect(() => syncSortParam(sort));
 
   const counts = $derived(
     Object.fromEntries(
@@ -254,8 +259,9 @@
     })),
   );
   const shown = $derived.by(() => {
-    const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return indexed
+    const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean),
+      compare = timeComparator(sort);
+    const result = indexed
       .filter(
         ({ study, text }) =>
           study.status === tab &&
@@ -263,6 +269,7 @@
           words.every((word) => text.includes(word)),
       )
       .map(({ study }) => study);
+    return compare ? result.sort(compare) : result;
   });
   const inTab = $derived(counts[tab] ?? 0);
 
@@ -812,11 +819,17 @@
       style:--studies-list-width={listWidth ? listWidth + 'px' : undefined}
     >
       <section class="studies-list" aria-label={$t('studies.list')}>
-        <p class="studies-list-bar lineage-muted">
-          {narrow ? $t(statusLabels[tab]) + ' · ' : ''}{shown.length === inTab
-            ? $t('studies.count', { count: inTab })
-            : $t('studies.countFiltered', { shown: shown.length, total: inTab })}
-        </p>
+        <div class="studies-list-bar lineage-muted">
+          <span
+            >{narrow ? $t(statusLabels[tab]) + ' · ' : ''}{shown.length === inTab
+              ? $t('studies.count', { count: inTab })
+              : $t('studies.countFiltered', { shown: shown.length, total: inTab })}</span
+          ><ListSortControl
+            bind:sort
+            title={$t('studies.sort.title')}
+            defaultLabel={$t('studies.sort.default')}
+          />
+        </div>
         {#if !studies.length}<p class="studies-empty">{$t('studies.empty')}</p>
         {:else if !inTab}<p class="studies-empty">
             {$t('studies.emptyTab', { status: $t(statusLabels[tab]) })}
@@ -849,6 +862,14 @@
                       >{$t('studies.row.baseline', { name: study.baseline_name })}</span
                     >{/if}<span>{$t('studies.row.arms', { count: study.activity.arms })}</span>
                   {#if study.area}<span class="studies-row-area">{study.area}</span>{/if}
+                  {#if sort.field !== 'default'}<span class="studies-row-time"
+                      >{$t(
+                        sort.field === 'updated'
+                          ? 'common.listSort.updatedAt'
+                          : 'common.listSort.createdAt',
+                        { date: $dateMinute(study[sort.field]) },
+                      )}</span
+                    >{/if}
                 </span>
               </div>{/each}
           </div>{/if}
@@ -1712,8 +1733,9 @@
     display: flex;
     flex: none;
     align-items: center;
+    gap: 8px;
     min-height: 40px;
-    padding: 0 16px;
+    padding: 0 8px 0 16px;
     border-bottom: 1px solid var(--cds-ui-03);
   }
   .studies-scroll {

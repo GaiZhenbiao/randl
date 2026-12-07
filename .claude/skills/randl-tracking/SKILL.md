@@ -147,7 +147,8 @@ randl knowledge list --project team/navigation --validity current
 - **Read-only claim fields:** `supersedes`, `legacy_topic` (a topic imported from an earlier
   ledger) and `created_by`. A new claim records the current best recipe in `recipe_run`.
 - **Lists:** `randl knowledge list` returns every validity unless `--validity` narrows it;
-  `--run RUN` on either list finds the studies or claims of one run.
+  `--run RUN` on either list finds the studies or claims of one run, and `--sort updated` or
+  `--sort created` (newest first, `--order asc` for oldest) shows what changed or appeared lately.
 
 ## 5. Evidence and corrections
 

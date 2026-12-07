@@ -29,14 +29,16 @@
   import Choice from './Choice.svelte';
   import ContextPopover from './ContextPopover.svelte';
   import LedgerSource from './LedgerSource.svelte';
+  import ListSortControl from './ListSortControl.svelte';
   import PageRail from './PageRail.svelte';
   import PanelCard from './Panel.svelte';
   import RunName from './RunName.svelte';
   import SidebarResize from './SidebarResize.svelte';
   import StudyChip from './StudyChip.svelte';
   import { ApiError, api, apiMessage, tool } from './api';
-  import { date, number, t, type Message, type MessageKey } from './i18n';
+  import { date, dateMinute, number, t, type Message, type MessageKey } from './i18n';
   import type { Claim, ClaimStatus, ClaimValidity, StudySummary } from './lineage-graph';
+  import { readSort, syncSortParam, timeComparator } from './list-sort';
   import { runColors } from './run-name';
   import { loadWidth } from './sidebar-width';
   import type { Plugin, Run } from './types';
@@ -92,6 +94,8 @@
     // null: every area; '': claims with no area.
     area = $state<string | null>(null),
     type = $state<TypeFilter>('all'),
+    // `?sort=` lists the claims by when each was last modified or created, without area groups.
+    sort = $state(readSort(new URL(location.href).searchParams.get('sort'))),
     // The claim in the reading pane, kept in the URL so links (a run's claims) open it.
     open = $state(new URL(location.href).searchParams.get('claim') || ''),
     checked = $state<Set<string>>(new Set());
@@ -181,6 +185,7 @@
     else url.searchParams.delete('claim');
     window.history.replaceState(window.history.state, '', url);
   });
+  $effect(() => syncSortParam(sort));
 
   /** Opens a claim and makes its row visible: filters that hide it widen, its group opens. */
   async function reveal(id: string) {
@@ -193,7 +198,7 @@
       type = 'all';
       if (validity !== 'all' && validity !== claim.validity) validity = 'all';
     }
-    if (collapsed.has(claim.area)) toggleGroup(claim.area);
+    if (sort.field === 'default' && collapsed.has(claim.area)) toggleGroup(claim.area);
     await tick();
     rowOf(id)?.scrollIntoView({ block: 'center' });
   }
@@ -240,10 +245,11 @@
     (claims ?? [])
       .filter((claim) => matches(claim, filters))
       .sort(
-        (a, b) =>
-          (areaRank.get(a.area) ?? 0) - (areaRank.get(b.area) ?? 0) ||
-          (a.status === b.status ? 0 : a.status === 'established' ? -1 : 1) ||
-          b.created - a.created,
+        timeComparator(sort) ??
+          ((a, b) =>
+            (areaRank.get(a.area) ?? 0) - (areaRank.get(b.area) ?? 0) ||
+            (a.status === b.status ? 0 : a.status === 'established' ? -1 : 1) ||
+            b.created - a.created),
       ),
   );
   // Each filter's choices count the claims the other filters leave.
@@ -259,8 +265,10 @@
   let typeCounts = $derived(countBy((claim) => claim.status, { type: 'all' }));
   const sum = (counts: Map<string, number>) => [...counts.values()].reduce((a, b) => a + b, 0);
 
+  // Area groups in the page's own order; one list without a heading (area null) by time.
   let groups = $derived.by(() => {
-    const result: { area: string; claims: Claim[] }[] = [];
+    const result: { area: string | null; claims: Claim[] }[] = [];
+    if (sort.field !== 'default') return shown.length ? [{ area: null, claims: shown }] : result;
     for (const claim of shown) {
       const last = result.at(-1);
       if (last && last.area === claim.area) last.claims.push(claim);
@@ -270,7 +278,9 @@
   });
   // The rows in open groups, in order: what the keyboard and Select all walk.
   let rows = $derived(
-    groups.filter((group) => !collapsed.has(group.area)).flatMap((group) => group.claims),
+    groups
+      .filter((group) => group.area === null || !collapsed.has(group.area))
+      .flatMap((group) => group.claims),
   );
   // The row Tab reaches: the open claim when it is listed, else the first row.
   let tabStop = $derived(rows.some((claim) => claim.id === open) ? open : rows[0]?.id);
@@ -1017,7 +1027,11 @@
                     shown: $number(shown.length),
                     total: $number(claims.length),
                   })}</span
-            >{/if}
+            ><ListSortControl
+              bind:sort
+              title={$t('knowledge.sort.title')}
+              defaultLabel={$t('knowledge.sort.default')}
+            />{/if}
         </div>
         {#if !shown.length}<p class="empty-table">{$t('knowledge.noMatches')}</p>
         {:else}<div class="knowledge-scroll">
@@ -1033,23 +1047,24 @@
                   <th scope="col">{$t('knowledge.column.claim')}</th>
                 </tr>
               </thead>
-              {#each groups as group (group.area)}{@const closed = collapsed.has(group.area)}
+              {#each groups as group (group.area)}{@const groupArea = group.area}{@const closed =
+                  groupArea !== null && collapsed.has(groupArea)}
                 <tbody>
-                  <tr class="knowledge-group-row">
-                    <th colspan="3" scope="rowgroup">
-                      <button
-                        type="button"
-                        class="knowledge-group-toggle"
-                        aria-expanded={!closed}
-                        onclick={() => toggleGroup(group.area)}
-                        >{#if closed}<ChevronRight size={16} />{:else}<ChevronDown
-                            size={16}
-                          />{/if}<span class="knowledge-group-name">{areaLabel(group.area)}</span
-                        ><span class="knowledge-group-count">{$number(group.claims.length)}</span
-                        ></button
-                      >
-                    </th>
-                  </tr>
+                  {#if groupArea !== null}<tr class="knowledge-group-row">
+                      <th colspan="3" scope="rowgroup">
+                        <button
+                          type="button"
+                          class="knowledge-group-toggle"
+                          aria-expanded={!closed}
+                          onclick={() => toggleGroup(groupArea)}
+                          >{#if closed}<ChevronRight size={16} />{:else}<ChevronDown
+                              size={16}
+                            />{/if}<span class="knowledge-group-name">{areaLabel(groupArea)}</span
+                          ><span class="knowledge-group-count">{$number(group.claims.length)}</span
+                          ></button
+                        >
+                      </th>
+                    </tr>{/if}
                   {#if !closed}{#each group.claims as claim (claim.id)}{@const recipe =
                         claim.recipe_run ? runById.get(claim.recipe_run) : undefined}<tr
                         data-claim={claim.id}
@@ -1096,6 +1111,15 @@
                                     claim.recipe_run.split('/').at(-1) ??
                                     '',
                                 })}</span
+                              >{/if}{#if sort.field !== 'default'}<span
+                                >{areaLabel(claim.area)}</span
+                              ><span class="knowledge-row-time"
+                                >{$t(
+                                  sort.field === 'updated'
+                                    ? 'common.listSort.updatedAt'
+                                    : 'common.listSort.createdAt',
+                                  { date: $dateMinute(claim[sort.field]) },
+                                )}</span
                               >{/if}</span
                           >
                         </td>
@@ -1402,7 +1426,7 @@
     align-items: center;
     gap: 4px 12px;
     min-height: 40px;
-    padding: 0 16px;
+    padding: 0 8px 0 16px;
     border-bottom: 1px solid var(--cds-ui-03);
     font-size: 14px;
   }
