@@ -426,6 +426,8 @@ export class Site {
   private releaseIcon = () => {};
   private destroyed = false;
   private laidOut = false;
+  /** The pixel ratio extensions draw at, where it is not the display's. */
+  private ratio: number | undefined;
   constructor(
     private host: ExtensionHost,
     readonly point: string,
@@ -517,6 +519,53 @@ export class Site {
         else target.style.removeProperty('image-rendering');
       this.renderings.clear();
     }
+  }
+  /**
+   * Has extensions draw at a pixel ratio of their own, as for composing the item at a larger
+   * size than the display's; undefined follows the display again.
+   */
+  setPixelRatio(ratio: number | undefined) {
+    if (ratio === this.ratio) return;
+    this.ratio = ratio;
+    for (const mounted of this.mounted.values()) void this.send(mounted);
+  }
+  /**
+   * Resolves once every extension here has loaded, had the current context and settled into
+   * its layout: the layout stays the same over two frames. Rejects when `signal` aborts.
+   */
+  async settle(signal?: AbortSignal) {
+    const shape = () =>
+      JSON.stringify([
+        this.geometry(),
+        [...this.mounted.values()].map((mounted) => [
+          mounted.request,
+          Object.values(mounted.slots).map((slot) => [slot.clientWidth, slot.clientHeight]),
+        ]),
+      ]);
+    for (let round = 0; round < 20 && !this.destroyed; round++) {
+      const before = shape();
+      await Promise.all([...this.mounted.values()].map((mounted) => this.send(mounted)));
+      // Frames, or a short wait in a hidden tab, where no frames come.
+      for (let wait = 0; wait < 2; wait++)
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) return reject(signal.reason);
+          const done = () => {
+            signal?.removeEventListener('abort', done);
+            resolve();
+          };
+          signal?.addEventListener('abort', done, { once: true });
+          if (document.hidden) setTimeout(done, 50);
+          else requestAnimationFrame(done);
+        });
+      if (signal?.aborted) throw signal.reason;
+      if (shape() === before) return;
+    }
+  }
+  /** The item's pixels per CSS pixel of the picture shown, in the crop where one applies. */
+  nativeScale() {
+    const geometry = this.geometry(),
+      source = this.crop ? this.crop[3] : this.picture?.height;
+    return source && geometry.picture.height > 0 ? source / geometry.picture.height : 1;
   }
   /** The item's media time; instances that follow time draw the frame it shows. */
   time(media: MediaTime) {
@@ -709,7 +758,7 @@ export class Site {
         this.fit,
       ),
       crop,
-      devicePixelRatio: devicePixelRatio || 1,
+      devicePixelRatio: this.ratio ?? (devicePixelRatio || 1),
     };
   }
   /** Takes an extension's layout request; a changed one lays the item out again. */

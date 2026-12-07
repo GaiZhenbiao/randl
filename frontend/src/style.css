@@ -6358,6 +6358,73 @@ aside {
 .media-frame.media-extended video::-webkit-media-controls-overlay-play-button {
   display: none;
 }
+/* A video that extensions draw on downloads as shown from a small round button in the frame's
+   upper left corner, which shows while the pointer or focus is on the frame, and always on
+   screens without hover. */
+.media-frame > .media-download {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: rgba(22, 22, 22, 0.6);
+  opacity: 0;
+}
+.media-frame:hover > .media-download,
+.media-frame:focus-within > .media-download,
+.tile-grid [aria-selected='true'] .media-frame > .media-download {
+  opacity: 1;
+}
+@media (hover: none) {
+  .media-frame > .media-download {
+    opacity: 1;
+  }
+}
+.media-frame > .media-download:hover {
+  background-color: rgba(22, 22, 22, 0.8);
+}
+.media-frame > .media-download svg {
+  fill: #ffffff;
+}
+/* The composition of a downloaded video, shown while it is made. */
+.media-export {
+  max-width: calc(100vw - 32px);
+  padding: 16px 24px 24px;
+  border: 0;
+  background: var(--cds-ui-01);
+  color: var(--cds-text-primary);
+}
+.media-export::backdrop {
+  background: var(--cds-overlay);
+}
+.media-export-title {
+  margin-bottom: 16px;
+  font-size: 20px;
+  line-height: 28px;
+}
+.media-export-stage {
+  overflow: hidden;
+  background: var(--cds-background);
+}
+.media-export-stage > .media-frame {
+  position: relative;
+  transform-origin: 0 0;
+}
+.media-export-progress {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  accent-color: var(--cds-interactive-01);
+}
+.media-export-status {
+  margin: 8px 0 16px;
+  font-variant-numeric: tabular-nums;
+}
 /* Quick Look shows a media panel's file over the whole viewport. */
 .media-quicklook {
   width: 100vw;
