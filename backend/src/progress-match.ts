@@ -26,7 +26,13 @@ export class ProgressMatch {
    * the progress key in either run, the difference of the recent means with `at` null. Null
    * when neither gives a value.
    */
-  delta(arm: string, baseline: string, metric: string, armRecent: number | null, baseRecent: number | null): Delta | null {
+  delta(
+    arm: string,
+    baseline: string,
+    metric: string,
+    armRecent: number | null,
+    baseRecent: number | null,
+  ): Delta | null {
     if (!this.hasProgress(arm) || !this.hasProgress(baseline))
       return armRecent !== null && baseRecent !== null
         ? { value: armRecent - baseRecent, at: null, baseline: baseRecent }
@@ -37,10 +43,13 @@ export class ProgressMatch {
     if (!points.length) return null;
     const reference = this.baselineAt(baseline, metric, points),
       pairs = points.flatMap((point, index) =>
-        reference[index] === undefined ? [] : [{ x: point.x, arm: point.value, baseline: reference[index]! }],
+        reference[index] === undefined
+          ? []
+          : [{ x: point.x, arm: point.value, baseline: reference[index]! }],
       );
     if (!pairs.length) return null;
-    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length,
+    const mean = (values: number[]) =>
+        values.reduce((sum, value) => sum + value, 0) / values.length,
       base = mean(pairs.map((pair) => pair.baseline));
     return {
       value: mean(pairs.map((pair) => pair.arm)) - base,
@@ -78,13 +87,13 @@ export class ProgressMatch {
   private range(baseline: string, metric: string) {
     if (!this.ranges.has(metric)) {
       let first: Paired | undefined, last: Paired | undefined;
-      for (let after = -Infinity; !first; ) {
+      for (let after = -Infinity; !first;) {
         const points = this.history.firstPoints(baseline, metric, chunk, after);
         if (!points.length) break;
         first = this.paired(baseline, points)[0];
         after = points.at(-1)!.step;
       }
-      for (let before = Infinity; first && !last; ) {
+      for (let before = Infinity; first && !last;) {
         const points = this.history.lastPoints(baseline, metric, chunk, before);
         if (!points.length) break;
         last = this.paired(baseline, points).at(-1);
@@ -99,8 +108,17 @@ export class ProgressMatch {
   }
   /** The arm's last `window` paired points within the range, oldest first. */
   private armPoints(arm: string, metric: string, range: { lo: number; hi: number }) {
-    const kept: Paired[] = [];
-    walk: for (let before = Infinity; kept.length < this.window; ) {
+    const kept: Paired[] = [],
+      // An arm that ran past the baseline is read from the last step within its range.
+      last =
+        this.key === '_step'
+          ? range.hi
+          : this.history.stepAtValue(arm, this.key, range.hi, 'below');
+    if (last === null) return kept;
+    walk: for (
+      let before = this.history.firstPoints(arm, metric, 1, last)[0]?.step ?? Infinity;
+      kept.length < this.window;
+    ) {
       const points = this.history.lastPoints(arm, metric, chunk, before);
       if (!points.length) break;
       const paired = this.paired(arm, points);
@@ -123,12 +141,18 @@ export class ProgressMatch {
       low = Math.min(...xs),
       high = Math.max(...xs),
       // The progress records around those values, then the metric points just outside them.
-      lowStep = this.key === '_step' ? low : this.history.stepAtValue(baseline, this.key, low, 'below'),
-      highStep = this.key === '_step' ? high : this.history.stepAtValue(baseline, this.key, high, 'above'),
+      lowStep =
+        this.key === '_step' ? low : this.history.stepAtValue(baseline, this.key, low, 'below'),
+      highStep =
+        this.key === '_step' ? high : this.history.stepAtValue(baseline, this.key, high, 'above'),
       from =
-        lowStep === null ? -Infinity : (this.history.lastPoints(baseline, metric, 1, lowStep)[0]?.step ?? lowStep),
+        lowStep === null
+          ? -Infinity
+          : (this.history.lastPoints(baseline, metric, 1, lowStep)[0]?.step ?? lowStep),
       to =
-        highStep === null ? Infinity : (this.history.firstPoints(baseline, metric, 1, highStep)[0]?.step ?? highStep);
+        highStep === null
+          ? Infinity
+          : (this.history.firstPoints(baseline, metric, 1, highStep)[0]?.step ?? highStep);
     const { steps, values } = this.history.series(baseline, metric, { lo: from, hi: to }),
       line = this.paired(
         baseline,

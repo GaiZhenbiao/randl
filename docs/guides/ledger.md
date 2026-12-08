@@ -33,20 +33,23 @@ Saving a study as `concluded` without an outcome is refused with `STUDY_OUTCOME_
 moving it to any other status clears the outcome. The `decision` field holds the decision
 summary in Markdown.
 
-| Field        | Meaning                                                                    |
-| ------------ | -------------------------------------------------------------------------- |
-| `title`      | One line naming the question                                               |
-| `area`       | One of the project's [areas](#areas), or empty                             |
-| `priority`   | `high`, `medium` (default) or `low`; orders the backlog                    |
-| `hypothesis` | What the arms test                                                         |
-| `notes`      | Living Markdown: evidence, prerequisites, what was tried                   |
-| `baseline`   | The full ID of the run the arms are compared with                          |
-| `metrics`    | Up to four metric keys to compare; none means the Lineage settings' metric |
-| `waits_on`   | Runs, plans, studies and claims that must come first                       |
-| `runs`       | Runs attached by hand, each with an optional note                          |
-| `draft`      | Plan fields kept for the study's next plan                                 |
-| `outcome`    | `adopted`, `ruled_out` or `inconclusive`; set only while concluded         |
-| `decision`   | What the arms showed and what changes because of it                        |
+| Field            | Meaning                                                                    |
+| ---------------- | -------------------------------------------------------------------------- |
+| `title`          | One line naming the question                                               |
+| `area`           | One of the project's [areas](#areas), or empty                             |
+| `priority`       | `high`, `medium` (default) or `low`; orders the backlog                    |
+| `hypothesis`     | What the arms test                                                         |
+| `notes`          | Living Markdown: evidence, prerequisites, what was tried                   |
+| `baseline`       | The full ID of the run the arms are compared with                          |
+| `metrics`        | Up to four metric keys to compare; none means the Lineage settings' metric |
+| `waits_on`       | Runs, plans, studies and claims that must come first                       |
+| `runs`           | Runs attached by hand, each with an optional note                          |
+| `draft`          | Plan fields kept for the study's next plan                                 |
+| `outcome`        | `adopted`, `ruled_out` or `inconclusive`; set only while concluded         |
+| `decision`       | What the arms showed and what changes because of it                        |
+| `summary`        | The current takeaway in one to three sentences of Markdown, shown first    |
+| `panels`         | The charts of its [report](#reports), at most 50                           |
+| `metric_options` | How each metric is shown: which way is better, a scale and a format        |
 
 ```sh
 randl areas set --project team/navigation --areas 'Model,Exploration' --by me
@@ -84,11 +87,33 @@ A run listed twice in `runs`, or attached again, is attached once, with its firs
 
 [`study_get`](../reference/tools.md#study_get) lists the baseline first, then the arms. An
 evaluation, diagnostic or calibration run attached only by hand is listed as evidence, not as
-an arm. Each arm carries its state, verdict, progress, the recent mean of each study metric
-over the Lineage window (as Lineage cards show it), its delta against the baseline's value,
-and how many config keys differ from the baseline, with the first six named. An arm that joined
-through a plan shows that plan of the study. The study's
-plans that have no run yet are listed with their queue position.
+an arm. An arm that joined through a plan shows that plan of the study. Each arm carries its
+state, verdict and progress, and what its lineage block and plan say about it:
+
+- `change` is its plan's `change`, else the run's `lineage.change`;
+- `result` is `lineage.result`, and `verdict_reason` is `lineage.verdict.reason`;
+- `parent` is the run `lineage.parent.run_id` names, found by full ID, by ID within the project
+  or by display name, with `lineage.parent.update`. Its `id` is null when no run matches, and a
+  run that names itself has no parent.
+
+`values` holds the recent mean of each study metric over the Lineage window, as Lineage cards
+show it. `deltas` compares each metric with the baseline's at the same progress, so an arm that
+has run longer than the baseline is not credited with its extra training. The arm's last
+window points whose progress lies within the baseline's logged progress range of that metric
+are paired with the baseline's value at the same progress, linearly interpolated between the
+baseline's neighbouring points. Progress is the Lineage settings' `progressKey`, read from the
+history record that logged the metric, and is expected to grow with the step. Each delta is
+`{value, at, baseline}`: the difference of the two means, the largest progress used and the
+baseline's mean. When either run never logged the progress key, the delta falls back to the
+difference of the recent means with `at` null; an arm with no point inside the baseline's
+range, or without data, has a null delta.
+
+`changes` lists the config keys that differ from the baseline as `{key, from, to}`, leaving out
+the Lineage settings' ignored, parent and identity keys, with `count` the true total and at
+most 200 items; a key absent from one run has no `from` or `to`. When the parent is another
+arm of the same study, `parent_changes` lists the keys that differ from it in the same shape,
+so a chain of arms shows what each step changed; otherwise it is null. The study's plans that
+have no run yet are listed with their queue position.
 
 [`studies_list`](../reference/tools.md#studies_list) orders studies active, backlog, parked,
 then concluded, and adds to each:
@@ -111,6 +136,57 @@ reports `unchanged` without a new version. Attaching and detaching runs takes no
 
 ```sh
 randl studies save --project team/navigation --id width --notes-file width.md --version 3 --by me
+```
+
+### Reports
+
+A study's `summary` states its current takeaway and sits apart from the notes. Its report
+charts are `panels`: workspace panels without a section, each with an `id` of up to 64 letters,
+digits, `_`, `.` or `-` that is unique in the study. Beside the workspace fields, a report panel
+may name the `runs` it shows, at most 100 full run IDs; without them it shows the study's
+visible arms and its baseline. `width` is `half`, the default, or `full`, and `caption` is a
+line of Markdown. Each panel is checked as `panel_add` checks a workspace panel: its plugin
+must be an enabled panel plugin, never an extension (`PLUGIN_NOT_PANEL`), its option values must
+be valid (`PLUGIN_OPTION_INVALID`), and computed metrics need a plugin that offers them.
+`metric` defaults to the first of `metrics` or the first computed metric, and `title` to
+`metric`. A run a panel did not show before must exist (`RUN_NOT_FOUND`), so a report keeps a
+run that was deleted later.
+
+`study_save` with `panels` replaces the whole list.
+[`study_panel_save`](../reference/tools.md#study_panel_save) inserts or replaces one panel by its
+`id` without a version check: a replaced panel keeps its place and a new one goes last, unless
+`position` places it. [`study_panel_remove`](../reference/tools.md#study_panel_remove) removes
+one by its `id`. Each change is a new version of the study.
+
+```sh
+randl studies save --project team/navigation --id width --summary 'Wider learns faster up to 1024 units.' --by me
+randl studies panel save --project team/navigation --id width \
+  --panel-json '{"id": "return", "plugin": "line", "metric": "eval/return", "width": "full"}' --by me
+randl studies panel save --project team/navigation --id width --panel-id return --position 0 \
+  --panel-file return.json --by me
+randl studies panel remove --project team/navigation --id width --panel-id return --by me
+```
+
+The summary, notes and decision can show report panels inline. A line holding only
+`::panel[ID]` tokens, separated by spaces, becomes one row of those panels; inside fenced code
+it stays text. A Markdown image whose address is `run-file:RUN/path` shows a file of a run,
+where `RUN` is the full run ID or the run's ID within the project:
+
+```markdown
+::panel[return] ::panel[success]
+
+![Final frame](run-file:team/navigation/wide02/media/videos/eval_1000.jpg)
+```
+
+`metric_options` sets, by metric key and for at most 20 metrics, how the study shows a value:
+`goal` is `max` or `min`, the direction that colours a delta as better; `scale` is a multiplier
+such as an episode count, shown as `k/scale` as the Lineage settings' scale is; and `format`
+`percent` shows a value in [0, 1] as a percentage. A metric without options takes the Lineage
+settings when it is their metric, and otherwise shows as a plain number with no delta colour.
+
+```sh
+randl studies save --project team/navigation --id width \
+  --json '{"metric_options": {"eval/success": {"goal": "max", "format": "percent"}}}' --by me
 ```
 
 ### Concluding
@@ -147,6 +223,7 @@ A claim is a Markdown statement of what a project established or ruled out, citi
 | `study_id`      | The study it was distilled from                                             |
 | `recipe_run`    | The best recipe when the claim was made; captured on creation unless given  |
 | `citations`     | Runs, optionally at an update, each with an optional note                   |
+| `panels`        | Charts shown with the claim, as a study's [report panels](#reports)         |
 | `legacy_topic`  | Read only: the topic of a claim imported from an earlier ledger, else empty |
 | `created_by`    | Read only: who first wrote it; later edits change only `by`                 |
 
@@ -158,6 +235,18 @@ randl knowledge list --project team/navigation --validity current --area Model
 randl knowledge get --project team/navigation --id width-helps
 ```
 
+A claim's `panels` follow the rules of a study's [report panels](#reports); a panel without
+`runs` shows the runs the claim cites. `claim_save` with `panels` replaces the list, and
+[`claim_panel_save`](../reference/tools.md#claim_panel_save) and
+[`claim_panel_remove`](../reference/tools.md#claim_panel_remove) change one panel, each change
+a new version:
+
+```sh
+randl knowledge panel save --project team/navigation --id width-helps \
+  --panel-json '{"id": "return", "plugin": "line", "metric": "eval/return"}' --by me
+randl knowledge panel remove --project team/navigation --id width-helps --panel-id return --by me
+```
+
 `knowledge list` returns claims of every validity unless `--validity` names one (`--validity all`
 is the same as leaving it out); `--status`, `--study` and `--run` (claims citing that run)
 narrow it further. `--sort updated` or `--sort created` lists claims by last modification or
@@ -166,7 +255,7 @@ creation, newest first unless `--order asc`; `studies list` takes the same two f
 ### Supersession
 
 When a later result replaces a claim, supersede it. One step creates the new claim (its area,
-status and study default to the old claim's), points the old one at it with `superseded_by`
+status, study and panels default to the old claim's), points the old one at it with `superseded_by`
 and marks it `superseded`; both changes are versioned, and repeating the step changes nothing.
 A claim cannot supersede itself (`CLAIM_SUPERSEDE_SELF`), nor be replaced by a claim whose own
 chain of `superseded_by` leads back to it (`CLAIM_SUPERSEDE_CYCLE`). `--version` names the old
