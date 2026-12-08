@@ -12,8 +12,6 @@
     Checkbox,
     Tag,
     InlineNotification,
-    Select,
-    SelectItem,
   } from 'carbon-components-svelte';
   import Copy from 'carbon-icons-svelte/lib/Copy.svelte';
   import Download from 'carbon-icons-svelte/lib/Download.svelte';
@@ -24,7 +22,7 @@
   import FieldTree from './FieldTree.svelte';
   import { api, apiMessage } from './api';
   import { t, locale, number, date, duration, type Message, type MessageKey } from './i18n';
-  import { statusLabel, artifactURL, interceptLink } from './ui';
+  import { statusLabel, artifactURL, interceptLink, revealSelected } from './ui';
   import {loggedCommand} from './run-format';
   import {
     fieldAt,
@@ -239,16 +237,7 @@
 {#if error}<p role="alert" class="error-copy" class:content-frame={activeTab !== 'metrics'}>
     {$t(error)}
   </p>{/if}
-<div class="run-tabs" class:content-frame={activeTab !== 'metrics'}>
-  <div class="run-tab-picker">
-    <Select
-      labelText={$t('runPage.tabs.label')}
-      hideLabel
-      selected={activeTab}
-      on:change={(event) => onTab((event.target as HTMLSelectElement).value)}
-      >{#each tabs as tab}<SelectItem value={tab} text={$t(tabLabels[tab])} />{/each}</Select
-    >
-  </div>
+<div class="run-tabs" class:content-frame={activeTab !== 'metrics'} use:revealSelected={tab}>
   <Tabs
     selected={tab}
     on:change={(event) => {

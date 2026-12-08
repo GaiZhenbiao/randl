@@ -148,8 +148,9 @@
   :global(.project-table table) {
     table-layout: fixed;
   }
+  /* The name takes what the other columns leave. */
   :global(.project-table th:nth-child(1)) {
-    width: 36%;
+    width: auto;
   }
   :global(.project-table th:nth-child(2)) {
     width: 14%;
@@ -163,28 +164,35 @@
   :global(.project-table th:nth-child(5)) {
     width: 12%;
   }
-  :global(.project-table th:nth-child(6)) {
+  /* Carbon sizes a table's last header automatically; the actions column stays one button wide. */
+  :global(.project-table .bx--data-table th:nth-child(6)) {
     width: 3rem;
   }
   :global(.project-table td) {
     overflow-wrap: anywhere;
   }
-  /* Phones keep the name, run count, storage and actions. */
+  /* Phones keep the name, run count, storage and actions, with the numbers on one line. */
   @media (max-width: 600px) {
+    :global(.project-table td:nth-child(3)),
+    :global(.project-table td:nth-child(5)) {
+      white-space: nowrap;
+    }
+    /* Narrower cell padding leaves the names room to break between words. */
+    :global(.project-table .bx--data-table :is(th, td)),
+    :global(.project-table .bx--table-sort) {
+      padding-inline: 8px;
+    }
     :global(.project-table th:nth-child(2)),
     :global(.project-table td:nth-child(2)),
     :global(.project-table th:nth-child(4)),
     :global(.project-table td:nth-child(4)) {
       display: none;
     }
-    :global(.project-table th:nth-child(1)) {
-      width: auto;
-    }
     :global(.project-table th:nth-child(3)) {
-      width: 3.5rem;
+      width: 4rem;
     }
     :global(.project-table th:nth-child(5)) {
-      width: 5.5rem;
+      width: 6rem;
     }
   }
   .project-description {

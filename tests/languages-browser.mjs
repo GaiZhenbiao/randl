@@ -77,8 +77,15 @@ try {
             found.push(node.textContent.trim().slice(0, 60));
         }
       }
+      // A tab list may outgrow its row only while Carbon shows the buttons that scroll it.
       for (const list of document.querySelectorAll('[role="tablist"]'))
-        if (visible(list) && list.scrollWidth > list.clientWidth + 1)
+        if (
+          visible(list) &&
+          list.scrollWidth > list.clientWidth + 1 &&
+          !list
+            .closest('.bx--tabs')
+            ?.querySelector('.bx--tab--overflow-nav-button:not(.bx--tab--overflow-nav-button--hidden)')
+        )
           found.push('tab list: ' + list.textContent.trim().slice(0, 60));
       return found;
     });
@@ -182,8 +189,8 @@ try {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(
-        page.getByRole('combobox', { name: copy['runPage.tabs.label'], exact: true }),
-      ).toHaveValue('config');
+        page.getByRole('tab', { name: copy['runPage.tabs.config'], exact: true }),
+      ).toHaveAttribute('aria-selected', 'true');
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         .toBe(true);

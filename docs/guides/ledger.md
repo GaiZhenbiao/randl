@@ -213,7 +213,8 @@ randl studies save --project team/navigation --id width --status concluded --out
 
 Deleting a study keeps its versions; plans and claims that name it keep the ID.
 
-On the **Studies** page, studies sit under status tabs with search and an area filter. The sort
+On the **Studies** page, studies sit under status tabs with search and an area filter; where the
+header has no room for the tabs, they sit above the list. The sort
 button at the top of the list orders a tab by last modification or creation, newest or oldest
 first, and each row then shows that time; the page's own order puts backlog studies by priority
 and the rest by last modification.

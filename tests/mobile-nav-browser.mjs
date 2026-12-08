@@ -120,7 +120,7 @@ try {
 
   // A run page marks its workspace; the header's Back button remains the way back.
   await phone.goto(origin + '/phone/nav/runs/run-1');
-  await expect(phone.getByRole('combobox', { name: 'Run details', exact: true })).toBeVisible();
+  await expect(phone.getByRole('tab', { name: 'Metrics', exact: true })).toBeVisible();
   await open.click();
   assert.deepEqual(await current(), ['Workspace']);
   await phone.keyboard.press('Escape');
