@@ -99,10 +99,15 @@ A video item downloaded as shown ([Media](../guides/workspace.md#media)) is comp
 its own at the tile's size: its `media` is an image that shows each decoded frame in turn,
 `geometry.devicePixelRatio` is the composition's scale, which usually exceeds the display's, and `time`
 reports each frame's middle while it is paused. After each `time` call the host copies the
-layer and slots as they are then: canvases, images, HTML and inline SVG with their computed
-styles. Draw every frame within `time`, and size canvases from `geometry.devicePixelRatio`
-rather than the window's; pseudo-elements, CSS animations and content drawn later are not in
-the copy.
+layer and slots as they are then: it draws canvases and images straight into the picture at
+their boxes, and copies HTML and inline SVG with their computed styles between them. The copy
+stacks them in document order whatever their positioning and `z-index`, so put what shows
+over a canvas after it in the document, in an element of its own. A canvas or image that it or
+an ancestor transforms, fades, filters, masks or blends, or that has rounded corners or sits in
+an ancestor that clips with rounded corners, is copied as an image with the HTML instead. Draw
+every frame within `time`, and size canvases from `geometry.devicePixelRatio` rather than the
+window's; pseudo-elements, transitions, CSS animations and content drawn later are not in the
+copy.
 
 `resize()` is called when the layer's size changes; `update` follows with the new `geometry`, and also follows a change of a slot's size alone.
 `destroy()` releases what the extension made; the host then removes `element` and the slots.

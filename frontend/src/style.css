@@ -6410,6 +6410,13 @@ aside {
 .media-export-stage {
   overflow: hidden;
   background: var(--cds-background);
+  /* The composition copies the frame's styles; hovering over it must not change them. */
+  pointer-events: none;
+}
+/* Its copied styles are final at once: no transition or animation runs while it is composed. */
+.media-export-stage * {
+  transition: none !important;
+  animation: none !important;
 }
 .media-export-stage > .media-frame {
   position: relative;

@@ -1,7 +1,8 @@
 // A panel extension (docs/reference/panel-extensions.md) that shows synthetic per-frame values,
 // and uses every part of the extension API:
 // - over a media item, only a marker that moves along the top, so the picture stays clear;
-// - in its slot, the frame shown and its value, and a line of all values with a cursor there;
+// - in its slot, a line of all values with a cursor at the frame shown, and the frame and its
+//   value in a label over the line's corner;
 // - at any panel's plot area (the `panel` point), the number of series and their names in its
 //   slot;
 // - its layout requests: with the `left` option the item shows only the left half of its
@@ -10,12 +11,15 @@
 export function extend({ point, element, slots }) {
   const slot = slots.strip;
   const overlay = document.createElement('canvas'),
-    strip = slot && document.createElement('canvas');
+    strip = slot && document.createElement('canvas'),
+    label = slot && document.createElement('div');
   overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
   element.append(overlay);
   if (strip) {
     strip.style.cssText = 'display:block;width:100%;height:100%';
-    slot.append(strip);
+    label.style.cssText =
+      'position:absolute;left:0;top:0;padding:2px 6px;font:12px "IBM Plex Sans", sans-serif';
+    slot.append(strip, label);
   }
   const names = document.createElement('div');
   names.style.cssText = 'font:12px sans-serif;padding:4px';
@@ -90,9 +94,9 @@ export function extend({ point, element, slots }) {
     line.moveTo(x - picture.left, 0);
     line.lineTo(x - picture.left, height);
     line.stroke();
-    line.font = '12px "IBM Plex Sans", sans-serif';
-    line.fillStyle = dark ? '#f4f4f4' : '#161616';
-    line.fillText(localize('strip.frame', { frame, value: value == null ? '–' : value }), 6, 14);
+    label.style.background = dark ? '#262626' : '#f4f4f4';
+    label.style.color = dark ? '#f4f4f4' : '#161616';
+    label.textContent = localize('strip.frame', { frame, value: value == null ? '–' : value });
   }
   return {
     update(next) {
