@@ -31,7 +31,8 @@
   import LedgerSource from './LedgerSource.svelte';
   import ListSortControl from './ListSortControl.svelte';
   import PageRail from './PageRail.svelte';
-  import PanelCard from './Panel.svelte';
+  import ReportPanelEditor from './ReportPanelEditor.svelte';
+  import ReportPanels from './ReportPanels.svelte';
   import RunName from './RunName.svelte';
   import SidebarResize from './SidebarResize.svelte';
   import StudyChip from './StudyChip.svelte';
@@ -39,6 +40,9 @@
   import { date, dateMinute, number, t, type Message, type MessageKey } from './i18n';
   import type { Claim, ClaimStatus, ClaimValidity, StudySummary } from './lineage-graph';
   import { readSort, syncSortParam, timeComparator } from './list-sort';
+  import { buildRefIndex, embeddedIds, linkify, splitEmbeds } from './report-markdown';
+  import { defaultClaimPanels, storable, type ReportPanel } from './report-panels';
+  import { pageURL } from './routes';
   import { runColors } from './run-name';
   import { loadWidth } from './sidebar-width';
   import type { Plugin, Run } from './types';
@@ -81,6 +85,13 @@
   const validities = ['current', 'superseded', 'historical'] as const,
     statuses = ['established', 'ruled_out'] as const;
   const markdown = new MarkdownIt({ html: false, linkify: true, breaks: false });
+  // Names of runs, claims and studies in claim text link to them (report-markdown.ts).
+  linkify(markdown, () => refs, {
+    href: (kind, id) =>
+      pageURL(project, kind === 'claim' ? 'knowledge' : 'studies') +
+      (kind === 'claim' ? '?claim=' : '?study=') +
+      encodeURIComponent(id),
+  });
 
   // The reading pane's width, dragged at its edge (SidebarResize).
   let layout = $state<HTMLElement>(),
@@ -102,6 +113,14 @@
   const runById = $derived(new Map(runs.map((run) => [run.id, run])));
   const claimById = $derived(new Map((claims ?? []).map((claim) => [claim.id, claim])));
   const studyById = $derived(new Map(studies.map((study) => [study.id, study])));
+  const refs = $derived(
+    buildRefIndex(
+      runs,
+      (claims ?? []).map((claim) => claim.id),
+      studies.map((study) => study.id),
+      (run) => runURL(run),
+    ),
+  );
   /** A run's full ID from a full ID or the last segment of one within this project. */
   const fullRunId = (id: string) => (id.includes('/') ? id : project + '/' + id);
 
@@ -429,6 +448,99 @@
     });
   });
 
+  // The reader's panels (docs/guides/ledger.md): the claim's own, else the primary metric over
+  // the cited runs that logged it. The body embeds some with `::panel[ID]` lines; the rest
+  // follow it. Cited updates are marked on panels over the progress key (never stored).
+  let stored = $state<{ claim: string; version: number; panels: ReportPanel[] } | null>(null);
+  $effect(() => {
+    const claim = current;
+    if (!claim) return;
+    const listed = (claim as Claim & { panels?: ReportPanel[] }).panels;
+    if (Array.isArray(listed)) {
+      stored = { claim: claim.id, version: claim.version, panels: listed };
+      return;
+    }
+    const known = untrack(() => stored);
+    if (known?.claim === claim.id && known.version === claim.version) return;
+    tool('claim_get', { project, id: claim.id }).then(
+      (result) => {
+        if (current?.id === claim.id)
+          stored = {
+            claim: claim.id,
+            version: result.claim.version,
+            panels: result.claim.panels ?? [],
+          };
+      },
+      () => (stored = { claim: claim.id, version: claim.version, panels: [] }),
+    );
+  });
+  let ownPanels = $derived(stored && stored.claim === current?.id ? stored.panels : null);
+  let usingDefaults = $derived(!!ownPanels && !ownPanels.length);
+  let defaultPanels = $derived(
+    primary?.metric && lineChart && chartRuns.length
+      ? defaultClaimPanels(primary.metric, primary)
+      : [],
+  );
+  let reportPanels = $derived(
+    (ownPanels?.length ? ownPanels : defaultPanels).map((panel) =>
+      marks.length && primary?.progressKey && panel.settings?.xAxis === primary.progressKey
+        ? { ...panel, settings: { ...panel.settings, marks } }
+        : panel,
+    ),
+  );
+  let bodyChunks = $derived(current ? splitEmbeds(current.body) : []);
+  let gridIds = $derived.by(() => {
+    const embedded = current ? embeddedIds(current.body) : new Set<string>();
+    return reportPanels.filter((panel) => !embedded.has(panel.id)).map((panel) => panel.id);
+  });
+  let panelEditorOpen = $state(false),
+    editingPanel = $state<ReportPanel | null>(null);
+  function editPanel(panel: ReportPanel | null) {
+    editingPanel = panel;
+    panelEditorOpen = true;
+  }
+  /** Saves one panel; a claim showing the default chart stores it first, so it stays. */
+  async function savePanel(panel: ReportPanel, position?: number) {
+    const claim = current;
+    if (!claim) return;
+    if (usingDefaults)
+      for (const fallback of defaultPanels)
+        if (fallback.id !== panel.id)
+          await tool('claim_panel_save', { project, id: claim.id, panel: storable(fallback) });
+    await tool('claim_panel_save', {
+      project,
+      id: claim.id,
+      panel: storable(panel),
+      ...(position === undefined ? {} : { position }),
+    });
+    await load();
+  }
+  async function removePanel(id: string) {
+    const claim = current;
+    // The default chart is not stored; it shows while the claim has no panels of its own.
+    if (!claim || usingDefaults) return;
+    await tool('claim_panel_remove', { project, id: claim.id, panel: id });
+    await load();
+  }
+  /** Opens references in claim text in place: runs, claims and studies. */
+  function followReference(event: MouseEvent) {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-ref-kind]');
+    if (!link) return;
+    const id = link.dataset.refId ?? '',
+      run = runById.get(id);
+    if (link.dataset.refKind === 'run' && !run) return;
+    interceptLink(event, () => {
+      if (run) onRun(run);
+      else if (link.dataset.refKind === 'claim') void reveal(id);
+      else if (link.dataset.refKind === 'study') openStudy(id);
+    });
+  }
+  /** A claim's text without its panel embeds, where no panels are drawn (earlier versions). */
+  const withoutEmbeds = (body: string) =>
+    splitEmbeds(body)
+      .flatMap((chunk) => (chunk.kind === 'markdown' ? [chunk.text] : []))
+      .join('\n\n');
+
   // Changing one claim's validity from the reader; a newer version from elsewhere is refused.
   let validityError = $state<Message>(''),
     validityConflict = $state(false),
@@ -659,6 +771,23 @@
     onclick={() => void reveal(id)}>{target?.title ?? id}</button
   >{/snippet}
 
+{#snippet panelSet(layout: 'grid' | 'row', ids: string[])}<ReportPanels
+    panels={reportPanels}
+    {ids}
+    {layout}
+    defaultRuns={usingDefaults ? chartRuns : citedRuns}
+    allRuns={runById}
+    {plugins}
+    {dark}
+    colors={$runColors}
+    settings={primary}
+    editable
+    onsave={savePanel}
+    onremove={removePanel}
+    onedit={editPanel}
+    refs={() => refs}
+  />{/snippet}
+
 {#snippet reader(claim: Claim)}{@const recipe = claim.recipe_run
     ? runById.get(claim.recipe_run)
     : undefined}
@@ -766,42 +895,36 @@
             </dd>
           </div>{/if}
       </dl>{/if}
-    <!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. -->
-    <div class="knowledge-body">{@html markdown.render(claim.body)}</div>
-    {#if claim.citations.length}<section class="knowledge-section">
-        <h3>{$t('knowledge.citations')}</h3>
-        {#if primary?.metric && lineChart && chartRuns.length}<div class="knowledge-chart">
-            <PanelCard
-              height={240}
-              panel={{
-                id: 'knowledge-' + claim.id,
-                plugin: 'line',
-                metric: primary.metric,
-                metrics: [primary.metric],
-                title: primary.metric,
-                settings: {
-                  ...(primary.progressKey ? { xAxis: primary.progressKey } : {}),
-                  legendPosition: 'bottom',
-                  ...(marks.length ? { marks } : {}),
-                },
-              }}
-              runs={chartRuns}
-              {dark}
-              colors={$runColors}
-              plugin={lineChart}
-              readonly
-              onedit={() => {}}
-              onremove={() => {}}
-              onduplicate={() => {}}
-              onmove={() => {}}
-            />
-          </div>{/if}
-        {#if primary?.metric && unloggedRuns.length}<p class="knowledge-muted">
+    <!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. Links to
+         runs, claims and studies open in place; each link is its own keyboard target. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="knowledge-body" onclick={followReference}>
+      {#each bodyChunks as chunk, index (index)}{#if chunk.kind === 'markdown'}{@html markdown.render(
+            chunk.text,
+          )}{:else if ownPanels}{@render panelSet('row', chunk.ids)}{/if}{/each}
+    </div>
+    {#if ownPanels}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+      <section
+        class="knowledge-section knowledge-panels"
+        aria-labelledby="knowledge-panels-title"
+        onclick={followReference}
+      >
+        <div class="knowledge-panels-head">
+          <h3 id="knowledge-panels-title">{$t('knowledge.panels.title')}</h3>
+          <Button kind="ghost" size="small" icon={Add} on:click={() => editPanel(null)}
+            >{$t('knowledge.panels.add')}</Button
+          >
+        </div>
+        {@render panelSet('grid', gridIds)}
+        {#if usingDefaults && primary?.metric && unloggedRuns.length}<p class="knowledge-muted">
             {$t('knowledge.citation.noMetric', {
               metric: primary.metric,
               runs: unloggedRuns.map((run) => run.display_name).join(', '),
             })}
           </p>{/if}
+      </section>{/if}
+    {#if claim.citations.length}<section class="knowledge-section">
+        <h3>{$t('knowledge.citations')}</h3>
         <ol class="knowledge-citations">
           {#each claim.citations as citation, position (position)}{@const cited = runById.get(
               citation.run,
@@ -1141,6 +1264,23 @@
     </div>{/if}
 </div>
 
+{#if current}<ReportPanelEditor
+    bind:open={panelEditorOpen}
+    panel={editingPanel}
+    taken={reportPanels.map((panel) => panel.id)}
+    candidates={citedRuns}
+    defaultRuns={usingDefaults ? chartRuns : citedRuns}
+    allRuns={runById}
+    {plugins}
+    {dark}
+    colors={$runColors}
+    settings={primary}
+    onsave={async (panel) => {
+      await savePanel(panel);
+      panelEditorOpen = false;
+    }}
+  />{/if}
+
 {#if confirmDelete}<Modal
     open
     danger
@@ -1372,7 +1512,9 @@
                 >{$t('knowledge.status.ruledOut')}</Tag
               >{/if}
           </header>
-          <div class="knowledge-body">{@html markdown.render(version.record.body ?? '')}</div>
+          <div class="knowledge-body">
+            {@html markdown.render(withoutEmbeds(version.record.body ?? ''))}
+          </div>
         </article>{/each}
     </div>
   </Modal>{/if}
@@ -1737,8 +1879,21 @@
     font-weight: 600;
     color: var(--cds-text-02);
   }
-  .knowledge-chart {
+  .knowledge-panels-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     margin-bottom: 8px;
+  }
+  .knowledge-panels-head h3 {
+    margin-bottom: 0;
+  }
+  .knowledge-panels > :global(.report-panels) {
+    margin-bottom: 8px;
+  }
+  .knowledge-body :global(img) {
+    max-width: 100%;
   }
   .knowledge-citations {
     display: grid;

@@ -5,7 +5,7 @@
   import { codedMessage } from './api';
   import { ExpressionError, parseExpression, suggestedName } from '../../backend/src/expressions';
 
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import {
     Modal,
@@ -80,6 +80,8 @@
     sections = [],
     scopePlugins = [],
     onPreview = () => {},
+    extraFields,
+    extraChanged,
   }: {
     open: boolean;
     settingsOnly?: boolean;
@@ -112,6 +114,10 @@
     metricsLoading?: boolean;
     plugins: Plugin[];
     onSave: (p: Panel) => void;
+    /** Fields a host adds at the end of the Data tab, such as a report panel's runs. */
+    extraFields?: Snippet;
+    /** Whether the host's own fields changed, so closing asks before discarding them. */
+    extraChanged?: () => boolean;
   } = $props();
   let modalRef = $state<HTMLDivElement | null>(null);
   let shieldRef = $state<HTMLDivElement | null>(null);
@@ -697,6 +703,7 @@
   }
   function draftChanged() {
     return (
+      !!extraChanged?.() ||
       JSON.stringify({
         plugin: draft.plugin,
         title: draft.title || '',
@@ -1212,6 +1219,7 @@
                 {/if}
                 {@render runLimit()}
                 {@render pluginOptions('data')}
+                {@render extraFields?.()}
               </div></TabContent
             >
           {#if hasAxes}<TabContent

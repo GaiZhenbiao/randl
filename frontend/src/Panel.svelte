@@ -62,6 +62,7 @@
     onedit,
     onremove,
     onduplicate,
+    oncopy,
     onmove,
     onresizestart,
     onresizekey,
@@ -89,6 +90,8 @@
     onedit: () => void;
     onremove: () => void;
     onduplicate: () => void;
+    /** Copies the panel into a study or claim report; the menu offers it when given. */
+    oncopy?: () => void;
     onmove: (direction: number, keyboard?: boolean) => void;
     /** Starts a resize from the panel's bottom-left or bottom-right corner. */
     onresizestart?: (event: PointerEvent, side: ResizeSide) => void;
@@ -1243,7 +1246,10 @@
           title={$t('panel.menu.label')}
           aria-label={$t('panel.menu.label')}
           iconDescription={$t('panel.menu.label')}
-          ><OverflowMenuItem text={$t('panel.menu.duplicate')} on:click={onduplicate} /><OverflowMenuItem
+          ><OverflowMenuItem text={$t('panel.menu.duplicate')} on:click={onduplicate} />{#if oncopy}<OverflowMenuItem
+              text={$t('panel.menu.copyToReport')}
+              on:click={oncopy}
+            />{/if}<OverflowMenuItem
             text={$t('panel.menu.moveToFirst')}
             disabled={position === 0}
             on:click={(event) => onmove(-position, event.detail.detail === 0)}
