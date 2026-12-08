@@ -2984,11 +2984,12 @@ export class Store {
     yield;
     const measured = [];
     for (const member of members) {
-      const row = read.get(
+      // A run purged since the members were read reads as having no config.
+      const row = (read.get(
           '$."' + settings.progressKey.replace(/"/g, '""') + '"',
           ...(settings.budgetKey ? [configPath(settings.budgetKey)] : []),
           member.run.id,
-        ) as Row,
+        ) ?? {}) as Row,
         values: Record<string, number | null> = {};
       for (const metric of metrics) {
         const recent = this.history.lastValues(member.run.id, metric, settings.window);

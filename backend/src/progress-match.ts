@@ -10,6 +10,8 @@ type Paired = { step: number; x: number; value: number };
 export type Delta = { value: number; at: number | null; baseline: number };
 /** Points read per pass while walking a series. */
 const chunk = 64;
+/** Passes without a paired point after which a series counts as not logging its progress. */
+const unpairedPasses = 2;
 
 export class ProgressMatch {
   private ranges = new Map<string, { lo: number; hi: number } | null>();
@@ -22,9 +24,9 @@ export class ProgressMatch {
   /**
    * The arm's last `window` points whose progress lies within the baseline's logged progress
    * range of the metric, against the baseline interpolated at each of those progress values:
-   * the difference of the means, the baseline's mean and the largest progress used. Without
-   * the progress key in either run, the difference of the recent means with `at` null. Null
-   * when neither gives a value.
+   * the difference of the means, the baseline's mean and the largest progress used. When
+   * either run does not log the progress key with the metric, the difference of the recent
+   * means with `at` null. Null when neither gives a value.
    */
   delta(
     arm: string,
@@ -33,13 +35,15 @@ export class ProgressMatch {
     armRecent: number | null,
     baseRecent: number | null,
   ): Delta | null {
-    if (!this.hasProgress(arm) || !this.hasProgress(baseline))
-      return armRecent !== null && baseRecent !== null
+    const recent = () =>
+      armRecent !== null && baseRecent !== null
         ? { value: armRecent - baseRecent, at: null, baseline: baseRecent }
         : null;
+    if (!this.hasProgress(arm) || !this.hasProgress(baseline)) return recent();
     const range = this.range(baseline, metric);
-    if (!range) return null;
+    if (!range) return recent();
     const points = this.armPoints(arm, metric, range);
+    if (!points) return recent();
     if (!points.length) return null;
     const reference = this.baselineAt(baseline, metric, points),
       pairs = points.flatMap((point, index) =>
@@ -83,17 +87,20 @@ export class ProgressMatch {
         : [];
     });
   }
-  /** The baseline's logged progress range of a metric: from its first paired point to its last. */
+  /**
+   * The baseline's logged progress range of a metric: from its first paired point to its last.
+   * Null when its first and last points hold no progress, so the metric is logged apart from it.
+   */
   private range(baseline: string, metric: string) {
     if (!this.ranges.has(metric)) {
       let first: Paired | undefined, last: Paired | undefined;
-      for (let after = -Infinity; !first;) {
+      for (let after = -Infinity, pass = 0; !first && pass < unpairedPasses; pass++) {
         const points = this.history.firstPoints(baseline, metric, chunk, after);
         if (!points.length) break;
         first = this.paired(baseline, points)[0];
         after = points.at(-1)!.step;
       }
-      for (let before = Infinity; first && !last;) {
+      for (let before = Infinity, pass = 0; first && !last && pass < unpairedPasses; pass++) {
         const points = this.history.lastPoints(baseline, metric, chunk, before);
         if (!points.length) break;
         last = this.paired(baseline, points).at(-1);
@@ -106,7 +113,10 @@ export class ProgressMatch {
     }
     return this.ranges.get(metric)!;
   }
-  /** The arm's last `window` paired points within the range, oldest first. */
+  /**
+   * The arm's last `window` paired points within the range, oldest first; null when the
+   * points it read there hold no progress.
+   */
   private armPoints(arm: string, metric: string, range: { lo: number; hi: number }) {
     const kept: Paired[] = [],
       // An arm that ran past the baseline is read from the last step within its range.
@@ -115,13 +125,19 @@ export class ProgressMatch {
           ? range.hi
           : this.history.stepAtValue(arm, this.key, range.hi, 'below');
     if (last === null) return kept;
+    let read = false,
+      pairedAny = false;
     walk: for (
-      let before = this.history.firstPoints(arm, metric, 1, last)[0]?.step ?? Infinity;
+      let before = this.history.firstPoints(arm, metric, 1, last)[0]?.step ?? Infinity, pass = 0;
       kept.length < this.window;
+      pass++
     ) {
       const points = this.history.lastPoints(arm, metric, chunk, before);
       if (!points.length) break;
       const paired = this.paired(arm, points);
+      read = true;
+      pairedAny ||= paired.length > 0;
+      if (!pairedAny && pass + 1 >= unpairedPasses) return null;
       for (let index = paired.length - 1; index >= 0 && kept.length < this.window; index--) {
         const point = paired[index];
         // Earlier points have less progress still.
@@ -130,7 +146,7 @@ export class ProgressMatch {
       }
       before = points[0].step;
     }
-    return kept.reverse();
+    return pairedAny || !read ? kept.reverse() : null;
   }
   /**
    * The baseline's metric at each point's progress: an exact match takes that point, else the

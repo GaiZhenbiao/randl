@@ -104,9 +104,9 @@ are paired with the baseline's value at the same progress, linearly interpolated
 baseline's neighbouring points. Progress is the Lineage settings' `progressKey`, read from the
 history record that logged the metric, and is expected to grow with the step. Each delta is
 `{value, at, baseline}`: the difference of the two means, the largest progress used and the
-baseline's mean. When either run never logged the progress key, the delta falls back to the
-difference of the recent means with `at` null; an arm with no point inside the baseline's
-range, or without data, has a null delta.
+baseline's mean. When either run never logged the progress key, or logs it only in records
+apart from the metric, the delta falls back to the difference of the recent means with `at`
+null; an arm with no point inside the baseline's range, or without data, has a null delta.
 
 `changes` lists the config keys that differ from the baseline as `{key, from, to}`, leaving out
 the Lineage settings' ignored, parent and identity keys, with `count` the true total and at
@@ -149,8 +149,8 @@ line of Markdown. Each panel is checked as `panel_add` checks a workspace panel:
 must be an enabled panel plugin, never an extension (`PLUGIN_NOT_PANEL`), its option values must
 be valid (`PLUGIN_OPTION_INVALID`), and computed metrics need a plugin that offers them.
 `metric` defaults to the first of `metrics` or the first computed metric, and `title` to
-`metric`. A run a panel did not show before must exist (`RUN_NOT_FOUND`), so a report keeps a
-run that was deleted later.
+`metric`. A run that no panel of the report showed before must exist (`RUN_NOT_FOUND`), so a report
+keeps a run that was deleted later.
 
 `study_save` with `panels` replaces the whole list.
 [`study_panel_save`](../reference/tools.md#study_panel_save) inserts or replaces one panel by its
