@@ -2975,14 +2975,15 @@ export class Store {
       metrics: string[] = summary.metrics_effective,
       ignore = [...settings.ignoreKeys, ...settings.parentKeys, ...settings.identityKeys],
       read = this.db.prepare(
-        `SELECT config,json_extract(summary,?) progress${settings.budgetKey ? ',json_extract(config,?) budget' : ''} FROM runs WHERE id=?`,
+        `SELECT config,revision,json_extract(summary,?) progress${settings.budgetKey ? ',json_extract(config,?) budget' : ''} FROM runs WHERE id=?`,
       ),
       finite = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null),
       text = (value: unknown) => (typeof value === 'string' && value ? value : null),
       object = (value: unknown) =>
         value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : null;
     yield;
-    const measured = [];
+    const measured = [],
+      revisions = new Map<string, number>();
     for (const member of members) {
       // A run purged since the members were read reads as having no config.
       const row = (read.get(
@@ -2991,6 +2992,7 @@ export class Store {
           member.run.id,
         ) ?? {}) as Row,
         values: Record<string, number | null> = {};
+      if (typeof row.revision === 'number') revisions.set(member.run.id, row.revision);
       for (const metric of metrics) {
         const recent = this.history.lastValues(member.run.id, metric, settings.window);
         values[metric] = recent.length ? recent.reduce((sum, value) => sum + value, 0) / recent.length : null;
@@ -3009,7 +3011,19 @@ export class Store {
     const base = measured.find((item) => item.member.role === 'baseline'),
       configs = new Map(measured.map((item) => [item.member.run.id, item.config])),
       plans = new Map(index.plans.map((plan) => [plan.id, plan])),
-      matched = new ProgressMatch(this.history, settings.progressKey, settings.window),
+      // Whether a run's progress ever went back needs its whole progress series, so the answer
+      // is kept until its history changes.
+      matched = new ProgressMatch(this.history, settings.progressKey, settings.window, (run) => {
+        const decreases = () => this.history.decreases(run, settings.progressKey),
+          revision = revisions.get(run);
+        return revision === undefined
+          ? decreases()
+          : this.remembered(
+              JSON.stringify(['decreases', run, revision, settings.progressKey]),
+              decreases,
+              (found) => 64 + found.length * 32,
+            );
+      }),
       changeList = (changes: ReturnType<typeof diffConfigs>) => ({
         count: changes.length,
         items: changes.slice(0, 200),

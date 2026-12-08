@@ -885,6 +885,22 @@ export class HistoryStore {
     if (tail === null) return step;
     return below ? Math.max(step, tail) : Math.min(step, tail);
   }
+  /**
+   * The points at which a series falls below the finite value before it, oldest first: where a
+   * run's progress went back, as on a resume from an earlier checkpoint. Reads the whole series.
+   */
+  decreases(run: Key, metric: Key): Point[] {
+    const { steps, values } = this.series(run, metric),
+      found: Point[] = [];
+    let previous = -Infinity;
+    for (let index = 0; index < steps.length; index++) {
+      const value = values[index];
+      if (!Number.isFinite(value)) continue;
+      if (value < previous) found.push({ step: steps[index], value });
+      previous = value;
+    }
+    return found;
+  }
   lastPoint(run: Key, metric: Key): Point | null {
     const r = this.run(run),
       m = this.metric(metric);

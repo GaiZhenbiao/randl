@@ -102,7 +102,11 @@ has run longer than the baseline is not credited with its extra training. The ar
 window points whose progress lies within the baseline's logged progress range of that metric
 are paired with the baseline's value at the same progress, linearly interpolated between the
 baseline's neighbouring points. Progress is the Lineage settings' `progressKey`, read from the
-history record that logged the metric, and is expected to grow with the step. Each delta is
+history record that logged the metric. Where a run's progress goes back at some step, because
+it resumed from an earlier checkpoint in the same W&B run or its progress restarted at 0, the
+records from that step on replace its earlier records at progress values at least the new one,
+as a resume truncates the history it repeats. Both the baseline's curve and the arm's last
+window points are taken after those replacements. Each delta is
 `{value, at, baseline}`: the difference of the two means, the largest progress used and the
 baseline's mean. When either run never logged the progress key, or logs it only in records
 apart from the metric, the delta falls back to the difference of the recent means with `at`
