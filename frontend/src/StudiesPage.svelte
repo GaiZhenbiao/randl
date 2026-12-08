@@ -49,7 +49,7 @@
   import RunStateTag from './RunStateTag.svelte';
   import ReportPanelEditor from './ReportPanelEditor.svelte';
   import ReportPanels from './ReportPanels.svelte';
-  import { buildRefIndex, embeddedIds, linkify, splitEmbeds } from './report-markdown';
+  import { buildRefIndex, embeddedIds, linkify, markdownEnv, splitEmbeds } from './report-markdown';
   import { defaultStudyPanels, storable, type ReportPanel } from './report-panels';
   import { pageURL } from './routes';
   import { loadWidth } from './sidebar-width';
@@ -196,6 +196,16 @@
     ),
   );
 
+  /** The project's claim IDs, which the study's text links to. */
+  async function loadClaimIds() {
+    try {
+      claimIds = ((await tool('knowledge_list', { project })).claims ?? []).map(
+        (claim: Claim) => claim.id,
+      );
+    } catch {
+      // The IDs loaded before stay.
+    }
+  }
   // Only the latest request's answer is shown, so an older reload never replaces a newer one.
   let listRequest = 0;
   async function loadList() {
@@ -214,10 +224,7 @@
       (result) => (areas = result.areas ?? []),
       () => (areas = []),
     );
-    tool('knowledge_list', { project }).then(
-      (result) => (claimIds = (result.claims ?? []).map((claim: Claim) => claim.id)),
-      () => (claimIds = []),
-    );
+    void loadClaimIds();
     tool('project_lineage_settings_get', { id: project }).then(
       (result) => (settings = result),
       () => (settings = null),
@@ -253,7 +260,8 @@
     pending: ReturnType<typeof setTimeout> | undefined;
   async function refresh() {
     lastRefresh = Date.now();
-    await Promise.all([loadList(), open ? loadDetail(open) : null]);
+    // loadDetail reloads the list once the first load has given one.
+    await Promise.all([open ? loadDetail(open) : null, !open || !studies ? loadList() : null]);
   }
   // A run changed (new history, a new state): refresh, at most every fifteen seconds.
   const refreshInterval = 15_000;
@@ -361,17 +369,26 @@
     attempt = $state(0),
     loadedFor = '';
   let detailRequest = 0;
+  /**
+   * Loads a study; the study list and the claim IDs reload with it, so a claim or study made
+   * since links in its text.
+   */
   async function loadDetail(id: string) {
     loadedFor = id;
     const request = ++detailRequest;
+    void loadClaimIds();
+    // The page's first list load is its own, which opens a linked study's status tab.
+    const listed = studies ? loadList() : null;
     try {
       const result: StudyDetail = await tool('study_get', { project, id });
-      if (request !== detailRequest) return;
-      detail = result;
-      detailError = '';
+      if (request === detailRequest) {
+        detail = result;
+        detailError = '';
+      }
     } catch (reason) {
       if (request === detailRequest) detailError = apiMessage(reason);
     }
+    await listed;
   }
   $effect(() => {
     const id = open;
@@ -678,6 +695,8 @@
   const defaultPanels = $derived(lineChart ? defaultStudyPanels(metrics, settings) : []);
   const reportPanels = $derived(usingDefaults ? defaultPanels : detail!.study.panels);
   const notesChunks = $derived(detail ? splitEmbeds(detail.study.notes) : []);
+  // Rendered chunk by chunk, so reference-style links resolve across embed lines.
+  const notesEnv = $derived(markdownEnv(markdown, notesChunks));
   const gridIds = $derived.by(() => {
     const embedded = detail ? embeddedIds(detail.study.notes) : new Set<string>();
     return reportPanels.filter((panel) => !embedded.has(panel.id)).map((panel) => panel.id);
@@ -688,31 +707,65 @@
     editingPanel = panel;
     panelEditorOpen = true;
   }
-  /** Saves one panel; a study showing the default charts stores them first, so they stay. */
+  /**
+   * One panel write of this page, made while the study was at `version`; the version after it.
+   * Panel writes have no version check, so an open draft begun on `version` moves on with a
+   * write that made exactly the next version: only a change made elsewhere makes it conflict.
+   */
+  async function panelWrite(
+    name: 'study_panel_save' | 'study_panel_remove',
+    args: { id: string; panel: ReportPanel | string; position?: number },
+    version: number,
+  ): Promise<number> {
+    const result = await tool(name, { project, ...args }),
+      next = result.study?.version;
+    if (typeof next !== 'number') return version;
+    if (result.status === 'updated' && next === version + 1) {
+      if (notesDraft?.version === version) notesDraft.version = next;
+      if (summaryDraft?.version === version) summaryDraft.version = next;
+      if (draft?.version === version && draft.id === args.id) draft.version = next;
+    }
+    return next;
+  }
+  /**
+   * Saves one panel; a study showing the default charts stores them first, so they stay, a
+   * changed one in its own place.
+   */
   async function savePanel(panel: ReportPanel, position?: number) {
     if (!detail) return;
-    const id = detail.study.id;
+    const id = detail.study.id,
+      place = usingDefaults ? defaultPanels.findIndex((item) => item.id === panel.id) : -1;
+    let version = detail.study.version;
     if (usingDefaults)
       for (const fallback of defaultPanels)
         if (fallback.id !== panel.id)
-          await tool('study_panel_save', { project, id, panel: storable(fallback) });
-    await tool('study_panel_save', {
-      project,
-      id,
-      panel: storable(panel),
-      ...(position === undefined ? {} : { position }),
-    });
+          version = await panelWrite(
+            'study_panel_save',
+            { id, panel: storable(fallback) },
+            version,
+          );
+    position ??= place >= 0 ? place : undefined;
+    await panelWrite(
+      'study_panel_save',
+      { id, panel: storable(panel), ...(position === undefined ? {} : { position }) },
+      version,
+    );
     await loadDetail(id);
   }
   /** Removes one panel; removing a default chart stores the others. */
   async function removePanel(panelId: string) {
     if (!detail) return;
     const id = detail.study.id;
+    let version = detail.study.version;
     if (usingDefaults)
       for (const fallback of defaultPanels)
         if (fallback.id !== panelId)
-          await tool('study_panel_save', { project, id, panel: storable(fallback) });
-    if (!usingDefaults) await tool('study_panel_remove', { project, id, panel: panelId });
+          version = await panelWrite(
+            'study_panel_save',
+            { id, panel: storable(fallback) },
+            version,
+          );
+    if (!usingDefaults) await panelWrite('study_panel_remove', { id, panel: panelId }, version);
     await loadDetail(id);
   }
   /** Opens references in the study's text in place: runs, claims and studies. */
@@ -1149,6 +1202,7 @@
     editable
     onsave={savePanel}
     onremove={removePanel}
+    removable={!usingDefaults || defaultPanels.length > 1}
     onedit={editPanel}
     refs={() => refs}
   />{/snippet}
@@ -1874,6 +1928,7 @@
                 <div class="studies-markdown" onclick={followReference}>
                   {#each notesChunks as chunk, index (index)}{#if chunk.kind === 'markdown'}{@html markdown.render(
                         chunk.text,
+                        notesEnv,
                       )}{:else}{@render panelSet('row', chunk.ids)}{/if}{/each}
                 </div>
               {:else}<p class="lineage-muted">{$t('studies.notes.empty')}</p>{/if}

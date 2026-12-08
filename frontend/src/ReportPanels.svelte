@@ -34,6 +34,7 @@
     editable,
     onsave,
     onremove,
+    removable = true,
     onedit,
     refs,
   }: {
@@ -55,6 +56,8 @@
     /** Inserts or replaces a panel by ID; `position` (0-based, in `panels`) moves it. */
     onsave: (panel: ReportPanel, position?: number) => Promise<void>;
     onremove: (id: string) => Promise<void>;
+    /** Whether the panel menus offer Delete. */
+    removable?: boolean;
     onedit: (panel: ReportPanel) => void;
     /** Links references in captions to runs, claims and studies (report-markdown.ts). */
     refs?: () => RefIndex;
@@ -67,11 +70,12 @@
   let width = $state(0),
     error = $state<Message>('');
   const byId = $derived(new Map(panels.map((panel) => [panel.id, panel])));
-  /** The panels shown, or the ID of an embedded panel the report does not have. */
+  /**
+   * The panels shown, or the ID of an embedded panel the report does not have; an ID or a panel
+   * listed twice shows once, so no two items share a key.
+   */
   let shown = $derived(
-    ids
-      ? ids.map((id) => byId.get(id) ?? id)
-      : (panels as (ReportPanel | string)[]),
+    ids ? [...new Set(ids)].map((id) => byId.get(id) ?? id) : [...byId.values()],
   );
   let present = $derived(shown.filter((item): item is ReportPanel => typeof item !== 'string'));
   // Two columns from a width that fits two readable charts; a row fits as many as it holds.
@@ -161,6 +165,7 @@
             count={layout === 'grid' ? present.length : 1}
             onedit={() => editable && onedit(item)}
             onremove={() => editable && void attempt(() => onremove(item.id))}
+            {removable}
             onduplicate={() => editable && duplicate(item)}
             onmove={(direction) => editable && layout === 'grid' && move(item, direction)}
             onsettings={editable

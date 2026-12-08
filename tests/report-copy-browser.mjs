@@ -7,7 +7,8 @@ import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
 // Copying a workspace panel into a claim's or a study's report: the panel menu's “Copy to study
 // or claim…”, a searchable list of targets, the settings the panel inherits from the workspace
-// and its section folded into its own, and the runs shown now kept only when asked.
+// and its section folded into its own, and the runs shown now kept only when asked. A report
+// that stores no panels keeps the default charts its page shows, stored before the copy.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-report-copy-'));
 const project = 'test/copy';
@@ -61,6 +62,7 @@ try {
       ],
     },
   });
+  await call('project_lineage_settings_update', { id: project, metric: 'train/loss' });
   await call('claim_save', {
     project,
     id: 'loss-falls',
@@ -104,7 +106,13 @@ try {
   if (tools.includes('claim_panel_save')) {
     await dialog.getByRole('button', { name: 'Copy panel', exact: true }).click();
     await expect(dialog.getByText('Copied to “Loss falls with width”.')).toBeVisible();
-    const [copied] = (await call('claim_get', { project, id: 'loss-falls' })).claim.panels;
+    const [kept, copied] = (await call('claim_get', { project, id: 'loss-falls' })).claim.panels;
+    // The default chart of the Lineage metric over the cited runs, stored first.
+    assert.deepEqual(
+      [kept.id, kept.metric, kept.settings.xAxis, kept.runs],
+      ['train-loss', 'train/loss', 'update', undefined],
+    );
+    assert.equal(copied.id, 'Train-loss');
     assert.equal(copied.metric, 'train/loss');
     assert.equal(copied.section, undefined);
     assert.equal(copied.runs, undefined);
@@ -123,7 +131,9 @@ try {
     await keepRuns.click();
     await dialog.getByRole('button', { name: 'Copy panel', exact: true }).click();
     await expect(dialog.getByText('Copied to “Width”.')).toBeVisible();
-    const [study] = (await call('study_get', { project, id: 'width-study' })).study.panels;
+    const [studyDefault, study] = (await call('study_get', { project, id: 'width-study' })).study
+      .panels;
+    assert.equal(studyDefault.id, 'train-loss');
     assert.deepEqual([...study.runs].sort(), runs.slice(0, 2));
     // The link opens the claim's report with the copied panel drawn.
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
@@ -131,7 +141,9 @@ try {
     await expect(
       page.locator(`.knowledge-panels [data-report-panel="${copied.id}"] canvas`).first(),
     ).toBeVisible();
-    checks.push('Copying into a study can keep the runs shown now; the claim draws the copy');
+    checks.push(
+      'Copying into a study can keep the runs shown now; the claim draws the copy; the default charts are kept',
+    );
   } else checks.push('SKIPPED copy writes: claim_panel_save is not in this build');
   await expect(page.locator('body')).toBeVisible();
   assert.deepEqual(errors, []);

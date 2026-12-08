@@ -102,7 +102,11 @@ has run longer than the baseline is not credited with its extra training. The ar
 window points whose progress lies within the baseline's logged progress range of that metric
 are paired with the baseline's value at the same progress, linearly interpolated between the
 baseline's neighbouring points. Progress is the Lineage settings' `progressKey`, read from the
-history record that logged the metric, and is expected to grow with the step. Each delta is
+history record that logged the metric. Where a run's progress goes back at some step, because
+it resumed from an earlier checkpoint in the same W&B run or its progress restarted at 0, the
+records from that step on replace its earlier records at progress values at least the new one,
+as a resume truncates the history it repeats. Both the baseline's curve and the arm's last
+window points are taken after those replacements. Each delta is
 `{value, at, baseline}`: the difference of the two means, the largest progress used and the
 baseline's mean. When either run never logged the progress key, or logs it only in records
 apart from the metric, the delta falls back to the difference of the recent means with `at`
@@ -168,8 +172,9 @@ randl studies panel remove --project team/navigation --id width --panel-id retur
 ```
 
 A study's notes and a claim's body can place report panels between paragraphs. A line holding
-only `::panel[ID]` tokens, separated by spaces, becomes one row of those panels; inside fenced
-code, or with other text on the line, it stays text. Panels placed this way are left out of the
+only `::panel[ID]` tokens, separated by spaces, becomes one row of those panels, an ID repeated
+on the line shown once; inside fenced code, or with other text on the line, it stays text.
+Reference-style links find their definitions anywhere in the text, across embed lines. Panels placed this way are left out of the
 **Panels** grid, which shows the rest. A Markdown image whose address is `run-file:RUN/path`
 shows a file of a run, where `RUN` is the full run ID or the run's ID within the project:
 
@@ -233,7 +238,9 @@ highlights the run in every panel.
 
 The **Panels** section shows the report panels, or a line chart of each study metric while the
 study has none. **Add panel** opens the panel editor with three more fields: the runs it shows,
-its width and its caption. Each panel's menu edits, duplicates, moves or deletes it. Evidence runs
+its width and its caption. Each panel's menu edits, duplicates, moves or deletes it. Changing a
+default chart stores all of them, the changed one in its place, and deleting one stores the
+others; a single default chart has no **Delete**. Evidence runs
 attached by hand follow, then the notes. **Attach run or diagnostic** attaches a run.
 The Lineage panel and a run's overview link to the studies the run belongs to.
 
@@ -317,7 +324,8 @@ orders the claims by last modification or creation instead, newest or oldest fir
 whose rows show their area and that time. The open claim shows beside the list with its body,
 its report panels and a link to the claim that superseded it. A claim without panels shows a
 chart of its cited runs on the Lineage metric, marking each cited update. **Add panel** adds a
-report panel; adding the first one keeps that default chart as a panel. **Supersede…** replaces
+report panel; adding the first one, or changing the default chart, keeps that chart as a panel,
+and the default chart alone has no **Delete**. **Supersede…** replaces
 the open claim.
 
 ## Areas

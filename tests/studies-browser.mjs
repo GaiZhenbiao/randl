@@ -554,9 +554,16 @@ try {
     'inconclusive',
   );
   elsewhere = true;
+  // The Knowledge page takes the parameters off its URL once it has read them, so the URL is
+  // caught as the page navigates to it.
+  let distillURL = '';
+  const distilled = page.waitForEvent('framenavigated', {
+    predicate: (frame) =>
+      frame === page.mainFrame() && /\/knowledge\?/.test((distillURL = frame.url())),
+  });
   await prompt.getByRole('button', { name: 'Distill claim' }).click();
-  await expect(page).toHaveURL(/\/knowledge\?/);
-  const distill = new URL(page.url()).searchParams;
+  await distilled;
+  const distill = new URL(distillURL).searchParams;
   assert.equal(distill.get('new'), '1');
   assert.equal(distill.get('study'), 'wider-heads');
   assert.equal(distill.get('area'), 'Model');
@@ -595,6 +602,139 @@ try {
   await expect(page).toHaveURL(/\/studies\?study=wider-heads/);
   checks.push('The run page’s study chips open the study');
 
+  // An ID repeated on one embed line shows once there, and again on another line; reference
+  // links resolve across embed lines.
+  await call('study_save', {
+    project,
+    id: 'report-checks',
+    title: 'Report checks',
+    status: 'active',
+    baseline: base,
+    metrics: [metric, 'loss'],
+    notes: [
+      '::panel[audit-rate] ::panel[audit-rate]',
+      'See [the doc][d]; late-claim is not yet a claim.',
+      '::panel[audit-rate]',
+      '[d]: https://example.com/d',
+    ].join('\n'),
+  });
+  await page.goto(`${origin}/${project}/studies?study=report-checks`);
+  await expect(dossier.locator('#studies-title')).toHaveText('Report checks');
+  const checkNotes = dossier.locator('.studies-notes');
+  await expect(checkNotes.locator('[data-report-panel="audit-rate"] [data-panel-id]')).toHaveCount(
+    2,
+  );
+  await expect(checkNotes.locator('a[href="https://example.com/d"]')).toHaveText('the doc');
+  await expect(checkNotes.locator('a[data-ref-kind="claim"]')).toHaveCount(0);
+  checks.push('A repeated embed shows once per line; reference links resolve across embeds');
+
+  // Changing a default chart stores the defaults with the changed one in its place, and an open
+  // edit of the current state follows both writes; the study's reload links a claim made since.
+  await call('claim_save', { project, id: 'late-claim', title: 'Late', status: 'established' });
+  await dossier.getByRole('button', { name: 'Edit current state' }).click();
+  await dossier.getByLabel('Current state (Markdown)').fill('Saved after the chart writes.');
+  const firstRate = checkNotes.locator('[data-report-panel="audit-rate"]').first();
+  await firstRate.hover();
+  await firstRate.getByRole('button', { name: 'Panel settings', exact: true }).click();
+  const editing = page.getByRole('dialog', { name: 'Panel settings', exact: true });
+  await expect(editing.locator('.metric-picker')).toHaveAttribute('aria-busy', 'false');
+  await editing.getByLabel('Title', { exact: true }).fill('Audit rate');
+  await editing.getByRole('button', { name: 'Save panel', exact: true }).click();
+  await expect(firstRate.locator('h3')).toHaveText('Audit rate');
+  const checkOrder = async () =>
+    (await call('study_get', { project, id: 'report-checks' })).study.panels.map((item) => item.id);
+  assert.deepEqual(await checkOrder(), ['audit-rate', 'loss']);
+  await expect(checkNotes.locator('a[data-ref-kind="claim"]')).toHaveText('late-claim');
+  await dossier.getByRole('button', { name: 'Save current state' }).click();
+  await expect(dossier.locator('.studies-summary')).toContainText('Saved after the chart writes.');
+  checks.push(
+    'An edited default chart keeps its place, an open edit follows the writes, and a reload links a claim made since',
+  );
+
+  // A panel action of this page keeps an open notes draft saving; a change made elsewhere
+  // still makes it conflict.
+  const lossCard = panels.locator('[data-report-panel="loss"]');
+  const duplicateLoss = async () => {
+    await lossCard.hover();
+    await lossCard.getByRole('button', { name: 'Panel actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
+  };
+  await checkNotes.getByRole('button', { name: 'Edit notes' }).click();
+  await checkNotes.getByRole('textbox').fill('Kept across a panel write.');
+  await duplicateLoss();
+  await expect.poll(checkOrder).toEqual(['audit-rate', 'loss', 'loss-2']);
+  await checkNotes.getByRole('button', { name: 'Save notes' }).click();
+  await expect(checkNotes).toContainText('Kept across a panel write.');
+  await checkNotes.getByRole('button', { name: 'Edit notes' }).click();
+  await checkNotes.getByRole('textbox').fill('Refused after a change elsewhere.');
+  await call('study_panel_save', {
+    project,
+    id: 'report-checks',
+    panel: { id: 'elsewhere', plugin: 'line', metric },
+  });
+  await duplicateLoss();
+  await expect.poll(checkOrder).toEqual(['audit-rate', 'loss', 'loss-3', 'loss-2', 'elsewhere']);
+  await checkNotes.getByRole('button', { name: 'Save notes' }).click();
+  await expect(dossier.getByText('This study changed')).toBeVisible();
+  await checkNotes.getByRole('button', { name: 'Cancel' }).click();
+  // The conclude form saves against the version shown when it is submitted.
+  await dossier.getByRole('button', { name: 'Status: Active' }).click();
+  await page.getByRole('menuitem', { name: 'Concluded' }).click();
+  const concludeForm = dossier.locator('.studies-conclude');
+  await concludeForm.getByText('Adopted', { exact: true }).click();
+  await duplicateLoss();
+  await expect.poll(checkOrder).toContain('loss-4');
+  await concludeForm.getByRole('button', { name: 'Conclude study' }).click();
+  await expect(dossier.getByRole('button', { name: 'Outcome: Adopted' })).toBeVisible();
+  checks.push(
+    'Own panel writes keep notes and conclude saving; a change elsewhere still conflicts',
+  );
+
+  // Deleting one of several default charts stores the others; a lone default chart offers no
+  // Delete.
+  await call('study_save', {
+    project,
+    id: 'report-delete',
+    title: 'Report delete',
+    status: 'active',
+    baseline: base,
+    metrics: [metric, 'loss'],
+  });
+  await page.goto(`${origin}/${project}/studies?study=report-delete`);
+  await expect(dossier.locator('#studies-title')).toHaveText('Report delete');
+  await lossCard.hover();
+  await lossCard.getByRole('button', { name: 'Panel actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete panel', exact: true }).click();
+  await expect(panels.locator('[data-report-panel]')).toHaveCount(1);
+  assert.deepEqual(
+    (await call('study_get', { project, id: 'report-delete' })).study.panels.map((item) => item.id),
+    ['audit-rate'],
+  );
+  await call('study_save', {
+    project,
+    id: 'report-delete',
+    metrics: [metric],
+    panels: [],
+  });
+  await page.reload();
+  await expect(panels.locator('[data-report-panel]')).toHaveCount(1);
+  await ratePanel.hover();
+  await ratePanel.getByRole('button', { name: 'Panel actions', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Duplicate', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Delete panel', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  checks.push('Deleting a default chart stores the others; a lone default chart has no Delete');
+
+  // A link to a study opens its status tab, though opening it reloads the list too.
+  await page.goto(`${origin}/${project}/studies?study=cosine-lr`);
+  await expect(dossier.locator('#studies-title')).toHaveText('Cosine learning rate');
+  await expect(controls.getByRole('tab', { name: /^Backlog/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(rows.filter({ hasText: 'Cosine learning rate' })).toBeVisible();
+  checks.push('A link to a study opens on its status tab');
+
   // Phone width: filters move into a popover; the dossier takes the page with a Back button.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
@@ -613,8 +753,9 @@ try {
   );
   checks.push('At phone width the filters fold into a popover and the dossier has a Back button');
 
-  // The refused notes save is the only failed request.
+  // The two refused notes saves are the only failed requests.
   assert.deepEqual(errors, [
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
     'Failed to load resource: the server responded with a status of 409 (Conflict)',
   ]);
   console.log(JSON.stringify({ checks }, null, 2));

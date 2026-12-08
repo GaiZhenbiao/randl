@@ -59,7 +59,9 @@ switch the view to **manual**. Hide metrics by name or pattern.
 settings the panel inherits from the workspace and its section are folded into its own, so it
 draws the same way there. By default it draws the report's own runs: a study's visible arms
 and baseline, or a claim's cited runs. Turn on **Draw only the runs shown now** to keep the runs
-the workspace shows instead, up to 100.
+the workspace shows instead, up to 100. A report that stores no panels shows default charts
+(one line chart per study metric, or a claim's chart of the Lineage metric), so copying into it
+first stores those charts and then adds the copy after them, and the report keeps showing them.
 
 ## Plot settings
 

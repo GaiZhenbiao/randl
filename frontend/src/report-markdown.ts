@@ -21,7 +21,8 @@ const fenceOpen = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
  * Splits report Markdown at lines made only of `::panel[ID]` tokens, outside fenced code
- * blocks. Each such line becomes one row of panels; the Markdown between keeps its text.
+ * blocks. Each such line becomes one row of panels, an ID repeated in it kept once; the
+ * Markdown between keeps its text.
  */
 export function splitEmbeds(source: string): ReportChunk[] {
   const chunks: ReportChunk[] = [];
@@ -46,13 +47,27 @@ export function splitEmbeds(source: string): ReportChunk[] {
     } else if (marker) fence = { char: marker[0], length: marker.length };
     else if (embedLine.test(line)) {
       flush();
-      chunks.push({ kind: 'panels', ids: [...line.matchAll(embedTokens)].map((m) => m[1]) });
+      chunks.push({
+        kind: 'panels',
+        ids: [...new Set([...line.matchAll(embedTokens)].map((m) => m[1]))],
+      });
       continue;
     }
     lines.push(line);
   }
   flush();
   return chunks;
+}
+
+/**
+ * The markdown-it environment for rendering a report's chunks one by one: every chunk is parsed
+ * into it in order, so a reference-style link finds its definition in another chunk, the first
+ * definition of a label winning as in one document. Pass it to each `render`.
+ */
+export function markdownEnv(md: MarkdownIt, chunks: ReportChunk[]): Record<string, unknown> {
+  const env: Record<string, unknown> = {};
+  for (const chunk of chunks) if (chunk.kind === 'markdown') md.parse(chunk.text, env);
+  return env;
 }
 
 /** The IDs of every panel the Markdown embeds. */

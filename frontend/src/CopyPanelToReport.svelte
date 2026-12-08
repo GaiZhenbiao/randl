@@ -1,7 +1,8 @@
 <script lang="ts">
   // Copies a workspace panel into a study's or a claim's report (docs/guides/workspace.md): the
   // settings it inherits from the workspace and its section fold into its own, so it looks the
-  // same there; it may keep the runs shown now, else it draws the report's default runs.
+  // same there; it may keep the runs shown now, else it draws the report's default runs. A
+  // report that stores no panels keeps the default charts its page shows, stored first.
   import { onMount } from 'svelte';
   import {
     Checkbox,
@@ -12,10 +13,16 @@
     Search,
     Tag,
   } from 'carbon-components-svelte';
-  import { apiMessage, tool } from './api';
+  import { api, apiMessage, tool } from './api';
   import { t, type Message, type MessageKey } from './i18n';
   import type { SettingsLayer } from './plot-settings';
-  import { reportPanelOf, reportRunLimit, type ReportPanel } from './report-panels';
+  import {
+    defaultClaimPanels,
+    defaultStudyPanels,
+    reportPanelOf,
+    reportRunLimit,
+    type ReportPanel,
+  } from './report-panels';
   import { pageURL } from './routes';
   import type { Panel, Plugin, Run } from './types';
 
@@ -97,16 +104,47 @@
   let target = $derived((targets[kind] ?? []).find((item) => item.id === chosen));
   let shownRuns = $derived(runs.slice(0, reportRunLimit));
 
+  type Report = {
+    id: string;
+    panels?: ReportPanel[];
+    metrics_effective?: string[];
+    citations?: { run: string }[];
+  };
+  /**
+   * The charts a report's page shows while it stores no panels (ReportPanels.svelte): for a
+   * study, one line chart per metric; for a claim, the Lineage metric's chart when one of its
+   * cited runs logged that metric. None while the line plugin is off.
+   */
+  async function shownDefaults(which: Kind, record: Report): Promise<ReportPanel[]> {
+    if (record.panels?.length || !plugins.some((item) => item.id === 'line' && item.enabled))
+      return [];
+    const settings = await tool('project_lineage_settings_get', { id: project });
+    if (which === 'study') return defaultStudyPanels(record.metrics_effective ?? [], settings);
+    const cited = [...new Set((record.citations ?? []).map((citation) => citation.run))];
+    if (!settings.metric || !cited.length) return [];
+    let logged = true;
+    try {
+      logged = ((await api('/api/metrics', { runs: cited })).metrics ?? []).includes(
+        settings.metric,
+      );
+    } catch {
+      // As the page does, a run whose metrics cannot be read counts as logging it.
+    }
+    return logged ? defaultClaimPanels(settings.metric, settings) : [];
+  }
   async function copy() {
     if (!target || saving) return;
     saving = true;
     error = '';
     try {
-      const record =
+      // Read now, not when the dialog opened, so panels stored since are kept.
+      const records: Report[] =
         kind === 'study'
-          ? (await tool('study_get', { project, id: target.id })).study
-          : (await tool('claim_get', { project, id: target.id })).claim;
-      const taken = ((record?.panels ?? []) as ReportPanel[]).map((item) => item.id);
+          ? (await tool('studies_list', { project })).studies
+          : (await tool('knowledge_list', { project })).claims;
+      const record = records.find((item) => item.id === target.id),
+        defaults = record ? await shownDefaults(kind, record) : [],
+        taken = [...(record?.panels ?? []), ...defaults].map((item) => item.id);
       const copied = reportPanelOf(
         $state.snapshot(panel) as Panel,
         $state.snapshot(inherited) as SettingsLayer[],
@@ -114,11 +152,10 @@
         taken,
         includeRuns ? shownRuns.map((run) => run.id) : undefined,
       );
-      await tool(kind === 'study' ? 'study_panel_save' : 'claim_panel_save', {
-        project,
-        id: target.id,
-        panel: copied,
-      });
+      const save = kind === 'study' ? 'study_panel_save' : 'claim_panel_save';
+      for (const fallback of defaults)
+        await tool(save, { project, id: target.id, panel: fallback });
+      await tool(save, { project, id: target.id, panel: copied });
       done = { kind, id: target.id, title: target.title };
     } catch (reason) {
       error = apiMessage(reason);

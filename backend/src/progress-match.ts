@@ -1,7 +1,10 @@
 // An arm's metric against its baseline's at matched progress, for study_get's deltas
-// (docs/guides/ledger.md). Reads are bounded: the arm's last points, the progress logged with
-// them, and the baseline's points around those progress values. Progress is expected to grow
-// with the step, as an update counter does.
+// (docs/guides/ledger.md). Progress usually grows with the step, as an update counter does, and
+// then reads are bounded: the arm's last points, the progress logged with them, and the
+// baseline's points around those progress values. Where a run's progress goes back (a resume
+// from an earlier checkpoint in the same W&B run, or a restart at 0), the records from that step
+// on replace its earlier records at progress values at least the new one, and that run's metric
+// is read whole.
 import type { HistoryStore } from './history-store.js';
 
 type Point = { step: number; value: number };
@@ -15,16 +18,24 @@ const unpairedPasses = 2;
 
 export class ProgressMatch {
   private ranges = new Map<string, { lo: number; hi: number } | null>();
+  private lines = new Map<string, Paired[] | null>();
   private present = new Map<string, boolean>();
+  private found = new Map<string, Point[]>();
+  /**
+   * `decreases` gives the points at which a run's progress series falls below the value before
+   * it (HistoryStore.decreases, which the caller may cache by the run's revision).
+   */
   constructor(
     private readonly history: HistoryStore,
     private readonly key: string,
     private readonly window: number,
+    private readonly decreases: (run: string) => Point[] = (run) => history.decreases(run, key),
   ) {}
   /**
    * The arm's last `window` points whose progress lies within the baseline's logged progress
    * range of the metric, against the baseline interpolated at each of those progress values:
-   * the difference of the means, the baseline's mean and the largest progress used. When
+   * the difference of the means, the baseline's mean and the largest progress used. A run
+   * whose progress went back counts only its records after each resume (see `line`). When
    * either run does not log the progress key with the metric, the difference of the recent
    * means with `at` null. Null when neither gives a value.
    */
@@ -40,12 +51,23 @@ export class ProgressMatch {
         ? { value: armRecent - baseRecent, at: null, baseline: baseRecent }
         : null;
     if (!this.hasProgress(arm) || !this.hasProgress(baseline)) return recent();
-    const range = this.range(baseline, metric);
-    if (!range) return recent();
-    const points = this.armPoints(arm, metric, range);
+    // A run whose progress went back is read whole, as one curve after its resumes.
+    const line = this.resets(baseline).length ? this.baselineLine(baseline, metric) : undefined;
+    if (line === null) return recent();
+    const range = line
+      ? line.length
+        ? { lo: line[0].x, hi: line.at(-1)!.x }
+        : null
+      : this.range(baseline, metric);
+    if (!range) return line ? null : recent();
+    const points = this.resets(arm).length
+      ? this.armLine(arm, metric, range)
+      : this.armPoints(arm, metric, range);
     if (!points) return recent();
     if (!points.length) return null;
-    const reference = this.baselineAt(baseline, metric, points),
+    const reference = line
+        ? points.map((point) => interpolate(line, point.x))
+        : this.baselineAt(baseline, metric, points),
       pairs = points.flatMap((point, index) =>
         reference[index] === undefined
           ? []
@@ -67,6 +89,55 @@ export class ProgressMatch {
     let found = this.present.get(run);
     if (found === undefined) this.present.set(run, (found = this.history.hasPoints(run, this.key)));
     return found;
+  }
+  /** The points at which a run's progress went back; none for `_step`. */
+  private resets(run: string) {
+    if (this.key === '_step') return [];
+    let found = this.found.get(run);
+    if (!found) this.found.set(run, (found = this.decreases(run)));
+    return found;
+  }
+  /**
+   * A run's paired points after its resumes, oldest first: a point is kept unless a later
+   * decrease of its progress reached its progress or below it. What is kept grows in progress.
+   * Null when the metric has points but none holds progress.
+   */
+  private line(run: string, metric: string): Paired[] | null {
+    const { steps, values } = this.history.series(run, metric),
+      // A late point in the tail may be older than a sealed block.
+      points = this.paired(
+        run,
+        Array.from(steps, (step, index) => ({ step, value: values[index] })).sort(
+          (a, b) => a.step - b.step,
+        ),
+      ),
+      resets = this.resets(run),
+      kept: Paired[] = [];
+    if (steps.length && !points.length) return null;
+    let next = resets.length - 1,
+      floor = Infinity;
+    for (let index = points.length - 1; index >= 0; index--) {
+      const point = points[index];
+      for (; next >= 0 && resets[next].step > point.step; next--)
+        floor = Math.min(floor, resets[next].value);
+      if (point.x < floor) kept.push(point);
+    }
+    return kept.reverse();
+  }
+  private baselineLine(baseline: string, metric: string) {
+    const key = baseline + '\0' + metric;
+    if (!this.lines.has(key)) this.lines.set(key, this.line(baseline, metric));
+    return this.lines.get(key) as Paired[] | null;
+  }
+  /**
+   * The last `window` points of an arm's line within the range, oldest first; null when its
+   * metric has points but none holds progress.
+   */
+  private armLine(arm: string, metric: string, range: { lo: number; hi: number }) {
+    const line = this.line(arm, metric);
+    return line
+      ? line.filter((point) => point.x >= range.lo && point.x <= range.hi).slice(-this.window)
+      : null;
   }
   /** Points paired with the progress logged at their steps; unpaired and non-finite ones are left out. */
   private paired(run: string, points: Point[]): Paired[] {
@@ -174,20 +245,26 @@ export class ProgressMatch {
         baseline,
         Array.from(steps, (step, index) => ({ step, value: values[index] })),
       ).sort((a, b) => a.x - b.x || a.step - b.step);
-    return xs.map((x) => {
-      // The first point at or past x.
-      let lo = 0,
-        hi = line.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (line[mid].x < x) lo = mid + 1;
-        else hi = mid;
-      }
-      const above = line[lo],
-        below = line[lo - 1];
-      if (above?.x === x) return above.value;
-      if (!above || !below) return undefined;
-      return below.value + ((above.value - below.value) * (x - below.x)) / (above.x - below.x);
-    });
+    return xs.map((x) => interpolate(line, x));
   }
+}
+
+/**
+ * A line's value at progress x, the line ordered by progress: an exact match takes that point,
+ * else the line between its neighbours. Undefined where it has no neighbour on one side.
+ */
+function interpolate(line: Paired[], x: number) {
+  // The first point at or past x.
+  let lo = 0,
+    hi = line.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (line[mid].x < x) lo = mid + 1;
+    else hi = mid;
+  }
+  const above = line[lo],
+    below = line[lo - 1];
+  if (above?.x === x) return above.value;
+  if (!above || !below) return undefined;
+  return below.value + ((above.value - below.value) * (x - below.x)) / (above.x - below.x);
 }

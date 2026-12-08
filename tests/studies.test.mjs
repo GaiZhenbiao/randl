@@ -1885,6 +1885,102 @@ test('study_get matches each arm with its baseline at the same progress', async 
   assert.equal(arms.find((item) => item.id === 'e/p/offset').values['eval/return'], 100);
 });
 
+// Progress that goes back: a run resumed from an earlier checkpoint in the same W&B run, or one
+// whose progress restarted at 0. The records from that step on replace the earlier ones at
+// progress values at least the new one.
+async function resumed(t, window, runs) {
+  const { server, call } = await fixture(t);
+  await call('project_lineage_settings_update', { id: 'e/p', metric: 'eval/return', window });
+  // Each segment: [first update, last update, value(update)], or a record of progress alone.
+  const rows = (segments) => {
+    const out = [];
+    for (const segment of segments)
+      if (typeof segment === 'number') out.push({ _step: out.length, update: segment });
+      else
+        for (let update = segment[0]; update <= segment[1]; update += segment[3] ?? 100)
+          out.push({ _step: out.length, update, 'eval/return': segment[2](update) });
+    return out;
+  };
+  await run(server, 'base', { rows: rows(runs.base) });
+  await call('study_save', { project: 'e/p', id: 's', baseline: 'e/p/base' });
+  for (const [name, segments] of Object.entries(runs))
+    if (name !== 'base')
+      await run(server, name, { config: { lineage: { study: 's' } }, rows: rows(segments) });
+  const { arms } = await call('study_get', { project: 'e/p', id: 's' });
+  return (id) => arms.find((item) => item.id === 'e/p/' + id).deltas['eval/return'];
+}
+const close = (actual, expected) => {
+  assert.ok(actual, 'a matched delta');
+  for (const key of Object.keys(expected))
+    assert.ok(
+      Math.abs(actual[key] - expected[key]) < 1e-9,
+      `${key}: ${actual[key]} ≠ ${expected[key]}`,
+    );
+};
+
+test('matched progress follows a baseline resumed from an earlier checkpoint', async (t) => {
+  // The baseline ran to 1500, then resumed from 1000 and ran to 2000 with other values; the
+  // arm ends at 1300, so it meets only the resumed segment (u / 100 + 50).
+  const delta = await resumed(t, 3, {
+    base: [
+      [0, 1500, (u) => u / 100],
+      [1000, 2000, (u) => u / 100 + 50],
+    ],
+    arm: [[0, 1300, () => 0]],
+    // Its last three points cross the resume: 900 from the first segment, 950 between 900 (9)
+    // and 1000 (60), and 1000 from the resumed one.
+    across: [[0, 1000, () => 1, 50]],
+  });
+  close(delta('arm'), { value: -62, at: 1300, baseline: 62 });
+  close(delta('across'), { value: 1 - 103.5 / 3, at: 1000, baseline: 103.5 / 3 });
+});
+
+test('matched progress follows a baseline whose progress restarted at 0', async (t) => {
+  // The restart logs its progress alone first, so its first metric point is at 100: every
+  // earlier point is replaced, including the one at 0, and the arm's point at 50 lies outside.
+  const delta = await resumed(t, 4, {
+    base: [[0, 1000, (u) => u / 100], 0, [100, 1000, (u) => u / 100 + 100]],
+    arm: [[0, 200, () => 0, 50]],
+  });
+  close(delta('arm'), { value: -101.5, at: 200, baseline: 101.5 });
+});
+
+test('matched progress takes a resumed arm’s last points after the resume', async (t) => {
+  // The arm ran to 1000, then resumed from 600 and ran to 900: its last five points are 500
+  // from the first segment and 600 to 900 from the resumed one.
+  const delta = await resumed(t, 5, {
+    base: [[0, 2000, (u) => u / 100]],
+    arm: [
+      [0, 1000, () => 100],
+      [600, 900, () => 200],
+    ],
+  });
+  close(delta('arm'), { value: (100 + 4 * 200) / 5 - 7, at: 900, baseline: 7 });
+});
+
+test('matched progress finds a resume in sealed history blocks', async (t) => {
+  const { server, call } = await fixture(t);
+  await call('project_lineage_settings_update', { id: 'e/p', metric: 'eval/return', window: 5 });
+  // Three thousand updates, then a resume from 1000 for three thousand more.
+  const rows = Array.from({ length: 6000 }, (_, i) => {
+    const update = i < 3000 ? i : i - 2000;
+    return { _step: i, update, 'eval/return': i < 3000 ? update : update + 10000 };
+  });
+  await run(server, 'base', { rows });
+  await call('study_save', { project: 'e/p', id: 's', baseline: 'e/p/base' });
+  await run(server, 'arm', {
+    config: { lineage: { study: 's' } },
+    rows: Array.from({ length: 1501 }, (_, i) => ({ _step: i, update: i, 'eval/return': i + 5 })),
+  });
+  while (await server.db.call('storageMaintain', 60000));
+  const { arms } = await call('study_get', { project: 'e/p', id: 's' });
+  close(arms.find((item) => item.id === 'e/p/arm').deltas['eval/return'], {
+    value: 5 - 10000,
+    at: 1500,
+    baseline: 1500 - 2 + 10000,
+  });
+});
+
 test('matched progress reads sealed history blocks', async (t) => {
   const { directory, server, call } = await fixture(t);
   await call('project_lineage_settings_update', { id: 'e/p', metric: 'eval/return', window: 5 });
