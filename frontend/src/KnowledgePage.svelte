@@ -1904,6 +1904,23 @@
   }
   .knowledge-body :global(p),
   .knowledge-body :global(ul),
+  .knowledge-body :global(table) {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .knowledge-body :global(:is(th, td)) {
+    padding: 4px 12px;
+    border: 1px solid var(--cds-ui-03);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .knowledge-body :global(th) {
+    font-weight: 600;
+    background: var(--cds-ui-01);
+  }
   .knowledge-body :global(ol) {
     margin-bottom: 8px;
   }

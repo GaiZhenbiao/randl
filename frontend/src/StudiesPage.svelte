@@ -2708,6 +2708,23 @@
     font-family: 'IBM Plex Mono', monospace;
     font-size: 13px;
   }
+  .studies-markdown :global(table) {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .studies-markdown :global(:is(th, td)) {
+    padding: 4px 12px;
+    border: 1px solid var(--cds-ui-03);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .studies-markdown :global(th) {
+    font-weight: 600;
+    background: var(--cds-ui-01);
+  }
   .studies-markdown :global(h1),
   .studies-markdown :global(h2),
   .studies-markdown :global(h3),
