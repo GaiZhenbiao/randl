@@ -466,6 +466,13 @@ try {
   const concluded = (await call('study_get', { project, id: 'wider-heads' })).study;
   assert.equal(concluded.status, 'concluded');
   assert.equal(concluded.outcome, 'adopted');
+  await dossier.getByRole('button', { name: 'Outcome: Adopted' }).click();
+  await page.getByRole('menuitem', { name: 'Inconclusive' }).click();
+  await expect(dossier.getByRole('button', { name: 'Outcome: Inconclusive' })).toBeVisible();
+  assert.equal(
+    (await call('study_get', { project, id: 'wider-heads' })).study.outcome,
+    'inconclusive',
+  );
   elsewhere = true;
   await prompt.getByRole('button', { name: 'Distill claim' }).click();
   await expect(page).toHaveURL(/\/knowledge\?/);
