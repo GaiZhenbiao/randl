@@ -40,7 +40,7 @@
   import { date, dateMinute, number, t, type Message, type MessageKey } from './i18n';
   import type { Claim, ClaimStatus, ClaimValidity, StudySummary } from './lineage-graph';
   import { readSort, syncSortParam, timeComparator } from './list-sort';
-  import { buildRefIndex, embeddedIds, linkify, splitEmbeds } from './report-markdown';
+  import { buildRefIndex, embeddedIds, linkify, markdownEnv, splitEmbeds } from './report-markdown';
   import { defaultClaimPanels, storable, type ReportPanel } from './report-panels';
   import { pageURL } from './routes';
   import { runColors } from './run-name';
@@ -489,6 +489,8 @@
     ),
   );
   let bodyChunks = $derived(current ? splitEmbeds(current.body) : []);
+  // Rendered chunk by chunk, so reference-style links resolve across embed lines.
+  let bodyEnv = $derived(markdownEnv(markdown, bodyChunks));
   let gridIds = $derived.by(() => {
     const embedded = current ? embeddedIds(current.body) : new Set<string>();
     return reportPanels.filter((panel) => !embedded.has(panel.id)).map((panel) => panel.id);
@@ -499,27 +501,71 @@
     editingPanel = panel;
     panelEditorOpen = true;
   }
-  /** Saves one panel; a claim showing the default chart stores it first, so it stays. */
+  /**
+   * One panel write of this page, made while the claim was at `version`; the version after it.
+   * Panel writes have no version check, so an open edit begun on `version` moves on with a write
+   * that made exactly the next version: only a change made elsewhere makes it conflict.
+   */
+  async function panelWrite(
+    name: 'claim_panel_save' | 'claim_panel_remove',
+    args: { id: string; panel: ReportPanel | string; position?: number },
+    version: number,
+  ): Promise<number> {
+    const result = await tool(name, { project, ...args }),
+      next = result.claim?.version;
+    if (typeof next !== 'number') return version;
+    if (
+      result.status === 'updated' &&
+      next === version + 1 &&
+      draft?.version === version &&
+      draft.id === args.id
+    )
+      draft.version = next;
+    return next;
+  }
+  /**
+   * Saves one panel; a claim showing the default chart stores it first, so it stays, a changed
+   * one in its own place.
+   */
   async function savePanel(panel: ReportPanel, position?: number) {
     const claim = current;
     if (!claim) return;
+    const place = usingDefaults ? defaultPanels.findIndex((item) => item.id === panel.id) : -1;
+    let version = claim.version;
     if (usingDefaults)
       for (const fallback of defaultPanels)
         if (fallback.id !== panel.id)
-          await tool('claim_panel_save', { project, id: claim.id, panel: storable(fallback) });
-    await tool('claim_panel_save', {
-      project,
-      id: claim.id,
-      panel: storable(panel),
-      ...(position === undefined ? {} : { position }),
-    });
+          version = await panelWrite(
+            'claim_panel_save',
+            { id: claim.id, panel: storable(fallback) },
+            version,
+          );
+    position ??= place >= 0 ? place : undefined;
+    await panelWrite(
+      'claim_panel_save',
+      { id: claim.id, panel: storable(panel), ...(position === undefined ? {} : { position }) },
+      version,
+    );
     await load();
   }
+  /**
+   * Removes one panel; removing a default chart stores the others. A lone default chart offers
+   * no Delete, since it shows while the claim stores no panels.
+   */
   async function removePanel(id: string) {
     const claim = current;
-    // The default chart is not stored; it shows while the claim has no panels of its own.
-    if (!claim || usingDefaults) return;
-    await tool('claim_panel_remove', { project, id: claim.id, panel: id });
+    if (!claim) return;
+    let version = claim.version;
+    if (usingDefaults)
+      for (const fallback of defaultPanels)
+        if (fallback.id !== id)
+          version = await panelWrite(
+            'claim_panel_save',
+            { id: claim.id, panel: storable(fallback) },
+            version,
+          );
+    if (!usingDefaults)
+      await panelWrite('claim_panel_remove', { id: claim.id, panel: id }, version);
     await load();
   }
   /** Opens references in claim text in place: runs, claims and studies. */
@@ -784,6 +830,7 @@
     editable
     onsave={savePanel}
     onremove={removePanel}
+    removable={!usingDefaults || defaultPanels.length > 1}
     onedit={editPanel}
     refs={() => refs}
   />{/snippet}
@@ -901,6 +948,7 @@
     <div class="knowledge-body" onclick={followReference}>
       {#each bodyChunks as chunk, index (index)}{#if chunk.kind === 'markdown'}{@html markdown.render(
             chunk.text,
+            bodyEnv,
           )}{:else if ownPanels}{@render panelSet('row', chunk.ids)}{/if}{/each}
     </div>
     {#if ownPanels}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->

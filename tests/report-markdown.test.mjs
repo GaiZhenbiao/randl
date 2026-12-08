@@ -13,7 +13,7 @@ async function load(name, imports = {}) {
     js = js.replaceAll(`'${specifier}'`, `'${url}'`);
   return 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
 }
-const { splitEmbeds, embeddedIds, linkify, buildRefIndex, runFileURL } = await import(
+const { splitEmbeds, embeddedIds, linkify, buildRefIndex, runFileURL, markdownEnv } = await import(
   await load('report-markdown')
 );
 const plotSettings = await load('plot-settings', { './chart-math': await load('chart-math') });
@@ -56,6 +56,28 @@ test('lines made only of panel embeds become rows; fenced code keeps them as tex
     { kind: 'panels', ids: ['x'] },
     { kind: 'panels', ids: ['y'] },
   ]);
+});
+
+test('an ID repeated in one embed line shows once there, and again in another line', () => {
+  assert.deepEqual(splitEmbeds('::panel[a] ::panel[b] ::panel[a]\n\n::panel[a] ::panel[a]'), [
+    { kind: 'panels', ids: ['a', 'b'] },
+    { kind: 'panels', ids: ['a'] },
+  ]);
+  assert.deepEqual([...embeddedIds('::panel[a] ::panel[a]')], ['a']);
+});
+
+test('reference-style links resolve across embed lines', () => {
+  const md = new MarkdownIt({ html: false }),
+    chunks = splitEmbeds(
+      'See [the paper][p] and [later][q].\n::panel[a]\n[p]: https://example.com/p\n\n' +
+        '[q]: https://example.com/q\n::panel[b]\n[p]: https://example.com/other',
+    ),
+    env = markdownEnv(md, chunks),
+    html = chunks.map((chunk) => (chunk.kind === 'markdown' ? md.render(chunk.text, env) : ''));
+  assert.match(html[0], /<a href="https:\/\/example.com\/p">the paper<\/a>/);
+  assert.match(html[0], /<a href="https:\/\/example.com\/q">later<\/a>/);
+  // Without the shared environment the first chunk has no definitions.
+  assert.doesNotMatch(md.render(chunks[0].text), /<a /);
 });
 
 const runs = [

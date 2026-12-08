@@ -29,8 +29,7 @@ export class ProgressMatch {
     private readonly history: HistoryStore,
     private readonly key: string,
     private readonly window: number,
-    private readonly decreases: (run: string) => Point[] = (run) =>
-      history.decreases(run, key),
+    private readonly decreases: (run: string) => Point[] = (run) => history.decreases(run, key),
   ) {}
   /**
    * The arm's last `window` points whose progress lies within the baseline's logged progress

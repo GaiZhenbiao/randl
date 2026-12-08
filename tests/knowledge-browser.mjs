@@ -371,6 +371,33 @@ try {
     'An embedded panel mounts between its paragraphs, not again below; v123 and a claim ID in the body open the run and the claim',
   );
 
+  // An ID repeated on one embed line shows once there, and again on another line; reference
+  // links resolve across embed lines; the lone default chart offers no Delete.
+  const embeddedBody = (await call('claim_get', { project, id: 'embedded-chart' })).claim.body;
+  await call('claim_save', {
+    project,
+    id: 'embedded-chart',
+    body: [
+      '::panel[eval-success] ::panel[eval-success]',
+      'See [the doc][d].',
+      '::panel[eval-success]',
+      '[d]: https://example.com/d',
+    ].join('\n'),
+  });
+  await page.goto(url('?claim=embedded-chart'));
+  await expect(body.locator('[data-report-panel="eval-success"] [data-panel-id]')).toHaveCount(2);
+  await expect(body.locator('a[href="https://example.com/d"]')).toHaveText('the doc');
+  const lone = body.locator('[data-report-panel="eval-success"]').first();
+  await lone.hover();
+  await lone.getByRole('button', { name: 'Panel actions', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Duplicate', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Delete panel', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await call('claim_save', { project, id: 'embedded-chart', body: embeddedBody });
+  checks.push(
+    'A repeated embed shows once per line, reference links resolve across embeds, and a lone default chart has no Delete',
+  );
+
   // Panels of the claim's own (claim_panel_save): they replace the default chart; the panel
   // menu duplicates and removes them, and the reader's Add panel opens the report editor.
   const tools = (await (await fetch(origin + '/api/tools')).json()).tools.map((item) => item.name);
@@ -471,12 +498,14 @@ try {
     await menu('update', 'Move later');
     await expect.poll(order).toEqual(['eval-success', 'update', 'eval-success-2']);
     await expect(grid.locator('[data-report-panel]')).toHaveCount(3);
-    assert.deepEqual(
-      await grid.locator('[data-report-panel]').evaluateAll((items) =>
-        items.map((item) => item.dataset.reportPanel),
-      ),
-      ['eval-success', 'update', 'eval-success-2'],
-    );
+    // The grid follows once the claim reloads, after the stored order changed.
+    await expect
+      .poll(() =>
+        grid
+          .locator('[data-report-panel]')
+          .evaluateAll((items) => items.map((item) => item.dataset.reportPanel)),
+      )
+      .toEqual(['eval-success', 'update', 'eval-success-2']);
     const copyCard = grid.locator('[data-report-panel="eval-success-2"]');
     await copyCard.hover();
     await copyCard.getByRole('button', { name: 'Panel settings', exact: true }).click();
