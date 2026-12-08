@@ -2663,7 +2663,7 @@
   }
   .studies-arms th.studies-num,
   .studies-arms td.studies-num {
-    max-width: 9rem;
+    max-width: 11rem;
     overflow: hidden;
     text-align: right;
     text-overflow: ellipsis;
@@ -2745,6 +2745,7 @@
   .studies-delta {
     display: block;
     font-size: 12px;
+    white-space: nowrap;
     color: var(--cds-text-02);
   }
   .studies-delta.better {
