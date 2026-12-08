@@ -721,8 +721,8 @@
       next = result.study?.version;
     if (typeof next !== 'number') return version;
     if (result.status === 'updated' && next === version + 1) {
-      if (notesDraft?.version === version) notesDraft.version = next;
-      if (summaryDraft?.version === version) summaryDraft.version = next;
+      if (notesDraft?.study === args.id && notesDraft.version === version) notesDraft.version = next;
+      if (summaryDraft?.study === args.id && summaryDraft.version === version) summaryDraft.version = next;
       if (draft?.version === version && draft.id === args.id) draft.version = next;
     }
     return next;
@@ -829,12 +829,12 @@
   }
 
   // Notes: edited in place against the version shown when editing began.
-  let notesDraft = $state<{ text: string; version: number } | null>(null),
+  let notesDraft = $state<{ study: string; text: string; version: number } | null>(null),
     notesError = $state<Message>('');
   function editNotes() {
     if (!detail) return;
     notesError = '';
-    notesDraft = { text: detail.study.notes, version: detail.study.version };
+    notesDraft = { study: detail.study.id, text: detail.study.notes, version: detail.study.version };
     void tick().then(() =>
       document.querySelector<HTMLTextAreaElement>('.studies-notes textarea')?.focus(),
     );
@@ -861,12 +861,12 @@
   }
 
   // The current state: the summary at the top, edited in place like the notes.
-  let summaryDraft = $state<{ text: string; version: number } | null>(null),
+  let summaryDraft = $state<{ study: string; text: string; version: number } | null>(null),
     summaryError = $state<Message>('');
   function editSummary() {
     if (!detail) return;
     summaryError = '';
-    summaryDraft = { text: detail.study.summary, version: detail.study.version };
+    summaryDraft = { study: detail.study.id, text: detail.study.summary, version: detail.study.version };
     void tick().then(() =>
       document.querySelector<HTMLTextAreaElement>('.studies-summary-edit textarea')?.focus(),
     );

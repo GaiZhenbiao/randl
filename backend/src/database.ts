@@ -3030,6 +3030,15 @@ export class Store {
       });
     const arms = [];
     for (const { member, values, config, progress, budget } of measured) {
+      const deltas: Record<string, ReturnType<ProgressMatch['delta']> | null> = {};
+      for (const metric of metrics) {
+        deltas[metric] =
+          base && member.role !== 'baseline'
+            ? matched.delta(member.run.id, base.member.run.id, metric, values[metric], base.values[metric])
+            : null;
+        // A resumed run reads the metric's whole series, so other work goes between metrics.
+        yield;
+      }
       const lineage = member.run.lineage as Row | null,
         plan = member.plan ?? member.run.plans[0]?.id ?? null,
         logged = object(lineage?.parent),
@@ -3062,14 +3071,7 @@ export class Store {
         progress,
         budget,
         values,
-        deltas: Object.fromEntries(
-          metrics.map((metric) => [
-            metric,
-            base && member.role !== 'baseline'
-              ? matched.delta(member.run.id, base.member.run.id, metric, values[metric], base.values[metric])
-              : null,
-          ]),
-        ),
+        deltas,
         changes: changeList(base && member.role !== 'baseline' ? diffConfigs(base.config, config, ignore) : []),
         parent_changes: parentConfig ? changeList(diffConfigs(parentConfig, config, ignore)) : null,
         note: member.note,
