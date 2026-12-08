@@ -190,7 +190,7 @@ test('values read as logged and copy as text or indented JSON', () => {
   assert.equal(copyText({ a: [1] }), '{\n  "a": [\n    1\n  ]\n}');
 });
 
-test('siblings share the width of their longest label, so opening a section moves nothing else', () => {
+test('sibling fields share the width of their longest label, sections aside', () => {
   const open = new Set(['rl', 'rl.algorithm']);
   const rows = fieldRows(roots(), { open: (group, path) => open.has(path) }).fields;
   assert.deepEqual(
@@ -198,10 +198,10 @@ test('siblings share the width of their longest label, so opening a section move
     [
       ['seed', 4],
       ['rl', 4],
-      ['algorithm', 11],
+      ['algorithm', 0],
       ['learning_rate', 13],
       ['actor_step_kl', 13],
-      ['environment', 11],
+      ['environment', 0],
       ['data', 4],
     ],
   );
@@ -215,9 +215,25 @@ test('siblings share the width of their longest label, so opening a section move
     fieldRows(roots(), { query: 'gate', open: closed }).fields.map((row) => row.width),
     [18, 18],
   );
-  const { pinned } = fieldRows(roots(), { pins: ['seed', 'rl.environment'], open: closed });
+  const { pinned } = fieldRows(roots(), {
+    pins: ['seed', 'rl.environment', 'rl.environment.total_envs'],
+    open: closed,
+  });
   assert.deepEqual(
     pinned.map((row) => row.width),
-    [14, 14],
+    [25, 25, 25],
   );
+});
+
+test('row ids stay unique when a pin sits inside another open pin or a dotted key repeats a path', () => {
+  const open = () => true;
+  const { pinned } = fieldRows(roots(), { pins: ['rl', 'rl.environment'], open });
+  assert.equal(new Set(pinned.map((row) => row.id)).size, pinned.length);
+  assert.equal(pinned.filter((row) => row.node.path === 'rl.environment').length, 2);
+  const dotted = fieldRows(fieldTree({ 'x.y': 1, x: { y: 2 } }), { open }).fields;
+  assert.deepEqual(
+    dotted.map((row) => row.node.path),
+    ['x.y', 'x', 'x.y'],
+  );
+  assert.equal(new Set(dotted.map((row) => row.id)).size, dotted.length);
 });

@@ -16,7 +16,7 @@ export type FieldNode = {
 
 /** One visible row: a field at a depth, or a pinned path this run did not log. */
 export type FieldRow = {
-  /** Unique among the rows: the group and the path. */
+  /** Unique among the rows: the group, the top-level row's label and the keys below it. */
   id: string;
   node: FieldNode;
   depth: number;
@@ -27,8 +27,9 @@ export type FieldRow = {
   open: boolean;
   missing: boolean;
   /**
-   * The longest label among the row and its siblings, in characters. Siblings align their values
-   * after it, so opening a section lays out only its own fields and moves nothing else.
+   * The longest label among the row and its sibling fields that have a value (sections show a
+   * count after their name instead), in characters. Their values align after it, so opening a
+   * section lays out only its own fields and moves nothing else.
    */
   width: number;
 };
@@ -151,10 +152,13 @@ export function fieldRows(
     depth: number,
     label: string,
     width = 0,
+    // A row's id follows the keys from its top-level row, since paths can repeat: a pin inside
+    // another open pin, or a top-level key with a dot that spells a nested path.
+    id = group + ':' + label,
   ) => {
     const isOpen = item.kind === 'section' && open(group, item.path);
     rows.push({
-      id: group + ':' + item.path,
+      id,
       node: item,
       depth,
       label,
@@ -165,13 +169,22 @@ export function fieldRows(
     });
     if (isOpen) {
       const children = childrenOf(item),
-        widest = Math.max(...children.map((child) => child.key.length));
-      for (const child of children) emit(rows, group, child, depth + 1, child.key, widest);
+        widest = Math.max(
+          0,
+          ...children.filter((child) => child.kind !== 'section').map((child) => child.key.length),
+        );
+      for (const child of children)
+        emit(rows, group, child, depth + 1, child.key, widest, id + '\u0000' + child.name);
     }
   };
-  // Top-level rows align on the longest top-level label of their group.
+  // Top-level values align after the longest top-level label of their group that has one.
   const alignTop = (rows: FieldRow[]) => {
-    const widest = Math.max(0, ...rows.filter((row) => !row.depth).map((row) => row.label.length));
+    const widest = Math.max(
+      0,
+      ...rows
+        .filter((row) => !row.depth && row.node.kind !== 'section')
+        .map((row) => row.label.length),
+    );
     for (const row of rows) if (!row.depth) row.width = widest;
     return rows;
   };

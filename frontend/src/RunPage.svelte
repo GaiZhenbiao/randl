@@ -370,7 +370,7 @@
                   />{/if}
               </dd>{/if}
           </dl>
-          <span role="status" class:bx--visually-hidden={!copied}>{copied?$t(copied==='path'?'runPage.overview.pathCopied':'runPage.overview.commandCopied'):''}</span>
+          <span role="status" class:bx--visually-hidden={!copied}>{copied==='path'?$t('runPage.overview.pathCopied'):copied==='command'?$t('runPage.overview.commandCopied'):''}</span>
           {#if copyError}<InlineNotification kind="error" title={$t(copyError)} on:close={()=>copyError=''}/>{/if}
           {#if alerts.length}<section class="run-alert-history"><h3>{$t('runPage.alerts.title')}</h3><ul>{#each alerts as alert}<li><div><Tag type={alert.severity==='ERROR'?'red':alert.severity==='WARN'?'warm-gray':'blue'}>{$t(alert.severity==='ERROR'?'runPage.alerts.error':alert.severity==='WARN'?'runPage.alerts.warning':'runPage.alerts.info')}</Tag><time>{$date(alert.created)}</time></div><strong>{alert.title}</strong><p>{alert.text}</p></li>{/each}</ul>{#if alerts.length===100}<p class="help-note">{$t('runPage.alerts.truncated')}</p>{/if}</section>{/if}
           {#if !record}<p role="status">{$t('runPage.loading')}</p>{:else if editing}<form

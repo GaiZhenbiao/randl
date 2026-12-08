@@ -1,5 +1,6 @@
 <script lang="ts">
   import ChevronRight from 'carbon-icons-svelte/lib/ChevronRight.svelte';
+  import Checkmark from 'carbon-icons-svelte/lib/Checkmark.svelte';
   import Copy from 'carbon-icons-svelte/lib/Copy.svelte';
   import PinButton from './PinButton.svelte';
   import { t } from './i18n';
@@ -22,12 +23,15 @@
     onToggle: (group: 'pinned' | 'fields', path: string) => void;
   } = $props();
   let status = $state(''),
+    copiedRow = $state(''),
+    failed = $state(false),
     statusTimer: ReturnType<typeof setTimeout>;
 
   /** The label split where the query matched, with a path's parents dimmed. */
   function parts(row: FieldRow) {
     const label = row.label,
-      prefix = label !== row.node.key ? label.lastIndexOf('.') + 1 : 0,
+      // A label longer than the key is a path: everything before the field's own name is dimmed.
+      prefix = label !== row.node.key ? label.length - row.node.name.length : 0,
       cuts = [...new Set([0, prefix, ...(row.match || []), label.length])].sort((a, b) => a - b);
     return cuts.slice(0, -1).map((start, index) => ({
       text: label.slice(start, cuts[index + 1]),
@@ -45,11 +49,18 @@
     try {
       await navigator.clipboard.writeText(copyText(row.node.value));
       status = $t('runPage.fields.copied', { key: row.node.path });
+      copiedRow = row.id;
+      failed = false;
     } catch {
       status = $t('common.clipboard.failed');
+      copiedRow = '';
+      failed = true;
     }
     clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => (status = ''), 2000);
+    statusTimer = setTimeout(() => {
+      status = copiedRow = '';
+      failed = false;
+    }, 2000);
   }
 </script>
 
@@ -82,18 +93,17 @@
             ><ChevronRight size={16} class="field-chevron" /><span class="field-label"
               >{@render label(row)}</span
             ></button
+          ><span class="field-count"
+            >{$t(Array.isArray(row.node.value) ? 'json.items' : 'json.fields', {
+              count: childrenOf(row.node).length,
+            })}</span
           >{:else}<span class="field-label leaf" title={row.node.path}>{@render label(row)}</span
           >{/if}
         {#if pinning}<PinButton path={row.node.path} {pinning} />{/if}
       </div>
       <div class="field-value" role="cell">
         {#if row.missing}<span class="field-missing">{$t('runPage.fields.notLogged')}</span>
-        {:else if row.node.kind === 'section'}<span class="field-count"
-            >{$t(Array.isArray(row.node.value) ? 'json.items' : 'json.fields', {
-              count: childrenOf(row.node).length,
-            })}</span
-          >
-        {:else}<span class="config-value {kind(row.node.value)}"
+        {:else if row.node.kind !== 'section'}<span class="config-value {kind(row.node.value)}"
             >{kind(row.node.value) === 'empty' ? '""' : leafText(row.node.value)}</span
           >{/if}
         {#if !row.missing}<button
@@ -101,14 +111,21 @@
             class="field-copy"
             aria-label={$t('runPage.fields.copyValueOf', { key: row.node.path })}
             title={$t('runPage.fields.copyValue')}
-            onclick={() => copy(row)}><Copy size={16} /></button
+            onclick={() => copy(row)}
+            >{#if copiedRow === row.id}<Checkmark size={16} />{:else}<Copy size={16} />{/if}</button
           >{/if}
       </div>
     </div>
   {/each}
 {/snippet}
 
-<div class="field-tree" class:pinnable={!!pinning} role="table">
+{#if failed}<p class="field-copy-error" role="alert">{status}</p>{/if}
+<div
+  class="field-tree"
+  class:pinnable={!!pinning}
+  role="table"
+  aria-label={$t('runPage.tabs.config')}
+>
   {#if pinned.length}<div role="rowgroup" aria-label={$t('runPage.fields.pinnedGroup')}>
       <div class="field-group" aria-hidden="true">{$t('runPage.fields.pinnedGroup')}</div>
       {@render rowsOf('pinned', pinned)}
@@ -122,8 +139,8 @@
         </div>{/if}
       {@render rowsOf('fields', fields)}
     </div>{/if}
-  <span role="status" class="bx--visually-hidden">{status}</span>
 </div>
+<span role="status" class="bx--visually-hidden">{failed ? '' : status}</span>
 
 <style>
   /* Keys and values share one monospace face, so a character is 1ch wide on every row. */
@@ -176,8 +193,9 @@
     background-color: var(--cds-hover-ui);
   }
   /*
-   * The key takes its siblings' longest key, the chevron's room and the pin's; past half the
-   * row a long key wraps.
+   * A field's key takes its sibling fields' longest key, the chevron's room and the pin's, so
+   * their values line up; past half the row a long key wraps. A section's key is as wide as its
+   * name, with its field count and pin just after it.
    */
   .field-key {
     display: flex;
@@ -188,6 +206,16 @@
   }
   .pinnable .field-key {
     width: min(calc(var(--width) * 1ch + 52px), 50%);
+  }
+  .section .field-key,
+  .pinnable .section .field-key {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  .field-count {
+    flex: none;
+    margin-left: 8px;
   }
   .field-toggle {
     display: flex;
@@ -228,9 +256,6 @@
     background: var(--cds-highlight, #d0e2ff);
     color: inherit;
   }
-  .field-key :global(.field-pin) {
-    margin-left: auto;
-  }
   .field-value {
     display: flex;
     flex: 1;
@@ -255,6 +280,11 @@
   }
   .field-missing {
     font-style: italic;
+  }
+  .field-copy-error {
+    margin-bottom: 8px;
+    color: var(--cds-text-error, var(--cds-support-01));
+    font-size: 0.875rem;
   }
   .field-copy {
     display: grid;
@@ -295,6 +325,18 @@
     .field-value {
       flex-basis: 100%;
       padding-left: 20px;
+    }
+    /* A section has no value, so its copy button stays on its own line. */
+    .field-row.section {
+      flex-wrap: nowrap;
+    }
+    .section .field-key,
+    .pinnable .section .field-key {
+      width: auto;
+    }
+    .section .field-value {
+      flex-basis: auto;
+      padding-left: 0;
     }
   }
 </style>

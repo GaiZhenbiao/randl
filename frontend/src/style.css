@@ -3645,7 +3645,7 @@ aside {
   flex-basis: 560px;
 }
 /* The run page keeps its scrollbar's room, so opening config sections never narrows it. */
-main:has(.field-tree) {
+main:has(.bx--tab-content:not([hidden]) .field-tree) {
   scrollbar-gutter: stable;
 }
 /* The config tree starts just below the tab row's search. */

@@ -145,6 +145,30 @@ try {
       .locator('.field-row', { hasText: /^rl/ })
       .locator('.field-toggle'),
   ).toHaveAttribute('aria-expanded', 'false');
+  // A pin inside another open pin shows in both places.
+  await pinnedGroup
+    .getByRole('button', { name: 'Pin rl.environment.total_envs for every run', exact: true })
+    .click();
+  await expect
+    .poll(() => pinnedGroup.locator('.field-row .field-label').allTextContents())
+    .toEqual([
+      'rl.algorithm.learning_rate',
+      'rl.environment',
+      'total_envs',
+      'rl.environment.total_envs',
+    ]);
+  await page.getByRole('button', { name: 'Expand all' }).click();
+  await pinnedGroup
+    .getByRole('button', { name: 'Unpin rl.environment.total_envs', exact: true })
+    .first()
+    .click();
+  // Only the Config tab keeps the scrollbar's room.
+  const gutter = () =>
+    page.locator('main').evaluate((node) => getComputedStyle(node).scrollbarGutter);
+  await expect.poll(gutter).toBe('stable');
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await expect.poll(gutter).toBe('auto');
+  await page.getByRole('tab', { name: 'Config', exact: true }).click();
   await page.getByRole('button', { name: 'Unpin rl.algorithm.learning_rate', exact: true }).click();
   await expect
     .poll(() => pinnedGroup.locator('.field-row .field-label').allTextContents())
