@@ -895,6 +895,7 @@
   "occupancy.legend.past": "Terminée",
   "occupancy.legend.planned": "Prévue",
   "occupancy.legend.remaining": "Reste estimé",
+  "occupancy.legend.reserved": "Hors plans",
   "occupancy.legend.running": "En cours",
   "occupancy.now": "Maintenant",
   "occupancy.reserved": "Réservé : hors plans",

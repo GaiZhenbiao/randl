@@ -514,6 +514,93 @@ try {
   );
   checks.push('?queue= opens a new plan from the study and its draft');
 
+  // A GPU is hatched for the time it was not for plans, on its own row at every zoom and
+  // scroll: hostA's GPU 2 from now (its running run keeps it), hostB's GPU 0 from 8 to 6
+  // hours ago (recorded history), and never hostA's GPUs 0 and 1.
+  await call('gpus_save', { project: 'test/plans', host: 'hostA', gpus: [2], allowed: false });
+  const availability = new Database(join(directory, 'randl.sqlite3'));
+  availability
+    .prepare(
+      "INSERT INTO gpu_availability(project,host,gpu,since,allowed) VALUES('test/plans','hostB',0,?,0),('test/plans','hostB',0,?,1)",
+    )
+    .run(now - 8 * hour, now - 6 * hour);
+  availability.close();
+  await page.goto(`${origin}/test/plans/plans`);
+  await expect(timeline.locator('.occupancy-legend')).toContainText('Not for plans');
+  const hatches = () =>
+    timeline.evaluate((element) => {
+      const scroll = element.querySelector('.occupancy-scroll'),
+        labels = new Map(),
+        rows = new Map();
+      let host = '';
+      for (const label of element.querySelectorAll('.occupancy-labels > *'))
+        if (label.classList.contains('occupancy-host'))
+          host = label.querySelector('strong').textContent;
+        else labels.set(label.style.top, host + '/' + label.textContent);
+      for (const row of element.querySelectorAll('.occupancy-track .occupancy-row'))
+        rows.set(row.style.top, row);
+      return {
+        view: scroll.clientWidth,
+        now: element.querySelector('.occupancy-track .occupancy-now').offsetLeft,
+        hatches: [...element.querySelectorAll('.occupancy-track .occupancy-unavailable')]
+          .filter((item) => !item.hidden)
+          .map((item) => {
+            const row = rows.get(item.style.top),
+              style = getComputedStyle(item);
+            return {
+              row: labels.get(item.style.top),
+              left: item.offsetLeft,
+              width: item.offsetWidth,
+              aligned: item.offsetTop === row.offsetTop,
+              height: item.offsetHeight - row.offsetHeight,
+              size: style.backgroundSize,
+              anchored: style.backgroundPositionX === -item.offsetLeft + 'px',
+            };
+          }),
+      };
+    });
+  const checkHatches = async (label) => {
+    const state = await hatches();
+    for (const hatch of state.hatches) {
+      const where = label + ' ' + JSON.stringify(hatch);
+      assert.ok(hatch.aligned && hatch.height === -1, 'on its row, above its line: ' + where);
+      assert.equal(hatch.size, '12px 12px', 'the tile keeps its size: ' + where);
+      assert.ok(hatch.anchored, 'the tile is anchored to the track: ' + where);
+      assert.ok(hatch.width <= 3 * state.view + 2, 'drawn only around the view: ' + where);
+      assert.ok(['hostA/GPU 2', 'hostB/GPU 0'].includes(hatch.row), 'a reserved GPU: ' + where);
+    }
+    return state;
+  };
+  const fitted = await checkHatches('fitted');
+  const reservedNow = fitted.hatches.find((hatch) => hatch.row === 'hostA/GPU 2'),
+    reservedBefore = fitted.hatches.find((hatch) => hatch.row === 'hostB/GPU 0');
+  assert.ok(Math.abs(reservedNow.left - fitted.now) <= 2, JSON.stringify([reservedNow, fitted]));
+  // From 8 to 6 hours ago: 8 hours from its start to now, 2 hours long.
+  assert.ok(
+    Math.abs((fitted.now - reservedBefore.left) / reservedBefore.width - 4) < 0.1,
+    JSON.stringify(reservedBefore),
+  );
+  for (let step = 0; step < 6; step++)
+    await timeline.getByRole('button', { name: 'Zoom in on time' }).click();
+  await timeline.getByRole('button', { name: 'Go to now' }).click();
+  const zoomedIn = await checkHatches('zoomed in');
+  assert.ok(zoomedIn.hatches.some((hatch) => hatch.row === 'hostA/GPU 2'));
+  await scroller.evaluate((el) => (el.scrollLeft -= 5000));
+  await expect
+    .poll(async () => (await hatches()).hatches.find((h) => h.row === 'hostA/GPU 2')?.left)
+    .not.toBe(zoomedIn.hatches.find((h) => h.row === 'hostA/GPU 2')?.left);
+  await checkHatches('scrolled back');
+  for (let step = 0; step < 9; step++)
+    await timeline.getByRole('button', { name: 'Zoom out on time' }).click();
+  await checkHatches('zoomed out');
+  // Allowed again, the hatch ends where it was allowed.
+  await call('gpus_save', { project: 'test/plans', host: 'hostA', gpus: [2], allowed: true });
+  await page.goto(`${origin}/test/plans/plans`);
+  const allowed = await checkHatches('allowed again');
+  for (const hatch of allowed.hatches.filter((item) => item.row === 'hostA/GPU 2'))
+    assert.ok(hatch.left + hatch.width <= allowed.now + 2, JSON.stringify(hatch));
+  checks.push('GPUs are hatched for the times they were not for plans, on their rows at any zoom');
+
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks }, null, 2));
 } finally {

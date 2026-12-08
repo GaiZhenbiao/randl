@@ -895,6 +895,7 @@
   "occupancy.legend.past": "Terminada",
   "occupancy.legend.planned": "Planificada",
   "occupancy.legend.remaining": "Resto estimado",
+  "occupancy.legend.reserved": "No para planes",
   "occupancy.legend.running": "En curso",
   "occupancy.now": "Ahora",
   "occupancy.reserved": "Reservada: no para planes",
