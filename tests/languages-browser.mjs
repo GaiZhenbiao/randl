@@ -194,7 +194,10 @@ try {
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         .toBe(true);
-      assert.deepEqual(await clipped(page), [], `${lang}: run page controls fit at ${width}px`);
+      // Carbon shows the buttons that scroll an outgrown tab list a moment after the resize.
+      await expect
+        .poll(() => clipped(page), { message: `${lang}: run page controls fit at ${width}px` })
+        .toEqual([]);
       await page.getByRole('button', { name: copy['app.nav.open'], exact: true }).click();
       const nav = page.getByRole('navigation', { name: copy['app.nav.label'], exact: true });
       await expect(nav.getByRole('link', { name: copy['nav.workspace'], exact: true })).toHaveAttribute(
