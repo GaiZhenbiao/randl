@@ -2,7 +2,7 @@
   import Pin from 'carbon-icons-svelte/lib/Pin.svelte';
   import PinFilled from 'carbon-icons-svelte/lib/PinFilled.svelte';
   import { t } from './i18n';
-  import type { FieldPins } from './field-search';
+  import type { FieldPins } from './field-tree';
   /** Pins or unpins one config path for every run's Config tab. */
   let { path, pinning }: { path: string; pinning: FieldPins } = $props();
   let pinned = $derived(pinning.pins.includes(path)),
@@ -11,7 +11,7 @@
 
 <button
   type="button"
-  class="metadata-pin"
+  class="field-pin"
   class:pinned
   aria-label={$t(pinned ? 'runPage.fields.unpinKey' : 'runPage.fields.pinKey', { key: path })}
   title={$t(

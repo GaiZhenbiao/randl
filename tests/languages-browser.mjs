@@ -172,7 +172,7 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.run-name').first().click();
     await page.getByRole('tab', { name: copy['runPage.tabs.config'], exact: true }).click();
-    await expect(page.locator('.metadata-scalar')).toHaveText('Settings');
+    await expect(page.locator('.config-value:visible')).toHaveText('Settings');
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
     await expect(page.getByRole('tab', { name: copy['runPage.tabs.config'], exact: true })).toHaveAttribute(

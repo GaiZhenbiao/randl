@@ -20,11 +20,13 @@ scripts and agents (see [Scripting and agents](scripting.md)).
 | **Settings**  | Name and description, Connect SDK, areas, media limit, deleted runs, deleting the project |
 
 A run's own page has tabs for its overview (with its journal, its studies and the claims that cite it),
-metrics, config, summary, logs, files and artifacts. Searching the config or summary matches any part
-of a key's dotted path, so `learning_rate` finds `rl.algorithm.learning_rate` and lists it as its own
-row. A key or section pinned on the Config tab, at any depth of the config tree, is saved in the
-workspace view as `configPins` and shows first on every run's Config tab, marked when that run did not
-log it. The **Server** page charts requests, response times,
+metrics, config, logs, files and artifacts; summary values appear as runs table columns and charts.
+The Config tab shows the config as a tree: a section opens in place, and its fields line up their
+values after their longest key, so opening it moves nothing else. Searching matches any part of a
+key's dotted path, so `learning_rate` finds `rl.algorithm.learning_rate` and lists it as its own row.
+A key or section pinned there, at any depth, is saved in the workspace view as `configPins` and shows
+first on every run's Config tab, marked when that run did not log it. Each value copies on its own,
+and the whole config copies as JSON. The **Server** page charts requests, response times,
 transfer, errors, memory and database size for the last hour.
 
 ## Choosing runs

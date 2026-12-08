@@ -3527,25 +3527,8 @@ aside {
 .run-overview .form-stack {
   max-width: 640px;
 }
-.metadata-section .bx--data-table {
-  table-layout: fixed;
-  width: 100%;
-}
-.metadata-section .bx--data-table td {
-  vertical-align: top;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.metadata-section .bx--data-table th:first-child {
-  width: 32%;
-}
-.metadata-name {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-}
-/* A config key's pin shows on its row's hover or focus, and always once pinned or on touch. */
-.metadata-pin {
+/* A config pin button (PinButton): shown on its row's hover or focus, always once pinned or on touch. */
+.field-pin {
   display: grid;
   flex: none;
   place-items: center;
@@ -3558,27 +3541,21 @@ aside {
   cursor: pointer;
   opacity: 0;
 }
-.metadata-pin.pinned {
-  color: var(--cds-interactive-04);
-}
-.metadata-pin:disabled {
+.field-pin:disabled {
   color: var(--cds-icon-disabled, var(--cds-disabled-02));
   cursor: not-allowed;
 }
-.metadata-section tr:hover .metadata-name > .metadata-pin:not(.metadata-tree *),
-.metadata-tree dl > div:hover > dt .metadata-pin,
-.metadata-pin:focus-visible,
-.metadata-pin.pinned {
+.field-pin.pinned {
+  color: var(--cds-interactive-04);
+}
+.field-pin:focus-visible,
+.field-pin.pinned {
   opacity: 1;
 }
 @media (hover: none) {
-  .metadata-pin {
+  .field-pin {
     opacity: 1;
   }
-}
-.metadata-missing {
-  color: var(--cds-text-02);
-  font-style: italic;
 }
 .metadata-tree dl {
   padding: 8px 0 0 16px;
@@ -3657,6 +3634,36 @@ aside {
 .run-tabs > .run-tab-actions .panel-group {
   flex: 0 1 auto;
   min-width: 0;
+}
+/* Expand all, collapse all and copy beside the Config search. */
+.field-tree-actions {
+  display: flex;
+  flex: 0 0 auto;
+}
+/* The Config search, toggle and buttons need more room than other tabs' actions before they wrap. */
+.run-tabs > .run-tab-actions:has(.field-tree-actions) {
+  flex-basis: 560px;
+}
+/* The run page keeps its scrollbar's room, so opening config sections never narrows it. */
+main:has(.field-tree) {
+  scrollbar-gutter: stable;
+}
+/* The config tree starts just below the tab row's search. */
+.content-inset.metadata-section {
+  padding-top: 0;
+}
+/* On a phone the field search takes its own line, with the toggle and buttons below it. */
+@media (max-width: 759px) {
+  .run-tabs > .run-tab-actions:has(.field-tree-actions) {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 8px;
+  }
+  .run-tabs > .run-tab-actions:has(.field-tree-actions) > .bx--search {
+    flex: 1 1 100%;
+    width: auto;
+    max-width: none;
+  }
 }
 .artifact-run-row {
   display: flex;

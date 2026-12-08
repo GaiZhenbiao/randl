@@ -108,7 +108,7 @@ after `npm run build`.
 | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `npm run test:projects`   | Project lifecycle and connect instructions; with `RANDL_SDK_PYTHON` set, also a real SDK first run         |
 | `npm run test:lineage`    | Lineage page, experiment ledger, Plans page and GPU timeline, Knowledge page, Studies page, long run names |
-| `npm run test:shell`      | Shell, run page, project page and settings details; nested key search and pinned keys on a run's Config    |
+| `npm run test:shell`      | Shell, run page, project page and settings details; the Config tree, its search and pinned keys            |
 | `npm run test:mobile-nav` | The phone header menu and overlay navigation                                                               |
 | `npm run test:languages`  | Rail labels, workspace controls and settings fit in every interface language                               |
 | `npm run test:auth`       | A server with an API key: invalid key, sign-in and sign-out                                                |

@@ -717,7 +717,6 @@ try {
       for (const label of [
         'Overview',
         'Config',
-        'Summary',
         'Logs',
         'Files',
         'Artifacts',

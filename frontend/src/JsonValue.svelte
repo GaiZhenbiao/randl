@@ -1,22 +1,7 @@
 <script lang="ts">
   import JsonValue from './JsonValue.svelte';
-  import PinButton from './PinButton.svelte';
   import { t, number, type MessageKey } from './i18n';
-  import type { FieldPins } from './field-search';
-  let {
-    value,
-    runId,
-    path = '',
-    pinning,
-  }: {
-    value: any;
-    runId?: string;
-    /** This value's dotted config path; with `pinning`, each nested field gets a pin button. */
-    path?: string;
-    pinning?: FieldPins;
-  } = $props();
-  // Fields inside arrays have no dotted path, so they are not pinnable.
-  let pinnable = $derived(!!pinning && !!path && !Array.isArray(value));
+  let { value, runId }: { value: any; runId?: string } = $props();
   const mediaNames: Record<string, MessageKey> = {
     'image-file': 'media.types.image',
     'images/separated': 'media.types.images',
@@ -57,19 +42,8 @@
     >
     <dl>
       {#each Object.entries(value) as [key, child]}<div>
-          <dt>
-            {#if pinnable}<span class="metadata-name"
-                ><PinButton path={path + '.' + key} pinning={pinning!} />{key}</span
-              >{:else}{key}{/if}
-          </dt>
-          <dd>
-            <JsonValue
-              value={child}
-              {runId}
-              path={pinnable ? path + '.' + key : ''}
-              pinning={pinnable ? pinning : undefined}
-            />
-          </dd>
+          <dt>{key}</dt>
+          <dd><JsonValue value={child} {runId} /></dd>
         </div>{/each}
     </dl>
   </details>

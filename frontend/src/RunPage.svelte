@@ -17,12 +17,23 @@
   } from 'carbon-components-svelte';
   import Copy from 'carbon-icons-svelte/lib/Copy.svelte';
   import Download from 'carbon-icons-svelte/lib/Download.svelte';
-  import PinButton from './PinButton.svelte';
+  import Checkmark from 'carbon-icons-svelte/lib/Checkmark.svelte';
+  import CollapseAll from 'carbon-icons-svelte/lib/CollapseAll.svelte';
+  import ExpandAll from 'carbon-icons-svelte/lib/ExpandAll.svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import FieldTree from './FieldTree.svelte';
   import { api, apiMessage } from './api';
   import { t, locale, number, date, duration, type Message, type MessageKey } from './i18n';
   import { statusLabel, artifactURL, interceptLink } from './ui';
   import {loggedCommand} from './run-format';
-  import { fieldRows, pinnedFieldRows, type FieldPins, type PinnedRow } from './field-search';
+  import {
+    fieldAt,
+    fieldRows,
+    fieldTree,
+    sectionPaths,
+    type FieldNode,
+    type FieldPins,
+  } from './field-tree';
   import JsonValue from './JsonValue.svelte';
   import RunLedger from './RunLedger.svelte';
   import type { Run } from './types';
@@ -57,7 +68,6 @@
     metrics: 'runPage.tabs.metrics',
     overview: 'runPage.tabs.overview',
     config: 'runPage.tabs.config',
-    summary: 'runPage.tabs.summary',
     logs: 'runPage.tabs.logs',
     files: 'runPage.tabs.files',
     artifacts: 'runPage.tabs.artifacts',
@@ -96,7 +106,7 @@
   let files = $state<any[]>([]),
     logs = $state<any[]>([]),
     relations = $state<any>({ inputs: [], outputs: [] });
-  let search = $state<Record<string, string>>({ config: '', summary: '' }),
+  let configSearch = $state(''),
     logSearch = $state(''),
     systemFields = $state(false),
     error = $state<Message>(''),
@@ -127,7 +137,7 @@
   async function refresh() {
     const id = run.id;
     try {
-      if (tab <= 3) {
+      if (tab <= 2) {
         const info = await api('/api/run?id=' + encodeURIComponent(id));
         if (run.id !== id) return;
         record = info.run;alerts=info.alerts||[];runtimeObserved=Date.now()/1000;
@@ -136,10 +146,10 @@
           notes = record.notes;
           tags = JSON.parse(record.tags).join(', ');
         }
-      } else if (tab === 4) {
+      } else if (tab === 3) {
         const result = await api('/api/run-logs?run=' + encodeURIComponent(id));
         if (run.id === id) logs = result.lines;
-      } else if (tab === 5) {
+      } else if (tab === 4) {
         const result = await api('/api/run-files?run=' + encodeURIComponent(id));
         if (run.id === id) files = result.files;
       } else {
@@ -151,13 +161,39 @@
       error = apiMessage(e);
     }
   }
-  function rows(key: string): PinnedRow[] {
-    const fields = JSON.parse(record?.[key] || '{}'),
-      options = { system: systemFields, wrapped: key === 'config', locale: $locale };
-    return key === 'config'
-      ? pinnedFieldRows(fields, search[key], configPins, options)
-      : fieldRows(fields, search[key], options).map((row) => ({ ...row, pinned: false, missing: false }));
+  // Open config sections by group and path; they stay open across runs and live refreshes.
+  const expanded = { pinned: new SvelteSet<string>(), fields: new SvelteSet<string>() };
+  let roots = $derived(
+    fieldTree(JSON.parse(record?.config || '{}'), { system: systemFields, wrapped: true }),
+  );
+  let shown = $derived(
+    fieldRows(roots, {
+      query: configSearch,
+      pins: configPins,
+      system: systemFields,
+      locale: $locale,
+      open: (group, path) => expanded[group].has(path),
+    }),
+  );
+  let sections = $derived(roots.some((node) => node.kind === 'section'));
+  function toggleSection(group: 'pinned' | 'fields', path: string) {
+    if (expanded[group].has(path)) expanded[group].delete(path);
+    else expanded[group].add(path);
   }
+  function expandAll() {
+    for (const path of sectionPaths(roots)) expanded.fields.add(path);
+    const pinned = configPins
+      .map((path) => fieldAt(roots, path))
+      .filter((node): node is FieldNode => !!node);
+    for (const path of sectionPaths(pinned)) expanded.pinned.add(path);
+  }
+  function collapseAll() {
+    expanded.fields.clear();
+    expanded.pinned.clear();
+  }
+  /** The config shown, unwrapped from W&B's layout, with system fields as toggled. */
+  const configJSON = () =>
+    JSON.stringify(Object.fromEntries(roots.map((node) => [node.path, node.value])), null, 2);
   // The view schema keeps at most 200 pins. Without a save callback nothing is pinnable.
   let pinning = $derived<FieldPins | undefined>(
     onConfigPins && {
@@ -222,23 +258,50 @@
     autoWidth
   >
     <Tab label={$t('runPage.tabs.metrics')} /><Tab label={$t('runPage.tabs.overview')} /><Tab label={$t('runPage.tabs.config')} /><Tab
-      label={$t('runPage.tabs.summary')}
-    /><Tab label={$t('runPage.tabs.logs')} /><Tab label={$t('runPage.tabs.files')} /><Tab label={$t('runPage.tabs.artifacts')} />
+      label={$t('runPage.tabs.logs')}
+    /><Tab label={$t('runPage.tabs.files')} /><Tab label={$t('runPage.tabs.artifacts')} />
     <svelte:fragment slot="content">
       <!-- The active tab's search and actions share the tab row, after the tabs in focus order. -->
       <div class="run-tab-actions">
-        {#if activeTab === 'metrics'}{@render metricsActions?.()}{:else if activeTab === 'config' || activeTab === 'summary'}{@const key =
-            activeTab}<Search
+        {#if activeTab === 'metrics'}{@render metricsActions?.()}{:else if activeTab === 'config'}<Search
             closeButtonLabelText={$t('common.search.clear')}
-            labelText={$t(key === 'config' ? 'runPage.fields.searchConfig' : 'runPage.fields.searchSummary')}
-            placeholder={$t(key === 'config' ? 'runPage.fields.searchConfig' : 'runPage.fields.searchSummary')}
+            labelText={$t('runPage.fields.searchConfig')}
+            placeholder={$t('runPage.fields.searchConfig')}
             size="sm"
-            bind:value={search[key]}
+            bind:value={configSearch}
           /><Checkbox
             labelText={$t('runPage.fields.showSystem')}
             checked={systemFields}
             on:change={(event) => (systemFields = (event.target as HTMLInputElement).checked)}
-          />{:else if activeTab === 'logs'}<Search
+          /><span class="field-tree-actions"
+            >{#if sections}<Button
+              kind="ghost"
+              size="small"
+              icon={ExpandAll}
+              hideTooltip
+              iconDescription={$t('runPage.fields.expandAll')}
+              title={$t('runPage.fields.expandAll')}
+              on:click={expandAll}
+            /><Button
+              kind="ghost"
+              size="small"
+              icon={CollapseAll}
+              hideTooltip
+              iconDescription={$t('runPage.fields.collapseAll')}
+              title={$t('runPage.fields.collapseAll')}
+              on:click={collapseAll}
+            />{/if}<Button
+              kind="ghost"
+              size="small"
+              icon={copied === 'config' ? Checkmark : Copy}
+              hideTooltip
+              iconDescription={$t('runPage.fields.copyJson')}
+              title={$t('runPage.fields.copyJson')}
+              on:click={() => copy(configJSON(), 'config')}
+            /><span role="status" class="bx--visually-hidden"
+              >{copied === 'config' ? $t('runPage.fields.jsonCopied') : ''}</span
+            ></span
+          >{:else if activeTab === 'logs'}<Search
             closeButtonLabelText={$t('common.search.clear')}
             labelText={$t('runPage.logs.search')}
             placeholder={$t('runPage.logs.search')}
@@ -351,48 +414,31 @@
           />
         </div></TabContent
       >
-      {#each ['config', 'summary'] as key}<TabContent
-          ><div class="content-inset metadata-section">
-            {#if !record}<p role="status">
-                {$t('runPage.loading')}
-              </p>{:else if !rows(key).length}<p class="empty-table">
-                {$t(
-                  search[key]
-                    ? 'runPage.fields.noMatches'
-                    : Object.keys(JSON.parse(record[key] || '{}')).length
-                      ? 'runPage.fields.onlySystem'
-                      : key === 'config'
-                        ? 'runPage.fields.noConfig'
-                        : 'runPage.fields.noSummary',
-                )}
-              </p>{:else}
-              <DataTable
-                tableHeaderTranslateWithId={(id) =>
-                  $t(id === 'columnSortAscending' ? 'common.table.sortAscending' : 'common.table.sortDescending')}
-                rows={rows(key)}
-                headers={[
-                  { key: 'name', value: $t('runPage.fields.name') },
-                  { key: 'value', value: $t('runPage.fields.value') },
-                ]}
-                sortable
-                size="compact"
-                ><svelte:fragment slot="cell" let:cell let:row
-                  >{#if cell.key === 'value'}{#if row.missing}<span class="metadata-missing"
-                        >{$t('runPage.fields.notLogged')}</span
-                      >{:else}<JsonValue
-                          value={cell.value}
-                          runId={run.id}
-                          path={String(row.name)}
-                          pinning={key === 'config' ? pinning : undefined}
-                        />{/if}{:else}<span
-                      class="metadata-name"
-                      >{#if key === 'config' && pinning}<PinButton path={String(cell.value)} {pinning} />{/if}<span class="metadata-key" title={String(cell.value)}>{cell.value}</span></span
-                    >{/if}</svelte:fragment
-                ></DataTable
-              >
-            {/if}
-          </div></TabContent
-        >{/each}
+      <TabContent
+        ><div class="content-inset metadata-section">
+          {#if copyError}<InlineNotification
+              kind="error"
+              title={$t(copyError)}
+              on:close={() => (copyError = '')}
+            />{/if}
+          {#if !record}<p role="status">
+              {$t('runPage.loading')}
+            </p>{:else if !shown.pinned.length && !shown.fields.length}<p class="empty-table">
+              {$t(
+                configSearch
+                  ? 'runPage.fields.noMatches'
+                  : Object.keys(JSON.parse(record.config || '{}')).length
+                    ? 'runPage.fields.onlySystem'
+                    : 'runPage.fields.noConfig',
+              )}
+            </p>{:else}<FieldTree
+              pinned={shown.pinned}
+              fields={shown.fields}
+              {pinning}
+              onToggle={toggleSection}
+            />{/if}
+        </div></TabContent
+      >
       <TabContent
         ><div class="content-inset">
           {#if shownLogs.length}<pre class="logs">{shownLogs

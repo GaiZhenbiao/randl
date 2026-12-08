@@ -2124,7 +2124,7 @@
       const run = runs.find((r) => r.id === target.run);
       if (
         run &&
-        ['metrics', 'overview', 'config', 'summary', 'logs', 'files', 'artifacts'].includes(
+        ['metrics', 'overview', 'config', 'logs', 'files', 'artifacts'].includes(
           target.runTab!,
         )
       )
