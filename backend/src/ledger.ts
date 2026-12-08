@@ -712,8 +712,8 @@ export class Ledger {
   }
   /**
    * Refuses a report whose panel ids repeat, that holds more than reportPanelLimit panels, or
-   * whose panels newly show a run that does not exist (one the stored panel of that id did
-   * not show), so a report keeps a run that later disappeared.
+   * whose panels newly show a run that does not exist (one no stored panel of the report
+   * showed), so a report keeps, and can copy between its panels, a run that later disappeared.
    */
   private checkPanels(panels: ReportPanel[], stored: ReportPanel[]) {
     const ids = new Set<string>();
@@ -724,10 +724,8 @@ export class Ledger {
     }
     if (panels.length > reportPanelLimit)
       throw Object.assign(Error(`A report holds at most ${reportPanelLimit} panels.`), { statusCode: 400 });
-    const shown = new Map(stored.map((panel) => [panel.id, new Set(panel.runs ?? [])]));
-    this.refuseMissingRuns(
-      panels.flatMap((panel) => (panel.runs ?? []).filter((run) => !shown.get(panel.id)?.has(run))),
-    );
+    const shown = new Set(stored.flatMap((panel) => panel.runs ?? []));
+    this.refuseMissingRuns(panels.flatMap((panel) => (panel.runs ?? []).filter((run) => !shown.has(run))));
   }
   /**
    * A report's panels with `panel` put in by its id: at `position` (0-based) when given, else
