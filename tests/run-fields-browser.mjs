@@ -162,6 +162,16 @@ try {
     .getByRole('button', { name: 'Unpin rl.environment.total_envs', exact: true })
     .first()
     .click();
+  // A pinned field's unpin button leads its key, and a key that fits stays on one line.
+  const lead = await pinnedGroup
+    .locator('.field-row')
+    .first()
+    .evaluate((node) => {
+      const pin = node.querySelector('.field-pin').getBoundingClientRect(),
+        label = node.querySelector('.field-label').getBoundingClientRect();
+      return { before: pin.right <= label.left, lines: Math.round(label.height / 20) };
+    });
+  assert.deepEqual(lead, { before: true, lines: 1 });
   // Only the Config tab keeps the scrollbar's room.
   const gutter = () =>
     page.locator('main').evaluate((node) => getComputedStyle(node).scrollbarGutter);

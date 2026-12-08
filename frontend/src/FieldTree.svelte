@@ -8,7 +8,8 @@
   /**
    * A run's config as an outline: each field on one row, indented by depth, its value after its
    * key. Siblings align their values after their longest key, so opening a section moves
-   * nothing outside it. Pinned fields come first as their own group.
+   * nothing outside it. Pinned fields come first as their own group, each led by its unpin
+   * button.
    */
   let {
     pinned,
@@ -76,15 +77,20 @@
 
 {#snippet rowsOf(group: 'pinned' | 'fields', rows: FieldRow[])}
   {#each rows as row (row.id)}
+    {@const lead = !!pinning && group === 'pinned' && !row.depth}
     <div
       class="field-row"
       class:section={row.node.kind === 'section'}
+      class:lead
       role="row"
       style:--depth={row.depth}
       style:--width={row.width}
     >
       <div class="field-key" role="rowheader">
-        {#if row.node.kind === 'section'}<button
+        {#if lead && pinning}<PinButton
+            path={row.node.path}
+            {pinning}
+          />{/if}{#if row.node.kind === 'section'}<button
             type="button"
             class="field-toggle"
             aria-expanded={row.open}
@@ -99,7 +105,7 @@
             })}</span
           >{:else}<span class="field-label leaf" title={row.node.path}>{@render label(row)}</span
           >{/if}
-        {#if pinning}<PinButton path={row.node.path} {pinning} />{/if}
+        {#if pinning && !lead}<PinButton path={row.node.path} {pinning} />{/if}
       </div>
       <div class="field-value" role="cell">
         {#if row.missing}<span class="field-missing">{$t('runPage.fields.notLogged')}</span>
@@ -126,7 +132,11 @@
   role="table"
   aria-label={$t('runPage.tabs.config')}
 >
-  {#if pinned.length}<div role="rowgroup" aria-label={$t('runPage.fields.pinnedGroup')}>
+  {#if pinned.length}<div
+      role="rowgroup"
+      class="pinned-group"
+      aria-label={$t('runPage.fields.pinnedGroup')}
+    >
       <div class="field-group" aria-hidden="true">{$t('runPage.fields.pinnedGroup')}</div>
       {@render rowsOf('pinned', pinned)}
     </div>{/if}
@@ -143,13 +153,17 @@
 <span role="status" class="bx--visually-hidden">{failed ? '' : status}</span>
 
 <style>
-  /* Keys and values share one monospace face, so a character is 1ch wide on every row. */
+  /*
+   * Keys and values share one monospace face without Carbon's letter spacing, so a character
+   * is exactly 1ch wide on every row and a key fits the width counted for it.
+   */
   .field-tree {
     border: 1px solid var(--cds-ui-03);
     background: var(--cds-ui-01);
     font-family: 'IBM Plex Mono', monospace;
     font-size: 0.8125rem;
     line-height: 1.25rem;
+    letter-spacing: 0;
   }
   .field-group,
   .field-count,
@@ -169,15 +183,18 @@
   /*
    * Keys indent 2ch a level. While the pointer is over the tree, each row draws a guide under
    * the chevron of every section it sits in; the rows touch, so each guide runs unbroken from
-   * its section down to the section's last field.
+   * its section down to the section's last field. The pinned group keeps a gutter on the left
+   * for its unpin buttons.
    */
   .field-row {
+    --start: 12px;
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
-    gap: 24px;
+    gap: 0 4px;
     min-height: 28px;
-    padding: 4px 12px 4px calc(12px + var(--depth) * 2ch);
-    background-position: 12px 0;
+    padding: 4px 12px 4px calc(var(--start) + var(--depth) * 2ch);
+    background-position: var(--start) 0;
     background-size: calc(var(--depth) * 2ch) 100%;
     background-repeat: no-repeat;
   }
@@ -189,23 +206,35 @@
       transparent 8px 2ch
     );
   }
+  .pinned-group .field-row {
+    --start: 40px;
+  }
   .field-row:hover {
     background-color: var(--cds-hover-ui);
   }
   /*
    * A field's key takes its sibling fields' longest key, the chevron's room and the pin's, so
-   * their values line up; past half the row a long key wraps. A section's key is as wide as its
-   * name, with its field count and pin just after it.
+   * their values line up. When the key and a short value cannot share the row, the value goes
+   * under the key rather than the key breaking; only a key wider than the whole row wraps. A
+   * section's key is as wide as its name, with its field count and pin just after it.
    */
   .field-key {
     display: flex;
     flex: none;
     align-items: flex-start;
     gap: 4px;
-    width: min(calc(var(--width) * 1ch + 24px), 50%);
+    width: calc(var(--width) * 1ch + 24px);
+    max-width: 100%;
   }
   .pinnable .field-key {
-    width: min(calc(var(--width) * 1ch + 52px), 50%);
+    width: calc(var(--width) * 1ch + 52px);
+  }
+  /* A pinned field's unpin button sits in the gutter before it, so it takes no room here. */
+  .pinnable .lead .field-key {
+    width: calc(var(--width) * 1ch + 24px);
+  }
+  .lead .field-key > :global(.field-pin:first-child) {
+    margin-left: -28px;
   }
   .section .field-key,
   .pinnable .section .field-key {
@@ -256,11 +285,23 @@
     background: var(--cds-highlight, #d0e2ff);
     color: inherit;
   }
+  /*
+   * The margin keeps a value 24px after its key; when the value goes under its key, the same
+   * margin indents it to the key's name past the chevron.
+   */
   .field-value {
     display: flex;
-    flex: 1;
+    flex: 1 1 0;
     align-items: flex-start;
     gap: 4px;
+    min-width: min(16ch, 100% - 20px);
+    margin-left: 20px;
+  }
+  /* A section has no value, so its copy button never leaves its key's line. */
+  .field-row.section {
+    flex-wrap: nowrap;
+  }
+  .section .field-value {
     min-width: 0;
   }
   .config-value {
@@ -310,33 +351,13 @@
       opacity: 1;
     }
   }
-  /* On a phone each field's value goes under its key, indented past the chevron. */
   @media (max-width: 759px) {
     .field-row {
-      flex-wrap: wrap;
-      row-gap: 0;
-      padding-inline: calc(8px + var(--depth) * 2ch) 8px;
-      background-position: 8px 0;
+      --start: 8px;
+      padding-right: 8px;
     }
-    .field-key,
-    .pinnable .field-key {
-      width: 100%;
-    }
-    .field-value {
-      flex-basis: 100%;
-      padding-left: 20px;
-    }
-    /* A section has no value, so its copy button stays on its own line. */
-    .field-row.section {
-      flex-wrap: nowrap;
-    }
-    .section .field-key,
-    .pinnable .section .field-key {
-      width: auto;
-    }
-    .section .field-value {
-      flex-basis: auto;
-      padding-left: 0;
+    .pinned-group .field-row {
+      --start: 36px;
     }
   }
 </style>
