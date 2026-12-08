@@ -168,7 +168,7 @@
     const id = project;
     lastLoad = Date.now();
     try {
-      // The ledger (plans, recipe) comes from its own tools, which the Assistant does not have.
+      // The ledger (plans, recipe) comes from its own tools.
       const [result, planned, recipe] = await Promise.all([
         tool('project_lineage', { id }),
         tool('plans_list', { project: id }),

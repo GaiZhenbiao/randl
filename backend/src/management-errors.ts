@@ -1,26 +1,6 @@
 import {projectErrors} from './project-errors.js';
 import { expressionErrorCodes, computedMetricErrorCodes } from './expressions.js';
 import { recordTransformErrors, recordTransformCode } from './record-chart-errors.js';
-/** Assistant failures the interface explains in the user's language. */
-export const agentErrorCodes = [
-  'AGENT_SETTINGS_UNAVAILABLE',
-  'AGENT_BUSY',
-  'AGENT_CONVERSATION_BUSY',
-  'AGENT_MODEL_UNAVAILABLE',
-  'AGENT_MODEL_REQUIRED',
-  'AGENT_PROVIDER_REQUIRED',
-  'AGENT_PROVIDER_UNKNOWN',
-  'AGENT_API_KEY_REQUIRED',
-  'AGENT_PROVIDER_SERVER_SETTINGS',
-  'AGENT_PROVIDER_BROWSER_SIGN_IN',
-  'AGENT_PROVIDER_PI_SETTINGS',
-  'AGENT_TEST_INCOMPLETE',
-  'AGENT_RETRY_UNAVAILABLE',
-  'AGENT_CONTEXT_UNAVAILABLE',
-  'AGENT_OAUTH_REFRESH',
-  'AGENT_REQUEST_STOPPED',
-  'AGENT_REQUEST_TIMEOUT',
-] as const;
 const codes = new Set([
   ...Object.keys(projectErrors),
   ...expressionErrorCodes,
@@ -52,7 +32,6 @@ const codes = new Set([
   'VIEW_NAME_IN_USE',
   'VIEW_HIDE_PATTERN_INVALID',
   'AUTH_INVALID_KEY',
-  'CONVERSATION_NOT_FOUND',
   'PLUGIN_OPTION_INVALID',
   'PLUGIN_NOT_PANEL',
   'COMPANION_TOO_LARGE',
@@ -72,7 +51,6 @@ const codes = new Set([
   'AREA_UNKNOWN',
   'AREA_IN_USE',
   'JOURNAL_KEY_IN_USE',
-  ...agentErrorCodes,
 ]);
 export type ErrorFields = Error & {
   code?: string;

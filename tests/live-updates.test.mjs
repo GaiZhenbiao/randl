@@ -262,7 +262,7 @@ test('a stale save cannot recreate a view deleted by another client', async (t) 
   assert.equal(await db.call('view', view.id), null);
 });
 
-test('direct shared-tool mutations used by Pi publish workspace updates', async (t) => {
+test('direct shared-tool mutations publish workspace updates', async (t) => {
   const { base, tools } = await fixture(t);
   const stream = await subscribe(t, base);
   await tools.execute('view_create', { name: 'Agent edit' });

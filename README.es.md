@@ -7,7 +7,7 @@
 <p align="center">
   <b>Seguimiento de experimentos autoalojado para el SDK de W&amp;B para Python.</b><br>
   Conserve su código con <code>wandb.init()</code> y <code>wandb.log()</code>; envíe las ejecuciones a su propio servidor.<br>
-  Explórelas en el tablero, automatícelas con la CLI <code>randl</code> o consulte al Asistente integrado.
+  Explórelas en el tablero o automatícelas con la CLI <code>randl</code>.
 </p>
 
 <p align="center">
@@ -26,9 +26,8 @@ randl ("rewards and losses", recompensas y pérdidas) es un sistema de seguimien
 experimentos que usted mismo ejecuta. El paquete `wandb` estándar registra datos en él
 cuando define dos variables de entorno, y un tablero web rápido muestra sus métricas,
 contenido multimedia y artefactos a medida que llegan. El mismo espacio de trabajo responde
-a la línea de comandos `randl` y a un Asistente de IA que funciona con el proveedor de
-modelos que usted elija. Todo permanece en su equipo o en su servidor: un proceso de
-Node.js, una base de datos SQLite y una carpeta de archivos.
+también a la línea de comandos `randl`. Todo permanece en su equipo o en su servidor: un
+proceso de Node.js, una base de datos SQLite y una carpeta de archivos.
 
 ## Por qué randl
 
@@ -43,13 +42,6 @@ Node.js, una base de datos SQLite y una carpeta de archivos.
 - **Un tablero completo.** Espacios de trabajo con vistas guardadas, agrupación, suavizado,
   métricas calculadas, paneles multimedia, una tabla de ejecuciones, artefactos y
   resúmenes de proyectos. La interfaz está disponible en siete idiomas.
-- **Un Asistente que configura el espacio de trabajo por usted.** Pida lo que quiera en
-  lenguaje natural, por ejemplo "compara mis tres mejores ejecuciones" o "agrega un
-  panel para la pérdida de valor agrupada por tasa de aprendizaje", y el Asistente lee
-  sus ejecuciones y crea las vistas, los paneles y las selecciones de ejecuciones con las
-  mismas herramientas que el tablero y la CLI. Use su propio proveedor de modelos: Anthropic,
-  OpenAI, Google, OpenRouter y muchos más. No puede eliminar un proyecto sin su
-  confirmación.
 - **Automatizable desde la línea de comandos.** La CLI `randl` administra proyectos,
   ejecuciones, vistas, paneles, selecciones de ejecuciones, artefactos y plugins en un
   servidor local o remoto, e imprime JSON para `jq`, scripts y CI. `randl tools` describe
@@ -215,43 +207,9 @@ almacenamiento, y enlaza a las ejecuciones más grandes y más recientes. La pá
 transferidos y las tasas de error de la última hora, junto con la memoria y el tamaño de
 la base de datos.
 
-### Pregunte al Asistente
-
-![El Asistente creando una vista con las mismas herramientas que usa la CLI](.github/assets/readme/assistant.webp)
-
-Abra **Asistente** en el encabezado y describa lo que quiere ver. El Asistente sabe qué
-proyecto y qué vista tiene abiertos, consulta ejecuciones, métricas y vistas guardadas, y
-hace el cambio por sí mismo. Por ejemplo:
-
-- _"Compara mis tres mejores ejecuciones en retorno por episodio."_ Lee los resúmenes de
-  las ejecuciones, crea una vista con un gráfico del retorno por episodio y aísla las tres
-  ejecuciones.
-- _"Agrega un panel para la pérdida de valor agrupada por tasa de aprendizaje."_ Agrega un
-  gráfico de líneas a la vista abierta, agrupado por el valor de configuración
-  `learning_rate`.
-- _"Etiqueta las ejecuciones interrumpidas como inestables y ocúltalas."_ Etiqueta las
-  ejecuciones y actualiza la selección de ejecuciones de la vista.
-
-Cada llamada a herramienta aparece en la conversación mientras se ejecuta, y el resultado
-es una vista guardada normal que puede seguir editando a mano. Las conversaciones se
-guardan en **Historial de conversaciones**. Las ejecuciones que elimina el Asistente se
-pueden restaurar desde la configuración del proyecto. Eliminar un proyecto es la única
-acción que requiere su confirmación: una tarjeta en la conversación espera a que usted
-escriba el nombre del proyecto, y el modelo no puede confirmarlo.
-
-El Asistente se basa en el agente de programación Pi y solo carga las herramientas de
-administración de randl, sin acceso al shell ni a los archivos. Elija un proveedor y un
-modelo en **Configuración de la aplicación → Asistente**: guarde una clave de API de
-Anthropic, OpenAI, Google, Mistral, OpenRouter u otro proveedor compatible con Pi, inicie
-sesión con Pi en el servidor o agregue su propio punto de conexión al `models.json` de Pi.
-Las solicitudes al modelo y los resultados de las herramientas se envían al proveedor del
-modelo.
-
 ### Automatice con la CLI de randl
 
-![Una sesión de terminal que crea una vista, agrega un panel, aísla ejecuciones y consulta al Asistente](.github/assets/readme/cli.webp)
-
-Todo lo que puede hacer el Asistente también es un comando `randl`, además de los
+Cada cambio en el espacio de trabajo también es un comando `randl`, además de los
 artefactos, los plugins y la administración de proyectos. Los comandos imprimen JSON, así
 que se combinan con `jq`, scripts de shell y trabajos de CI, y funcionan igual con un
 servidor remoto. Esta sesión crea una vista a mano:
@@ -275,23 +233,12 @@ randl tools | jq -r '.tools[].name'
 randl tool panel_add --json '{"view": "'$VIEW'", "plugin": "line", "metric": "losses/value_loss", "settings": {"groupBy": "config.learning_rate"}}'
 ```
 
-`randl agent` envía una solicitud al Asistente e imprime su respuesta, con cada llamada a
-herramienta en la salida de error estándar. Rechaza las eliminaciones de proyectos, salvo
-que permita una con `--confirm-delete-project entity/project`.
-
-```sh
-randl agent 'Compare my three best runs on episodic return'
-```
-
 **Con agentes de programación.** Los comandos nunca piden datos de forma interactiva,
 imprimen JSON e informan de los errores en la salida de error estándar con un código de
 salida distinto de cero, de modo que agentes de programación como Claude Code o Codex
 pueden usar randl directamente. Indique al agente que lea `randl --help` y `randl tools`
 y luego pídale, por ejemplo, que configure una vista para el experimento que acaba de
 lanzar.
-
-Las capturas de pantalla usan un modelo local de sustitución; las llamadas a herramientas
-se ejecutaron contra un servidor real.
 
 ### En cualquier pantalla, en su idioma
 
@@ -358,8 +305,7 @@ export WANDB_API_KEY="$RANDL_API_KEY"
 ```
 
 [docs/guides/deployment.md](docs/guides/deployment.md) (en inglés) cubre el ejemplo de Caddy de
-[deploy/Caddyfile](deploy/Caddyfile), las copias de seguridad, los límites de carga y la
-configuración del proveedor del Asistente.
+[deploy/Caddyfile](deploy/Caddyfile), las copias de seguridad y los límites de carga.
 
 | Opción de `randl serve` | Valor predeterminado | Propósito                                                                              |
 | ----------------------- | -------------------- | -------------------------------------------------------------------------------------- |
@@ -370,7 +316,6 @@ configuración del proveedor del Asistente.
 | `--entity`              | `local`              | Entidad para las ejecuciones que no indican ninguna (o `RANDL_ENTITY`)                 |
 | `--run-timeout`         | `600`                | Segundos sin contacto del SDK antes de marcar una ejecución en curso como interrumpida |
 | `--frontend-dir`        | `frontend/dist`      | Sirve una copia desplegada de la interfaz compilada                                    |
-| `--pi-agent-dir`        | `<data-dir>/pi`      | Directorio del perfil del Asistente (o `RANDL_PI_AGENT_DIR`)                           |
 
 Si `ffmpeg` está instalado, randl lo usa para crear las portadas de los videos; defina
 `RANDL_FFMPEG` con su ruta, o con `off`.

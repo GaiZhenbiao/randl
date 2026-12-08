@@ -252,19 +252,6 @@ test('connectors: validated, listed off on a server that runs none', async (t) =
   assert.deepEqual([connectors_running, connectors[0].state.status], [false, 'off']);
   assert.equal((await call('connector_restart', { host: 'gpu-a' }, 409)).code, 'CONNECTORS_OFF');
   assert.equal((await call('connector_delete', { host: 'gpu-a' })).status, 'deleted');
-  // The in-app assistant cannot reach them.
-  const { toolCatalog } = await import('../backend/dist/tools.js');
-  for (const name of [
-    'hosts_list',
-    'host_save',
-    'host_delete',
-    'host_heartbeat',
-    'connector_list',
-    'connector_save',
-    'connector_delete',
-    'connector_restart',
-  ])
-    assert.equal(toolCatalog.find((tool) => tool.name === name).agent, false, name);
 });
 
 // A stand-in for ssh: the tunnel runs (or fails to bind its remote port) as mode.json says, and a

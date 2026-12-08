@@ -347,8 +347,7 @@ export const toolCatalog = [
   {
     name: 'settings_update',
     description:
-      'Change server settings. Not available to the Assistant. mediaLimit turns the per-run media limit on or off (enabled) and sets its size (megabytes, kept when omitted). While it is on, every run over the limit, finished runs included, permanently loses media entries, thinned evenly over its steps, keeping the first and the newest of every key.',
-    agent: false,
+      'Change server settings. mediaLimit turns the per-run media limit on or off (enabled) and sets its size (megabytes, kept when omitted). While it is on, every run over the limit, finished runs included, permanently loses media entries, thinned evenly over its steps, keeping the first and the newest of every key.',
     parameters: schema(
       {
         mediaLimit: schema(
@@ -371,8 +370,7 @@ export const toolCatalog = [
   {
     name: 'project_media_limit_update',
     description:
-      "Change the supplied fields of a project's media limit settings. Not available to the Assistant. inherit: true uses the server's limit; false uses the project's own enabled and megabytes. axis is the metric the media of the project's runs are spaced on when thinned. Runs over the limit in effect permanently lose media entries.",
-    agent: false,
+      "Change the supplied fields of a project's media limit settings. inherit: true uses the server's limit; false uses the project's own enabled and megabytes. axis is the metric the media of the project's runs are spaced on when thinned. Runs over the limit in effect permanently lose media entries.",
     parameters: schema(
       {
         id: string,
@@ -388,7 +386,6 @@ export const toolCatalog = [
     name: 'media_limit_apply',
     description:
       'Apply the media limit to every run and wait for the result; the server also does this on its own at startup and when the limit changes. dryRun: true only reports the runs, entries, files and bytes that would be removed; dryRun: false permanently deletes media of runs over the limit.',
-    agent: false,
     parameters: schema({ dryRun: { type: 'boolean' } }, ['dryRun']),
   },
   {
@@ -461,8 +458,7 @@ export const toolCatalog = [
   {
     name: 'run_metrics_rename',
     description:
-      "Rename metric keys of a stored run, for example old names to current ones so runs compare: its history records, chart points, logged media, metric index, summary and define_metric settings. Not available to the Assistant. renames is a list of {from, to}. A key already renamed (from gone, to present) is left alone; a target that already exists is refused unless merge is true, and a merge is refused when a step or history record holds both keys. Each rename reports its status (renamed, merged, unchanged, missing, or refused with exists, both or same) and how many history records and points hold the old key; dryRun: true only reports, and one refused rename refuses the whole request. Each applied rename returns an undo id for run_metrics_rename_undo. by names the caller in the audit log.",
-    agent: false,
+      "Rename metric keys of a stored run, for example old names to current ones so runs compare: its history records, chart points, logged media, metric index, summary and define_metric settings. renames is a list of {from, to}. A key already renamed (from gone, to present) is left alone; a target that already exists is refused unless merge is true, and a merge is refused when a step or history record holds both keys. Each rename reports its status (renamed, merged, unchanged, missing, or refused with exists, both or same) and how many history records and points hold the old key; dryRun: true only reports, and one refused rename refuses the whole request. Each applied rename returns an undo id for run_metrics_rename_undo. by names the caller in the audit log.",
     parameters: schema(
       {
         id: string,
@@ -482,8 +478,7 @@ export const toolCatalog = [
   {
     name: 'run_metrics_rename_undo',
     description:
-      'Reverse one metric rename by the undo id run_metrics_rename returned. Not available to the Assistant. Repeating it changes nothing.',
-    agent: false,
+      'Reverse one metric rename by the undo id run_metrics_rename returned. Repeating it changes nothing.',
     parameters: schema(
       { undo: { type: 'integer', minimum: 1 }, by: { type: 'string', maxLength: 200 } },
       ['undo'],
@@ -492,8 +487,7 @@ export const toolCatalog = [
   {
     name: 'run_history_write',
     description:
-      "Write numeric values into a stored run's history, such as audit results computed after training (the SDK cannot log at earlier steps). Not available to the Assistant. Each row is {step, values} (the record with that _step, or a new record) or {match, values}, where match names logged fields such as {\"update\": 473000}. A matching record is merged into; several matches are refused (listing their steps) unless pick is first or last, which takes the matching record with the smallest or largest _step, as when a resumed run logged an update twice; with none, a record holding the match fields is added at the row's step if given, else at the step the neighbouring records imply (refused when that is not a whole, unused step). While the run is running no record is added, since its SDK streams the next history lines; merging into its records works. values maps metric names to numbers and merges into the record; a different stored value is refused unless replace is true, and identical values change nothing (a value a record holds without its chart point, as an interrupted write leaves it, is merged again and reported as repaired). A value written at a metric's latest step also becomes its summary value; values at earlier steps leave the summary as it is. Every row gets a status (merged, added, unchanged, or refused with no-match, ambiguous, step-taken, running or conflict; added rows report the step and whether it was inferred). dryRun: true writes nothing; otherwise one refused row refuses the whole request. by names the caller in the audit log.",
-    agent: false,
+      "Write numeric values into a stored run's history, such as audit results computed after training (the SDK cannot log at earlier steps). Each row is {step, values} (the record with that _step, or a new record) or {match, values}, where match names logged fields such as {\"update\": 473000}. A matching record is merged into; several matches are refused (listing their steps) unless pick is first or last, which takes the matching record with the smallest or largest _step, as when a resumed run logged an update twice; with none, a record holding the match fields is added at the row's step if given, else at the step the neighbouring records imply (refused when that is not a whole, unused step). While the run is running no record is added, since its SDK streams the next history lines; merging into its records works. values maps metric names to numbers and merges into the record; a different stored value is refused unless replace is true, and identical values change nothing (a value a record holds without its chart point, as an interrupted write leaves it, is merged again and reported as repaired). A value written at a metric's latest step also becomes its summary value; values at earlier steps leave the summary as it is. Every row gets a status (merged, added, unchanged, or refused with no-match, ambiguous, step-taken, running or conflict; added rows report the step and whether it was inferred). dryRun: true writes nothing; otherwise one refused row refuses the whole request. by names the caller in the audit log.",
     parameters: schema(
       {
         id: string,
@@ -534,19 +528,17 @@ export const toolCatalog = [
     ),
   },
   // The experiment ledger (ledger.ts, docs/guides/ledger.md). Records have caller-chosen
-  // ids; saving identical content reports unchanged. The Assistant does not see the ledger.
+  // ids; saving identical content reports unchanged.
   {
     name: 'project_areas_get',
     description:
       "Read a project's areas: the ordered list of names its studies and claims are filed under.",
-    agent: false,
     parameters: schema({ id: string }, ['id']),
   },
   {
     name: 'project_areas_update',
     description:
       "Change a project's areas. areas replaces the list (ordered, unique, trimmed, 1 to 80 characters each, at most 50); an area a study or claim still uses cannot be removed (AREA_IN_USE, with how many of each use it). rename {from, to} renames an area everywhere in one step: the list, and every study and claim filed under it, each saved as a new version; renaming onto an existing area merges the two. With both, the rename comes first. Returns {status, areas, renamed: {from, to, studies, claims}}.",
-    agent: false,
     parameters: schema(
       {
         id: string,
@@ -562,7 +554,6 @@ export const toolCatalog = [
     name: 'studies_list',
     description:
       "List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, summary, panels, metric_options, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc. Returns {studies, primary_metric}.",
-    agent: false,
     parameters: schema(
       { project: string, status: studyStatus, area, run: string, sort: listSort, order: listOrder },
       ['project'],
@@ -572,14 +563,12 @@ export const toolCatalog = [
     name: 'study_get',
     description:
       "Read one study (as studies_list gives it) with its versions ({version, by, time}, newest first); its arms: the baseline first (role baseline), then by creation the runs that log the study or are bound to one of its plans (role arm) and the runs attached to it (role evidence for an evaluation, diagnostic or calibration attached only by hand, else arm), each {id, display_name, state, job_type, role, via (lineage, plan, attached), plan (the study's plan bound to the run, else the plan it logs), verdict, verdict_reason (lineage.verdict.reason), change (its plan's change, else lineage.change), result (lineage.result), parent ({id, display_name, update}: lineage.parent.run_id resolved to a run, id null when none matches), progress, budget, values, deltas, changes, parent_changes, note}, where values maps each of its metrics to the mean of the run's last values over the lineage window (as Lineage cards show); deltas maps each to {value, at, baseline} matched by progress: the arm's last window points whose progress (progressKey, from the same history record) lies within the baseline's logged progress range, against the baseline interpolated linearly at each of those progress values, value being the difference of the means, baseline the baseline's mean and at the largest progress used, where a run whose progress went back at some step (a resume from an earlier checkpoint, or a restart at 0) counts its records from that step on in place of its earlier ones at progress at least the new value; when either run does not log the progress key with the metric, the difference of the recent means with at null; null for the baseline, without data, or when no arm point lies within the baseline's range; changes {count, items [{key, from, to}] (at most 200)} the config keys that differ from the baseline, leaving out the lineage settings' ignored, parent and identity keys, and parent_changes the same against its parent when that is another arm of the study, else null; plans (its plans without a run yet, with their queue position); waits_on [{kind, id, label, state, met}] (a run is met once it exists and is not running, a plan once done, stopped or cancelled, a study once concluded, a claim once it exists; a missing one has state missing); claims made from it [{id, title, status, validity}]; and metrics.",
-    agent: false,
     parameters: schema({ project: string, id: ledgerId }, ['project', 'id']),
   },
   {
     name: 'study_save',
     description:
       "Create or update a study by its id: title, area ('' or one of the project's areas), status (backlog, active, parked, concluded), outcome (adopted, ruled_out, inconclusive; required when concluded, cleared when the status is anything else), decision (Markdown, the decision summary), priority (high, medium, low), hypothesis, notes (living Markdown), baseline (a full run id), metrics (up to 4 metric keys; none means the lineage settings' metric), waits_on (runs, plans, studies and claims), runs (attached runs: [{run, note}], full run ids; a run listed twice is kept once, as first listed), draft (plan fields kept for its next plan), source, summary (Markdown, the current takeaway in 1 to 3 sentences), panels (the report's charts, replacing the whole list; see study_panel_save) and metric_options (by metric key, at most 20: {goal (max or min, which way is better), scale (a multiplier such as an episode count, shown as k/scale; null for none), format (number or percent, a value in [0, 1] shown as a percentage)}). Omitted fields keep their value; saving the same content reports unchanged. Every change is kept as a version; version, when given, must be the current one (STUDY_CONFLICT otherwise). Runs log lineage.study equal to its id to join it.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -628,7 +617,6 @@ export const toolCatalog = [
     name: 'study_panel_save',
     description:
       "Insert or replace one chart of a study's report by panel.id, with no version check; the change is kept as a new study version. A panel is a workspace panel without its section ({id, plugin, metric, metrics, title, settings, expressions}, checked as panel_add checks them) plus runs (full run ids, at most 100; none means the study's visible arms and its baseline), width (half, the default, or full) and caption (inline Markdown). id is 1 to 64 letters, digits, _, . or -, unique in the study, which holds at most 50 panels. A replaced panel keeps its place and a new one goes last, unless position (0-based) is given. A run that no panel of the study showed before must exist (RUN_NOT_FOUND). Saving the same panel reports unchanged.",
-    agent: false,
     parameters: schema(
       { project: string, id: ledgerId, panel: reportPanelSchema, position: panelPosition, dryRun, by: author },
       ['project', 'id', 'panel'],
@@ -638,7 +626,6 @@ export const toolCatalog = [
     name: 'study_panel_remove',
     description:
       "Remove one chart, by its panel id, from a study's report, kept as a new study version. A panel that is not there reports unchanged.",
-    agent: false,
     parameters: schema(
       { project: string, id: ledgerId, panel: { type: 'string', minLength: 1, maxLength: 64 }, dryRun, by: author },
       ['project', 'id', 'panel'],
@@ -648,7 +635,6 @@ export const toolCatalog = [
     name: 'study_attach',
     description:
       'Attach runs (full run ids) to a study, such as diagnostics or runs that did not log lineage.study, with an optional note; remove: true detaches them instead. No version check; attaching an attached run again changes nothing unless note differs. An unknown run is refused (RUN_NOT_FOUND).',
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -666,14 +652,12 @@ export const toolCatalog = [
     name: 'study_delete',
     description:
       'Delete a study; its versions are kept, and plans and claims naming it keep the id.',
-    agent: false,
     parameters: schema({ project: string, id: ledgerId, by: author }, ['project', 'id']),
   },
   {
     name: 'knowledge_list',
     description:
       "List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, panels (charts shown with it), legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -691,14 +675,12 @@ export const toolCatalog = [
   {
     name: 'claim_get',
     description: 'Read one claim with all of its earlier versions. Returns {claim, versions}.',
-    agent: false,
     parameters: schema({ project: string, id: ledgerId }, ['project', 'id']),
   },
   {
     name: 'claim_save',
     description:
       "Create or update a claim by its id: area ('' or one of the project's areas), title, body (Markdown), status (established or ruled_out), validity (current, superseded, historical), superseded_by (another existing claim whose own chain of superseded_by does not lead back to this one, CLAIM_SUPERSEDE_CYCLE otherwise; setting it makes this one superseded unless validity is given, and clearing it to null makes a superseded claim current again unless validity is given), study_id (an existing study), recipe_run (by default a new claim records the project's current recipe run) and citations (runs, optionally at an update, with a note) and panels (charts shown with the claim, replacing the whole list; see claim_panel_save). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one (CLAIM_CONFLICT otherwise). by names the author; the first author stays in created_by.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -725,7 +707,6 @@ export const toolCatalog = [
     name: 'claim_panel_save',
     description:
       "Insert or replace one chart of a claim by panel.id, as study_panel_save does for a study: no version check, the change kept as a new claim version, a replaced panel keeping its place and a new one going last unless position (0-based) is given. A panel without runs shows the claim's cited runs.",
-    agent: false,
     parameters: schema(
       { project: string, id: ledgerId, panel: reportPanelSchema, position: panelPosition, dryRun, by: author },
       ['project', 'id', 'panel'],
@@ -735,7 +716,6 @@ export const toolCatalog = [
     name: 'claim_panel_remove',
     description:
       'Remove one chart, by its panel id, from a claim, kept as a new claim version. A panel that is not there reports unchanged.',
-    agent: false,
     parameters: schema(
       { project: string, id: ledgerId, panel: { type: 'string', minLength: 1, maxLength: 64 }, dryRun, by: author },
       ['project', 'id', 'panel'],
@@ -745,7 +725,6 @@ export const toolCatalog = [
     name: 'claim_supersede',
     description:
       "Replace a claim with another in one step: new_id is created from the fields given (title and body required; area, status, study_id and panels default to the old claim's; recipe_run to the project's current recipe run), or updated with them when it exists; the old claim then names it in superseded_by and becomes superseded. version, when given, must be the old claim's current version (CLAIM_CONFLICT otherwise). A replacement whose chain of superseded_by leads back to the old claim is refused (CLAIM_SUPERSEDE_CYCLE). Both changes are kept as versions. Repeating it changes nothing. Returns {status, claim (the new one), superseded (the old one)}.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -769,20 +748,17 @@ export const toolCatalog = [
   {
     name: 'claim_delete',
     description: 'Delete a claim; its versions are kept.',
-    agent: false,
     parameters: schema({ project: string, id: ledgerId, by: author }, ['project', 'id']),
   },
   {
     name: 'recipe_get',
     description: "Read a project's current best recipe (a run, since when, why) and its history.",
-    agent: false,
     parameters: schema({ project: string }, ['project']),
   },
   {
     name: 'recipe_set',
     description:
       "Promote a run to the project's current best recipe, with the reason and since (seconds or an ISO date; now by default). The history keeps every promotion; repeating the current one changes nothing.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -802,21 +778,18 @@ export const toolCatalog = [
       "List a project's planned runs (name, hypothesis, change, baseline, decision rule, config_yaml, resume_run, GPU request, queue position or after, estimated_hours, status, claim and allocation, and the run that carried it out, if any), each with what randl derives from it: " +
       derivedPlanFields +
       '; and its running runs with the host and slot their lineage.compute names.',
-    agent: false,
     parameters: schema({ project: string }, ['project']),
   },
   {
     name: 'project_occupancy',
     description:
       "GPU occupancy over time for the Plans page: each host's GPU rows (indices 0 to the highest a run or plan named, then rows for runs whose GPU indices were not logged) and bars for finished segments of runs' lineage.compute, running runs up to now and on to their estimated end (progress, budget and rate from the lineage settings' progressKey, budgetKey and startKey), and open plans where the allocator would put them, at their estimated start and end (estimated_hours, else their derived updates at the measured pace on that host; basis says which). unplaced lists running runs that log no compute block.",
-    agent: false,
     parameters: schema({ project: string }, ['project']),
   },
   {
     name: 'plan_save',
     description:
       'Create or update a planned run by its id. It turns into its run once a run logs lineage.plan equal to this id (or has this name, unless the plan has a resume_run: those bind only through lineage.plan). Callers set status planned or cancelled (planned also releases a claim waiting for its run); the server sets started, done and stopped from the claim and the run. config_yaml is the exact config file text, returned verbatim by plan_claim; randl derives the starting point and updates from it (see plans_list and plan_derive), so they are not saved. resume_run names a run the plan continues in its own directory. resources is the GPU request the allocator fills (default one GPU). queue is its position; after names what it waits for: plan:<id> lets it start once that plan starts (is claimed), on any host; a run id, once that run ends. estimated_hours is how long it is expected to run, in hours, which the GPU timeline uses before the derived updates at the measured pace; leave it unset to use the pace. study names the study it belongs to (an existing study; null removes it); its run belongs to that study too. A plan with resume_run saved without a study (absent or null) takes the study of the run it resumes (the one that run logs, else the study of a plan bound to it) when it is created or its resume_run changes; saving null later leaves it without one. Changing study leaves the claim, allocation, status and run of a claimed or started plan as they are. Omitted fields keep their value; status cancelled keeps it for the record.',
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -834,7 +807,6 @@ export const toolCatalog = [
     name: 'plan_derive',
     description:
       "What randl derives for a plan as written, before or after saving it: starts_from and updates (as plans_list gives them), changes (the config keys config_yaml changes against the baseline run, else against the run it starts from, leaving out the lineage settings' ignored, parent, identity, budget and start keys: {against: {run, name, as: 'baseline' or 'starts_from', config: 'plan' or 'logged'} or null, count, keys: [{key, from, to}] up to 200}; against the config file of the plan that run carried out when it kept one, else against the run's logged config, comparing only keys both state), change (a first draft of the change summary from those keys), config_plan (the plan id the config's lineage block names, which its run will log as lineage.plan; null when it names none) and estimate ({hours, host, seconds_per_update}: its updates at the measured pace on the host the allocator would give it last in the queue; null when the pace or updates are unknown). id reads a saved plan's fields; the fields given here replace them.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -852,14 +824,12 @@ export const toolCatalog = [
     name: 'plan_queue',
     description:
       "The project's waiting plans in the order host agents take them, one queue for every host: queue position, then the after chain, then creation. Each plan carries its position, resources (its GPU request) and what randl derives from its config_yaml (starts_from, updates; see plans_list). Returns {project, plans}.",
-    agent: false,
     parameters: schema({ project: string }, ['project']),
   },
   {
     name: 'plan_claim',
     description:
       "A host agent's request for work: given the host and the GPU ids (PCI order) it sees free, randl picks the first waiting plan in queue order whose GPU request fits those GPUs (count, minimum memory, model, hosts from gpus_save's inventory; reserved GPUs never), allocates specific GPUs and marks the plan started. A later plan may take GPUs the head cannot use yet, unless the head has waited over six hours and this host could run it (status 'held'). Returns {status: 'claimed', plan: {id, name, config_yaml, resume_run, estimated_hours, study, starts_from, updates, resources, host, gpu_ids}, gpu_ids, host, allocation: {host, gpus, at, by}, claim}, {status: 'empty', plan: null, waiting, free_gpus} or {status: 'held', plan: null, head, free_gpus}. Launch with those GPUs and log lineage.plan = plan.id (and lineage.study = plan.study when set); the GPUs are released when the run ends, when the claim lapses after 30 minutes without the run logging, or when plan_save sets the plan back to planned. The same agent asking again while its claim waits for its run, with those GPUs still free, gets the same claim (repeat: true).",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -880,7 +850,6 @@ export const toolCatalog = [
     name: 'plan_move',
     description:
       'Move a waiting plan in the queue: before or after another waiting plan, else to its end; the queue is renumbered 1, 2, …',
-    agent: false,
     parameters: schema(
       { project: string, id: ledgerId, before: ledgerId, after: ledgerId, by: author, dryRun },
       ['project', 'id'],
@@ -890,14 +859,12 @@ export const toolCatalog = [
     name: 'gpus_list',
     description:
       "The project's GPU inventory by host: each GPU's id (PCI order), model, memory_gb, allowed (false: kept out of allocation) and note, with its holder now (the plan claimed for it, and its run once running).",
-    agent: false,
     parameters: schema({ project: string }, ['project']),
   },
   {
     name: 'gpus_save',
     description:
       "Add or update GPUs of one host in the project's inventory: gpus lists their ids (PCI order) and the rest applies to each. allowed false keeps them out of allocation (listed, but never given to a plan). With replace, the host's other GPUs are removed. Omitted fields keep their value.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -923,7 +890,6 @@ export const toolCatalog = [
   {
     name: 'gpus_delete',
     description: "Remove GPUs of a host from the inventory (all of the host's when gpus is omitted).",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -938,14 +904,12 @@ export const toolCatalog = [
     name: 'hosts_list',
     description:
       "The server's hosts: each one's name (what runs log in lineage.compute and GPUs are listed under), hostname (the name the machine reports), settings (free-form strings for its agent, which randl only keeps), note, aliases (names it had before a rename; runs that logged them count as this host), heartbeat (its agent's last host_heartbeat: at, version, free_gpus, note) and projects (each project that lists GPUs under it, with how many), and its connector with its state now (connector_list). connectors_running says whether this server keeps connectors' tunnels up (started with --connectors).",
-    agent: false,
     parameters: schema(),
   },
   {
     name: 'host_save',
     description:
       "Add or change a host of the server. hostname is the name the machine reports, so its agent can confirm it runs on this host; settings is a map of strings for the host's agent (such as python and checkout paths), replaced whole and never read by randl. rename_to renames it: GPU lists, plans' requests, allocations and claims, study drafts and its connector take the new name, and the old one stays an alias, since runs logged it (gpus_save, plan_claim and host_heartbeat accept it too). Omitted fields keep their value.",
-    agent: false,
     parameters: schema(
       {
         host: { type: 'string', minLength: 1, maxLength: 200 },
@@ -968,7 +932,6 @@ export const toolCatalog = [
     name: 'host_delete',
     description:
       "Remove a host from the server: its GPUs in every project and its connector (the tunnel stops) go with it. Refused (GPU_IN_USE) while a running run or a claimed plan holds one of its GPUs.",
-    agent: false,
     parameters: schema(
       { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
       ['host'],
@@ -978,7 +941,6 @@ export const toolCatalog = [
     name: 'host_heartbeat',
     description:
       "A host agent's sign of life: its version, the GPU ids it sees free and a short note, shown with the host (hosts_list). Call it every minute or so; it is not audited.",
-    agent: false,
     parameters: schema(
       {
         host: { type: 'string', minLength: 1, maxLength: 200 },
@@ -999,14 +961,12 @@ export const toolCatalog = [
     name: 'connector_list',
     description:
       "How hosts reach this server: each host's connector, an SSH reverse tunnel this server keeps up (host, destination, remote_bind, remote_port, check_seconds, failures, enabled, note), with its state now: status (off: this server runs no connectors; stopped; connecting; up; failing), pid, started, last_check, last_ok, failures in a row, restarts, next_attempt, problem (port_in_use: something else holds the port on the host, such as a tunnel started by hand; check_failed; check_unavailable: the host could not run curl, never counted; ssh_exited), error (ssh's own words) and the last log lines.",
-    agent: false,
     parameters: schema(),
   },
   {
     name: 'connector_save',
     description:
       "Add or change a host's connector: an SSH reverse tunnel from this server (ssh -N -R remote_bind:remote_port:<this server's address and port> destination, as the user the server runs as, with its keys), so the host reaches this server on its own remote_bind:remote_port. destination is an alias from that user's SSH config or user@host. remote_port null: this server's port. Every check_seconds the server runs curl on the host (over ssh) against the forwarded port, where any HTTP answer counts; failures failed checks in a row, counted only while this server answers locally, restart the tunnel. A tunnel that exits starts again after a backoff of 5 s doubling to 5 min. enabled false stops it. Omitted fields keep their value.",
-    agent: false,
     parameters: schema(
       {
         host: { type: 'string', minLength: 1, maxLength: 200 },
@@ -1026,7 +986,6 @@ export const toolCatalog = [
   {
     name: 'connector_delete',
     description: "Remove a host's connector; its tunnel stops.",
-    agent: false,
     parameters: schema(
       { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
       ['host'],
@@ -1036,7 +995,6 @@ export const toolCatalog = [
     name: 'connector_restart',
     description:
       "Restart a host's tunnel now: stop its ssh and start it again. Refused when the connector is disabled or this server runs no connectors.",
-    agent: false,
     parameters: schema(
       { host: { type: 'string', minLength: 1, maxLength: 200 }, by: author },
       ['host'],
@@ -1045,14 +1003,12 @@ export const toolCatalog = [
   {
     name: 'plan_delete',
     description: 'Delete a planned run.',
-    agent: false,
     parameters: schema({ project: string, id: ledgerId, by: author }, ['project', 'id']),
   },
   {
     name: 'evidence_save',
     description:
       "Import an evaluation, diagnostic or calibration as a finished run of its own, dated created (seconds or ISO), with the runs it examines (full run ids), summary numbers, config, notes, source, and its files: those marked upload are sent afterwards with PUT /upload/<entity>/<project>/<id>/<name>; the rest are kept as references to a host and path. The id is the run's id within the project; the same request again changes nothing. dryRun only reports created, updated or unchanged.",
-    agent: false,
     parameters: schema(
       {
         project: string,
@@ -1088,14 +1044,12 @@ export const toolCatalog = [
   {
     name: 'journal_list',
     description: "List a run's journal entries, or every entry in a project, oldest first.",
-    agent: false,
     parameters: schema({ run: string, project: string }),
   },
   {
     name: 'journal_add',
     description:
       "Append a dated entry to a run's journal, optionally tied to an update; separate from the run's notes. Entries are never changed: key (or, without one, the run, update and text) makes repeating an addition a no-op.",
-    agent: false,
     parameters: schema(
       {
         run: string,
@@ -1139,7 +1093,7 @@ export const toolCatalog = [
   { name:'project_create', description:'Create a project with a display name and optional description.', parameters:schema({id:string,name:{type:'string',maxLength:200},description:{type:'string',maxLength:5000}},['id','name']) },
   { name:'project_update', description:'Update only the supplied project fields: display name, description or archived status.', parameters:schema({id:string,name:{type:'string',maxLength:200},description:{type:'string',maxLength:5000},archived:{type:'boolean'}},['id']) },
   { name:'project_get', description:'Read project details, run counts, runtime and logical storage bytes.', parameters:schema({id:string},['id']) },
-  { name:'project_delete', description:'Permanently delete a project and all its data after user confirmation. Refuses while local runs are running.', tier:'confirm', agentParameters:schema({id:string},['id']), parameters:schema({id:string,confirm:string,expected:schema(Object.fromEntries(['runs','deletedRuns','artifactVersions','views'].map(key=>[key,{type:'integer',minimum:0}])),['runs','deletedRuns','artifactVersions','views'])},['id','confirm']) },
+  { name:'project_delete', description:'Permanently delete a project and all its data after user confirmation. Refuses while local runs are running.', parameters:schema({id:string,confirm:string,expected:schema(Object.fromEntries(['runs','deletedRuns','artifactVersions','views'].map(key=>[key,{type:'integer',minimum:0}])),['runs','deletedRuns','artifactVersions','views'])},['id','confirm']) },
   {
     name: 'view_save',
     description: 'Save a complete view with an optimistic version check. Read it first.',
@@ -1254,7 +1208,7 @@ export class Tools {
     }
     return this.perform(name,a);
   }
-  // Every writer (browser, CLI, agent) reaches views through these tools, so option values are
+  // Every writer (browser, CLI, scripts) reaches views through these tools, so option values are
   // checked against the installed plugins' descriptors here and nowhere else.
   private async checkOptions(name: string, a: Args) {
     const panelWrite = name === 'panel_add' || name === 'panel_update';

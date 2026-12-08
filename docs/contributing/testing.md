@@ -46,16 +46,15 @@ npm run build -w backend
 node --test tests/history-store.test.mjs
 ```
 
-| Area                      | Files                                                                                                                                                                                                                                                                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Storage and database      | `history-codec`, `history-store`, `storage-golden`, `storage-maintenance`, `db-checkpoint`, `db-contention`, `schema-upgrade`, `backend` (ingest, retries, resume, decimation, view conflicts), `compression`, `server-metrics`                                                                                                                              |
-| Runs                      | `run-management`, `run-metadata`, `run-state`, `run-runtime`, `run-environment`, `run-group`, `run-colors`, `run-format`, `view-new-runs`, `selection-limits`, `live-updates`                                                                                                                                                                                |
-| Charts and frontend logic | `chart-math`, `chart-extent`, `chart-cache`, `smoothing-sampling`, `grouped-charts`, `record-transforms`, `expressions`, `plotsources`, `plot-inspector`, `plot-settings`, `section-layout`, `tile-layout`, `panel-frame`, `linked-frame`, `swipe`, `search`, `navigation`, `media-axis`, `media-playback`, `panel-extensions`, `chat-parts`, `localization` |
-| Media                     | `media-items`, `media-cap`, `video-poster` (skips its ffmpeg cases when `ffmpeg` is missing)                                                                                                                                                                                                                                                                 |
-| Tools, auth, plugins      | `tool-clients`, `tool-concurrency`, `structured-errors`, `auth`, `plugin-management`, `plugin-options`, `project-lifecycle`, `project-confirmations`, `artifact-detail`                                                                                                                                                                                      |
-| Assistant                 | `pi-agent`, `agent-isolation`, `agent-recovery`, `agent-routing`, `agent-settings`, `agent-redaction`, `conversations`                                                                                                                                                                                                                                       |
-| Ledger and planning       | `ledger`, `studies`, `plan-queue`, `occupancy`, `lineage`, `lineage-graph`                                                                                                                                                                                                                                                                                   |
-| Docs                      | `docs` (see [Documentation checks](#documentation-checks))                                                                                                                                                                                                                                                                                                   |
+| Area                      | Files                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Storage and database      | `history-codec`, `history-store`, `storage-golden`, `storage-maintenance`, `db-checkpoint`, `db-contention`, `schema-upgrade`, `backend` (ingest, retries, resume, decimation, view conflicts), `compression`, `server-metrics`                                                                                                                |
+| Runs                      | `run-management`, `run-metadata`, `run-state`, `run-runtime`, `run-environment`, `run-group`, `run-colors`, `run-format`, `view-new-runs`, `selection-limits`, `live-updates`                                                                                                                                                                  |
+| Charts and frontend logic | `chart-math`, `chart-extent`, `chart-cache`, `smoothing-sampling`, `grouped-charts`, `record-transforms`, `expressions`, `plotsources`, `plot-inspector`, `plot-settings`, `section-layout`, `tile-layout`, `panel-frame`, `linked-frame`, `swipe`, `search`, `navigation`, `media-axis`, `media-playback`, `panel-extensions`, `localization` |
+| Media                     | `media-items`, `media-cap`, `video-poster` (skips its ffmpeg cases when `ffmpeg` is missing)                                                                                                                                                                                                                                                   |
+| Tools, auth, plugins      | `tool-clients`, `tool-concurrency`, `structured-errors`, `auth`, `plugin-management`, `plugin-options`, `project-lifecycle`, `artifact-detail`                                                                                                                                                                                                 |
+| Ledger and planning       | `ledger`, `studies`, `plan-queue`, `occupancy`, `lineage`, `lineage-graph`                                                                                                                                                                                                                                                                     |
+| Docs                      | `docs` (see [Documentation checks](#documentation-checks))                                                                                                                                                                                                                                                                                     |
 
 Several of these run the built CLI (`backend/dist/cli.js`) as a child process, so CLI
 parsing is tested alongside the tools.
@@ -95,7 +94,7 @@ after `npm run build`.
 | Command                       | Covers                                                                                                            |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `npm run test:runs-table`     | Runs table colors in both themes, stable column widths, per-tab search                                            |
-| `npm run test:columns`        | Runs table column picker; touch comboboxes in Assistant and settings                                              |
+| `npm run test:columns`        | Runs table column picker                                                                                          |
 | `npm run test:run-controls`   | Run row actions on touch and at narrow widths, solo, pins, stop confirmation, color picker; grouping by run state |
 | `npm run test:run-focus`      | Drag-to-solo and visibility toggles in the run list, focus and scroll stability                                   |
 | `npm run test:bulk-selection` | Large selections and their limits, search by run ID or URL, metric catalogs beyond 1,000 runs                     |
@@ -112,7 +111,6 @@ after `npm run build`.
 | `npm run test:mobile-nav` | The phone header menu and overlay navigation                                                               |
 | `npm run test:languages`  | Rail labels, workspace controls and settings fit in every interface language                               |
 | `npm run test:auth`       | A server with an API key: invalid key, sign-in and sign-out                                                |
-| `npm run test:agent`      | The Assistant against a local test provider (see [Assistant tests](#assistant-tests))                      |
 
 ### Performance
 
@@ -211,23 +209,6 @@ Each script can also run on its own against a server named by `RANDL_URL` (and
 `RANDL_API_KEY` if it has one); it creates labeled runs there. Use a scratch server, not one
 with real data.
 
-## Assistant tests
-
-`test:agent` and `test:projects` connect Pi to a local test provider: an HTTP stand-in on
-loopback that answers like a model, so no real provider is contacted and no key is needed.
-
-The live test sends real, billable requests to a provider, using synthetic data only. Put
-the key in a private JSON file outside the repository, `{"apiKey": "..."}`, and run:
-
-```sh
-RANDL_AGENT_TEST_KEY_FILE=/path/to/private-key.json npm run test:agent:live
-```
-
-It uses DeepSeek by default. Set `RANDL_AGENT_TEST_PROVIDER` and `RANDL_AGENT_TEST_MODEL`
-to test another Pi provider and model. The test checks that the key is saved, cleared from
-the form and absent from status output, that a connection test passes, that the model can
-build a view through the tools, and that retry after a rename sends the original request.
-
 ## Documentation checks
 
 `tests/docs.test.mjs` runs as part of `npm test`. It checks every Markdown file at the top
@@ -259,18 +240,16 @@ temporary directory, seeds synthetic data, calls every tool with the examples in
 The screenshots in `.github/assets/readme/` come from illustrative data only.
 `scripts/readme-demo.py` logs synthetic experiments with the real W&B SDK, and
 `scripts/readme-screenshots.mjs` starts a server on a scratch directory, logs that data,
-builds the views and captures the pages. The Assistant and CLI scenes use a local stand-in
-model.
+builds the views and captures the pages.
 
 ```sh
 npm run build
 RANDL_SDK_PYTHON=.venv-sdk/bin/python node scripts/readme-screenshots.mjs --data-dir /tmp/randl-readme
 ```
 
-It needs `ffmpeg`, a Python environment with `wandb`, `numpy` and `Pillow`, and `bash`,
-`jq` and `column` for the CLI scene. `--only hero,grid` recaptures some scenes, and
-`--serve` keeps the server running afterwards. `--data-dir` must be new or one the script
-created before.
+It needs `ffmpeg` and a Python environment with `wandb`, `numpy` and `Pillow`.
+`--only hero,grid` recaptures some scenes, and `--serve` keeps the server running
+afterwards. `--data-dir` must be new or one the script created before.
 
 ## Rules for tests
 
@@ -288,5 +267,4 @@ created before.
   `team/navigation` and hosts such as `gpu-a`. Never copy real experiment data, run names,
   paths or keys into the repository. `tests/fixtures/storage-golden.json` holds only hashes
   of synthetic output.
-- **Loopback only.** Tests bind to `127.0.0.1` and contact no outside service, except the
-  opt-in live Assistant test.
+- **Loopback only.** Tests bind to `127.0.0.1` and contact no outside service.

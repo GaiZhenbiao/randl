@@ -17,7 +17,6 @@ For how the database worker and the HTTP process fit together, see
 | `files/<SHA-256 of run ID>/`         | Files a run uploaded: media, `wandb-metadata.json`, requirements and other files |
 | `artifacts/<artifact ID>/`           | Artifact manifests and files                                                     |
 | `plugins/<plugin ID>/`               | Installed panel plugins                                                          |
-| `pi/`                                | The Assistant's Pi profile, unless a shared one is configured                    |
 | `cache/posters/`                     | First frames of videos as JPEG images                                            |
 
 `cache/posters/` keeps at most 4,000 images, removing the oldest first. Deleting it is safe;
@@ -51,9 +50,9 @@ table gain columns:
 - It then runs the rest of the SQL (indexes may name the new columns).
 
 `ensureTables` covers the run, project, view, plugin, settings, session, audit and alert
-tables, metric renames, artifacts, conversations and the ledger tables. The history tables
-in `history-store.ts` are created with plain `CREATE TABLE IF NOT EXISTS` and gain no
-columns; changing their layout needs a new storage format.
+tables, metric renames, artifacts and the ledger tables. The history tables in
+`history-store.ts` are created with plain `CREATE TABLE IF NOT EXISTS` and gain no columns;
+changing their layout needs a new storage format.
 
 To add a column, add it to the table's declaration with a default; existing databases gain
 it at the next start. `tests/schema-upgrade.test.mjs` covers this.
@@ -183,7 +182,6 @@ files: every run file that the run's media values name (images, videos, audio, t
   limit** in the project, or the `project_media_limit_get` and `project_media_limit_update`
   tools. These hold `inherit` (true by default), the project's own `enabled` and
   `megabytes`, and its thinning `axis` (`_step` by default).
-- The Assistant cannot change either.
 
 ### When runs are measured
 

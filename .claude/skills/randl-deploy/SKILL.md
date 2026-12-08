@@ -61,8 +61,8 @@ git rev-parse HEAD > /backups/randl-$STAMP.commit
 `VACUUM INTO` on a read-only connection copies a consistent snapshot while the server runs and
 runs keep logging. Do not use the shell's `.backup` on a live server: it restarts whenever the
 database changes between its steps and may never finish. Copying `randl.sqlite3` alone with
-`cp` is not consistent (it misses the WAL). For a full restore point also copy `files/`, `artifacts/`, `plugins/` and
-`pi/`, or stop the server and copy the whole directory.
+`cp` is not consistent (it misses the WAL). For a full restore point also copy `files/`,
+`artifacts/` and `plugins/`, or stop the server and copy the whole directory.
 
 ## 4. Restart on the same port
 

@@ -35,7 +35,7 @@ node scripts/seed-demo.mjs --data-dir /tmp/randl-demo     # synthetic demo proje
 
 | Path                        | What                                                                     |
 | --------------------------- | ------------------------------------------------------------------------ |
-| `backend/src/server.ts`     | HTTP routes: SDK protocol, charts, files, tools, plugins, Assistant      |
+| `backend/src/server.ts`     | HTTP routes: SDK protocol, charts, files, tools, plugins                 |
 | `backend/src/tools.ts`      | The management tool catalog and its dispatcher                           |
 | `backend/src/database.ts`   | Database operations, run in the database worker                          |
 | `backend/src/ledger.ts`     | Studies, claims, areas, journals, recipes, plans, GPU inventory          |
@@ -51,14 +51,13 @@ node scripts/seed-demo.mjs --data-dir /tmp/randl-demo     # synthetic demo proje
 ## Rules for every change
 
 - **Stack.** Svelte 5 and TypeScript with Vite, `carbon-components-svelte` and Carbon icons,
-  modular ECharts, Fastify, SQLite in a worker, Pi for the Assistant, `markdown-it` with raw
-  HTML disabled. Ask before adding or replacing a major dependency. No Docker; no Vega or
-  Plotly.
+  modular ECharts, Fastify, SQLite in a worker, `markdown-it` with raw HTML disabled. Ask
+  before adding or replacing a major dependency. No Docker; no Vega or Plotly.
 - **Unreleased project.** Prefer a clean breaking change over a compatibility shim for randl's
   own internals; delete what you replace (code, CSS, message keys, tests, docs) in the same
   change.
-- **One path for every client.** The dashboard, CLI and Assistant use the same tools and the
-  same panel plugin contract; no agent-only behaviour, no privileged built-in charts.
+- **One path for every client.** The dashboard, CLI and scripts use the same tools and the
+  same panel plugin contract; no client-specific behaviour, no privileged built-in charts.
 - **Validate at the boundary.** HTTP input is checked once, by the route's JSON Schema. Inside,
   rely on types; guard only states that can occur, and say why when it is not obvious.
 - **Bounded resources.** Keep the run list, caches, queues, mounted rows and chart instances

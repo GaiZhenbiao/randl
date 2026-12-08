@@ -169,7 +169,7 @@ test('every randl command in the docs and skills parses and names its required f
   const seen = new Map();
   for (const [file, text] of texts)
     for (const command of commands(text))
-      if (!/^(serve|agent|--help)\b/.test(command) && !seen.has(command)) seen.set(command, file);
+      if (!/^(serve|--help)\b/.test(command) && !seen.has(command)) seen.set(command, file);
   assert.ok(seen.size > 20, `only ${seen.size} commands found`);
   const failures = [];
   // A closed port: parsing and flag checks happen before the request fails to connect.

@@ -488,11 +488,6 @@ test('project_occupancy reads compute blocks, settings, history times and open p
     [['p-open', [2, 3], 40]],
   );
   assert.deepEqual(result.unplaced, []);
-  // The tool is not offered to the Assistant: it carries plan records.
-  const { tools } = await import('../backend/dist/tools.js').then((module) => ({
-    tools: module.toolCatalog,
-  }));
-  assert.equal(tools.find((tool) => tool.name === 'project_occupancy').agent, false);
 });
 
 test("a pause in a run's history (over 30 minutes without a record) splits its bar", async (t) => {

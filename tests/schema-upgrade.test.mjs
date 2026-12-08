@@ -94,6 +94,59 @@ test('startup adds columns that tables from an earlier version lack', async (t) 
   assert.equal(by.notnull, 1);
 });
 
+// The removed Assistant kept its chats in two tables; startup drops them and their indexes.
+test('startup drops the removed Assistant\'s conversation tables and keeps everything else', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'randl-schema-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let server = await createServer(directory);
+  await server.db.call('upsert', { entity: 'e', project: 'p', name: 'kept', state: 'finished' });
+  const view = await server.tools.execute('view_create', { name: 'Kept view', project: 'e/p' });
+  await server.app.close();
+  // The tables as the last release with the Assistant created them, each holding a row.
+  const raw = new Database(join(directory, 'randl.sqlite3'));
+  raw.exec(`
+    CREATE TABLE conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL DEFAULT '',project TEXT NOT NULL DEFAULT '',created REAL NOT NULL,updated REAL NOT NULL,revision INTEGER NOT NULL DEFAULT 0,entries TEXT NOT NULL DEFAULT '[]');
+    CREATE TABLE conversation_turns(id TEXT PRIMARY KEY,conversation TEXT NOT NULL,seq INTEGER NOT NULL,prompt TEXT NOT NULL,response TEXT NOT NULL DEFAULT '',actions TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'working',error TEXT NOT NULL DEFAULT '',error_code TEXT NOT NULL DEFAULT '',parent_entry TEXT,revision INTEGER NOT NULL,created REAL NOT NULL);
+    CREATE INDEX conversation_order ON conversation_turns(conversation,seq);
+    CREATE INDEX conversation_changes ON conversation_turns(conversation,revision);
+    INSERT INTO conversations(id,title,project,created,updated,revision) VALUES('c','Chat','e/p',1,2,1);
+    INSERT INTO conversation_turns(id,conversation,seq,prompt,response,status,revision,created) VALUES('t','c',0,'Hello','Hi','completed',1,1);
+  `);
+  raw.close();
+  const objects = () => {
+    const check = new Database(join(directory, 'randl.sqlite3'), { readonly: true });
+    try {
+      return check
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE 'conversation%' ORDER BY name")
+        .all()
+        .map((row) => row.name);
+    } finally {
+      check.close();
+    }
+  };
+  assert.deepEqual(objects(), [
+    'conversation_changes',
+    'conversation_order',
+    'conversation_turns',
+    'conversations',
+  ]);
+  // Reopened twice: the first start drops them, the second finds nothing to drop.
+  for (let open = 0; open < 2; open++) {
+    server = await createServer(directory);
+    try {
+      assert.deepEqual(objects(), []);
+      const runs = await server.tools.execute('runs_list', { project: 'e/p' });
+      assert.deepEqual(
+        runs.map((run) => [run.name, run.state]),
+        [['kept', 'finished']],
+      );
+      assert.equal((await server.tools.execute('view_get', { id: view.id })).name, 'Kept view');
+    } finally {
+      await server.app.close();
+    }
+  }
+});
+
 test('ensureTables adds only missing columns and refuses a missing key column', () => {
   const db = new Database(':memory:');
   db.exec('CREATE TABLE t(a TEXT, b TEXT); INSERT INTO t VALUES(1, 2)');

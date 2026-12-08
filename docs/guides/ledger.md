@@ -15,8 +15,6 @@ Every ledger record follows the same rules:
 - **`source`.** Studies, claims, journal entries, recipe promotions, plans and evidence may carry
   `{document, section, lines: [first, last], quote}`, shown as where the record came from.
 
-The built-in Assistant cannot use the ledger tools; scripts, the CLI and coding agents can.
-
 ## Studies
 
 A study is one investigation: a hypothesis, the baseline it is judged against, and the runs
@@ -419,8 +417,7 @@ when it was made. Files are either uploaded afterwards with
 
 ## Correcting stored runs
 
-Three tools change a finished run's stored data. They are not available to the Assistant, and
-each change is audited with its `by`.
+Three tools change a finished run's stored data. Each change is audited with its `by`.
 
 | Task                                                     | Command                                             | Tool                                                               |
 | -------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------ |

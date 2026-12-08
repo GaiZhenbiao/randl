@@ -7,7 +7,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { expect as baseExpect } from '@playwright/test';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser } from './helpers.mjs';
 
@@ -420,97 +419,6 @@ try {
     await expect(connect).toContainText('Replace YOUR_RANDL_API_KEY with this server’s API key');
     assert.ok(!(await signed.content()).includes(key), 'page source contains the API key');
     await securedContext.close();
-  });
-
-  await check('Assistant deletion waits for a typed confirmation in the owner tab', async () => {
-    const provider = createHTTPServer(async (request, response) => {
-      let body = '';
-      for await (const chunk of request) body += chunk;
-      const parsed = JSON.parse(body);
-      const lastUser = parsed.messages.findLastIndex((m) => m.role === 'user');
-      const toolResult = parsed.messages.slice(lastUser).find((m) => m.role === 'tool');
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      const chunk = (delta, finish = null) =>
-        response.write(
-          `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'lifecycle', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`,
-        );
-      chunk({ role: 'assistant' });
-      if (!toolResult) {
-        chunk({
-          tool_calls: [
-            {
-              index: 0,
-              id: 'delete-older-' + lastUser,
-              type: 'function',
-              function: { name: 'project_delete', arguments: JSON.stringify({ id: 'audit/older' }) },
-            },
-          ],
-        });
-        chunk({}, 'tool_calls');
-      } else {
-        chunk({ content: JSON.parse(toolResult.content).declined ? 'Kept the project.' : 'Deleted the project.' });
-        chunk({}, 'stop');
-      }
-      response.end('data: [DONE]\n\n');
-    });
-    await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
-    try {
-      const runtime = await ModelRuntime.create({
-        authPath: join(directory, 'auth.json'),
-        modelsPath: null,
-        modelsStorePath: join(directory, 'models-cache.json'),
-        refreshOnCreate: false,
-        allowModelNetwork: false,
-      });
-      runtime.registerProvider('lifecycle-fixture', {
-        name: 'Lifecycle provider',
-        baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
-        api: 'openai-completions',
-        apiKey: 'local-fixture',
-        models: [
-          {
-            id: 'lifecycle',
-            name: 'Lifecycle fixture',
-            reasoning: false,
-            input: ['text'],
-            contextWindow: 32768,
-            maxTokens: 1024,
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          },
-        ],
-      });
-      server.agent.runtimeFactory = async () => runtime;
-      await server.db.call('settingSet', 'agent-model', { provider: 'lifecycle-fixture', id: 'lifecycle' });
-      await page.goto(baseURL + '/audit/older/overview');
-      await page.getByRole('button', { name: 'Assistant', exact: true }).click();
-      const drawer = page.getByRole('dialog', { name: 'Assistant' });
-      const send = async (text) => {
-        await drawer.getByRole('textbox', { name: 'Message' }).fill(text);
-        await drawer.getByRole('button', { name: 'Send', exact: true }).click();
-      };
-      await send('Delete the older project.');
-      const card = drawer.getByRole('region', { name: 'Delete older?' });
-      const typed = card.getByRole('textbox', { name: 'Type older to confirm' });
-      await expect(typed).toBeFocused();
-      await expect(card).toContainText('audit/older');
-      assert.ok(await server.db.call('run', 'audit/older/older-run'), 'deleted before confirmation');
-      await drawer.getByRole('button', { name: 'Close', exact: true }).first().click();
-      await expect(page.getByRole('button', { name: /Assistant.*Confirmation needed/ })).toBeVisible();
-      await page.getByRole('button', { name: /Assistant/ }).first().click();
-      await expect(typed).toBeVisible();
-      await typed.press('Escape');
-      await expect(drawer).toContainText('Kept the project.');
-      assert.ok(await server.db.call('run', 'audit/older/older-run'), 'declined deletion removed data');
-      await send('Delete the older project now.');
-      await typed.fill('older');
-      await typed.press('Enter');
-      await expect(drawer).toContainText('Deleted the project.');
-      assert.equal(await server.db.call('run', 'audit/older/older-run'), undefined);
-      await page.waitForURL((url) => url.search === '?page=overview');
-      await expect(drawer).toBeVisible();
-    } finally {
-      await new Promise((resolve) => provider.close(resolve));
-    }
   });
 } finally {
   await browser?.close();

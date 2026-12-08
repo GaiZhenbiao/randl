@@ -120,7 +120,7 @@ Anyone who can use the server's API can change connectors, and with them what th
 ssh against. On a server with an API key that means whoever holds the key; on a local server
 without one, any process that reaches its port, including those on a host through its tunnel.
 The destination, address and port are checked strictly, so they cannot become ssh options or
-shell text. The Assistant cannot use the host and connector tools.
+shell text.
 
 ## 2. Write plans
 

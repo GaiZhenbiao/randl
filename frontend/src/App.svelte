@@ -44,11 +44,9 @@
   import Settings from 'carbon-icons-svelte/lib/Settings.svelte';
   import SettingsAdjust from 'carbon-icons-svelte/lib/SettingsAdjust.svelte';
   import Checkmark from 'carbon-icons-svelte/lib/Checkmark.svelte';
-  import Chat from 'carbon-icons-svelte/lib/Chat.svelte';
   import Folders from 'carbon-icons-svelte/lib/Folders.svelte';
   import Undo from 'carbon-icons-svelte/lib/Undo.svelte';
   import Redo from 'carbon-icons-svelte/lib/Redo.svelte';
-  import SideDrawer from './SideDrawer.svelte';
   import SidebarResize from './SidebarResize.svelte';
   import { loadWidth } from './sidebar-width';
   import StorageSettings from './StorageSettings.svelte';
@@ -66,7 +64,6 @@
   import Close from 'carbon-icons-svelte/lib/Close.svelte';
   import { parseRoute, pageURL } from './routes';
   import Login from './Login.svelte';
-  import AgentSettings from './AgentSettings.svelte';
   import LanguagePicker from './LanguagePicker.svelte';
     import FilterBuilder from './FilterBuilder.svelte';
   import Filter from 'carbon-icons-svelte/lib/Filter.svelte';
@@ -84,7 +81,6 @@
   import PlansPage from './PlansPage.svelte';
   import ServerOverview from './ServerOverview.svelte';
   import ConnectSdk from './ConnectSdk.svelte';
-  import { pendingProjectConfirmation } from './agent-confirmation';
   import Dashboard from 'carbon-icons-svelte/lib/Dashboard.svelte';
   import Activity from 'carbon-icons-svelte/lib/Activity.svelte';
   import Table from 'carbon-icons-svelte/lib/Table.svelte';
@@ -127,12 +123,10 @@
     menuOpen = $state(false);
   // The brand and missing-object pages link to the project list; modified clicks open it elsewhere.
   // App settings are a page of their own, beside Projects and Server.
-  async function openAppSettings(tab?: number) {
+  async function openAppSettings() {
     menuOpen = false;
-    agentDialog = false;
     // One history entry, so Back returns to the page the settings were opened from.
     if (project && !(await loadProject(''))) return;
-    if (tab !== undefined) settingsTab = tab;
     await navigate('app-settings');
   }
   async function openProjectList(event: MouseEvent) {
@@ -160,7 +154,7 @@
       if (rect.width && (rect.left < left - 0.5 || rect.right > right + 0.5)) return false;
     }
     for (const name of bar.querySelectorAll<HTMLElement>(
-      '.view-name, h1:not(.bx--visually-hidden)',
+      '.view-name, h1:not(.bx--visually-hidden), h1 .run-label-text',
     ))
       if (name.clientWidth < Math.min(width <= 760 ? 72 : 120, name.scrollWidth)) return false;
     const search =
@@ -741,13 +735,11 @@
     panelDialog = $state(false),
     projectDialog = $state(false),
     viewDialog = $state(false),
-    agentDialog = $state(false),
     deleteViewDialog = $state(false);
   let settingsTab = $state(0);
-  let auxiliaryOpen = $derived(agentDialog || trashOpen || (panelDialog && settingsScope !== null));
+  let auxiliaryOpen = $derived(trashOpen || (panelDialog && settingsScope !== null));
   function openTrash() {
     drawer = false;
-    agentDialog = false;
     panelDialog = false;
     trashOpen = true;
   }
@@ -804,12 +796,6 @@
     pluginSource = $state(''),
     pluginBusy = $state(false),
     pluginError = $state<Message>('');
-  async function openAgent() {
-    panelDialog = false;
-    trashOpen = false;
-    drawer = false;
-    agentDialog = true;
-  }
   let savingQueue = Promise.resolve(),
     versions = new Map<string, number>(),
     refreshing = false;
@@ -1852,7 +1838,6 @@
     untrack(() => prepareCatalog(candidates.map(([id]) => id)));
   });
   function openPanel(panel?: Panel, section?: string) {
-    agentDialog = false;
     trashOpen = false;
     settingsScope = null;
     if (!view) return;
@@ -1884,7 +1869,6 @@
     panelDialog = true;
   }
   function openDefaults(section?: string) {
-    agentDialog = false;
     trashOpen = false;
     drawer = false;
     if (!view) return;
@@ -2226,13 +2210,10 @@
       ? message('projects.deletedCleanupFailed', { name: result.name, count: result.cleanupFailed })
       : message('projects.deleted', { name: result.name });
     if (project === result.id) {
-      // Settings pushes the list; a deleted page behind the Assistant drawer is replaced.
-      const replace = agentDialog;
       dirty = false;
       view = null;
       if (await loadProject('')) {
-        if (replace) history.replaceState(null, '', pageURL('', 'overview'));
-        else history.pushState(null, '', pageURL('', 'overview'));
+        history.pushState(null, '', pageURL('', 'overview'));
         lastURL = location.href;
       }
     }
@@ -2360,13 +2341,10 @@
       changed = (event: MediaQueryListEvent) => (systemDark = event.matches);
     media.addEventListener('change', changed);
     window.addEventListener('randl-auth-required', expired);
-    const deleted = (event: Event) => void projectDeleted((event as CustomEvent).detail);
-    window.addEventListener('randl-project-deleted', deleted);
     void initialise();
     return () => {
       media.removeEventListener('change', changed);
       window.removeEventListener('randl-auth-required', expired);
-      window.removeEventListener('randl-project-deleted', deleted);
     };
   });
 
@@ -2778,7 +2756,7 @@
   {#snippet appSettingsPage()}
     <section class="app-settings-page" aria-label={$t('app.settings.title')}>
       <Tabs autoWidth bind:selected={settingsTab}>
-        <Tab label={$t('app.settings.tabs.general')} /><Tab label={$t('assistant.title')} /><Tab
+        <Tab label={$t('app.settings.tabs.general')} /><Tab
           label={$t('app.settings.tabs.plugins')}
         /><Tab label={$t('app.settings.tabs.storage')} /><Tab label={$t('app.settings.tabs.hosts')} />
         <svelte:fragment slot="content">
@@ -2817,16 +2795,11 @@
             </div></TabContent
           >
           <TabContent
-            >{#if settingsTab === 1}<AgentSettings
-                onRequestClose={() => {}}
-              />{/if}</TabContent
+            >{#if settingsTab === 1}{@render pluginSettingsContent()}{/if}</TabContent
           >
+          <TabContent>{#if settingsTab === 2}<StorageSettings />{/if}</TabContent>
           <TabContent
-            >{#if settingsTab === 2}{@render pluginSettingsContent()}{/if}</TabContent
-          >
-          <TabContent>{#if settingsTab === 3}<StorageSettings />{/if}</TabContent>
-          <TabContent
-            >{#if settingsTab === 4}<HostsSettings
+            >{#if settingsTab === 3}<HostsSettings
                 projects={projects.map((item) => item.id)}
               />{/if}</TabContent
           >
@@ -2856,28 +2829,6 @@
     on:click={openProjectList}
     ><div class="page-bar" data-stage={barStage} use:fitPageBar>
       {@render pageLead()}{@render pageTitle()}{@render pageTools()}
-    </div>
-    <div class="header-actions">
-      <!-- Narrower headers keep their actions as icons. -->
-      {#if width < 1056}<Button
-          kind="ghost"
-          size="small"
-          icon={Chat}
-          class="assistant-button"
-          hideTooltip
-          title={$t('assistant.title')}
-          iconDescription={$pendingProjectConfirmation && !agentDialog
-            ? $t('assistant.title') + ' · ' + $t('projects.confirmation.needed')
-            : $t('assistant.title')}
-          on:click={openAgent}
-        />{#if $pendingProjectConfirmation && !agentDialog}<span
-            class="confirmation-dot"
-            aria-hidden="true"
-          ></span>{/if}{:else}<Button kind="ghost" size="small" icon={Chat} on:click={openAgent}
-          >{$t('assistant.title')}{#if $pendingProjectConfirmation && !agentDialog}<span
-              class="confirmation-badge">{$t('projects.confirmation.needed')}</span
-            >{/if}</Button
-        >{/if}
     </div></Header
   >
   <!-- Phones navigate through Carbon's overlay side navigation, opened from the header's menu button. -->
@@ -2942,9 +2893,7 @@
     inert={width <= 760 && (auxiliaryOpen || menuOpen)}
     class:drawer-open={drawer}
     class:project-only={page !== 'workspace' && page !== 'run'}
-    class:settings-open={(panelDialog && settingsScope !== null) ||
-      agentDialog ||
-      trashOpen}
+    class:settings-open={(panelDialog && settingsScope !== null) || trashOpen}
     class:runs-collapsed={!showRunSidebar}
     style:--sidebar-width={displayedSidebarWidth + 'px'}
   >
@@ -3799,24 +3748,6 @@
     </div>
     {#if viewError}<InlineNotification kind="error" title={$t(viewError)} />{/if}</Modal
   >
-  {#if agentDialog}<SideDrawer
-      id="assistant"
-      title={$t('assistant.title')} onClose={() => (agentDialog = false)}
-      >{#await import('./AgentChat.svelte')}<p role="status">
-          {$t('common.status.loading')}
-        </p>{:then module}<module.default
-          onRequestClose={() => (agentDialog = false)}
-          {project}
-          viewId={view?.version ? view.id : ''}
-          onSettings={() => void openAppSettings(1)}
-          onChange={refresh}
-        />{:catch error}<InlineNotification
-          kind="error"
-          title={$t('app.notice.requestFailed')}
-          subtitle={$t(error.message)}
-        />{/await}</SideDrawer
-    >{/if}
-
   <FilterBuilder
     loadValues={async (field) => {
       const values: string[] = [];

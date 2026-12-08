@@ -5,7 +5,7 @@
  */
 export const BUCKET_MS = 60_000;
 export const BUCKETS = 180;
-export const GROUPS = ['sdk', 'api', 'agent', 'ui'] as const;
+export const GROUPS = ['sdk', 'api', 'ui'] as const;
 export type Group = (typeof GROUPS)[number];
 // Latency bins grow by 25% from 0.25 ms to about 3.5 minutes; the last bin is open-ended.
 const FIRST = 0.25,
@@ -40,7 +40,6 @@ export function routeGroup(url: string): Group | undefined {
   const path = url.split('?', 1)[0];
   if (path === '/api/events') return undefined;
   if (/^\/(graphql|files|upload|storage|sdk)(\/|$)/.test(path)) return 'sdk';
-  if (/^\/api\/(agent|conversations)(\/|$)/.test(path)) return 'agent';
   if (path.startsWith('/api/')) return 'api';
   return 'ui';
 }

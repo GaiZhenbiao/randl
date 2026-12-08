@@ -3,8 +3,7 @@
 randl is an experiment tracker you run yourself. Training code keeps using the stock `wandb`
 Python package; two environment variables send its runs to randl instead of W&B's cloud. randl
 stores them in one SQLite database and a folder of files, and serves a dashboard, a command
-line (`randl`), an HTTP tools API and an optional AI Assistant from the same Node.js process
-and port.
+line (`randl`) and an HTTP tools API from the same Node.js process and port.
 
 randl is young and unreleased: expect breaking changes. It is an independent implementation,
 not affiliated with Weights & Biases.
@@ -39,7 +38,7 @@ not affiliated with Weights & Biases.
 | **Study**         | One investigation: a hypothesis, a baseline and the runs that test it (its arms), from backlog to a concluded outcome and decision. Plans and runs name the study they belong to.                                   |
 | **Claim**         | A statement of what a project established or ruled out, citing runs. Claims form the project's knowledge and are superseded when later results replace them.                                                        |
 | **Area**          | A subject in a project's ordered list, such as Model or Exploration, that studies and claims are filed under.                                                                                                       |
-| **Tool**          | One management operation, such as `view_create` or `plan_claim`. The dashboard, the CLI and the Assistant all go through the same tools.                                                                            |
+| **Tool**          | One management operation, such as `view_create` or `plan_claim`. The dashboard, the CLI and scripts all go through the same tools.                                                                                  |
 
 ## How the pieces fit
 
@@ -47,7 +46,7 @@ not affiliated with Weights & Biases.
  training code ── wandb SDK ──▶ ┐
  browser (dashboard) ─────────▶ ├─ randl server (one port) ─▶ SQLite worker ─▶ <data-dir>/
  randl CLI, scripts, agents ──▶ │      /graphql, /files/…       randl.sqlite3,
- host agents (plan_claim) ────▶ ┘      /api/tools/<name>        files, plugins, pi/
+ host agents (plan_claim) ────▶ ┘      /api/tools/<name>        files, artifacts, plugins
 ```
 
 - The SDK talks W&B's protocol (`/graphql`, file streams and uploads).

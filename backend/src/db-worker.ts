@@ -10,16 +10,6 @@ checkpoint.on('error', (error) => {
   throw error;
 });
 const allowed = new Set([
-  'chatList',
-  'chatGet',
-  'chatEnsure',
-  'chatRename',
-  'chatEntries',
-  'chatCheckpoint',
-  'chatAppend',
-  'chatUpdate',
-  'chatReplace',
-  'chatDelete',
   'settingGet',
   'settingSet',
   'settingDelete',

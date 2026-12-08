@@ -115,7 +115,6 @@ node backend/dist/cli.js serve --port 8742 --connectors
 | `files/`               | Run files and logged media                                                                  |
 | `artifacts/`           | Artifact files                                                                              |
 | `plugins/`             | Installed panel plugins, one folder per plugin                                              |
-| `pi/`                  | The Assistant's profile, including provider keys                                            |
 | `cache/`               | Video posters; safe to delete                                                               |
 | `connectors.pids.json` | The ssh processes the server started for connectors, so a restarted server stops leftovers  |
 
@@ -157,7 +156,7 @@ steps, so while runs are logging it may never finish.
 
 ```sh
 sqlite3 'file:/srv/randl/randl.sqlite3?mode=ro' "VACUUM INTO '/backups/randl-$(date +%F).sqlite3'"
-rsync -a /srv/randl/files /srv/randl/artifacts /srv/randl/plugins /srv/randl/pi /backups/randl-files/
+rsync -a /srv/randl/files /srv/randl/artifacts /srv/randl/plugins /backups/randl-files/
 ```
 
 Files uploaded between the two steps can be missing from the copy; for a backup you may need to

@@ -21,7 +21,6 @@
   const groups = [
     ['sdk', 'server.group.sdk'],
     ['api', 'server.group.api'],
-    ['agent', 'server.group.agent'],
     ['ui', 'server.group.ui'],
   ] as const;
   const WINDOW = 60;

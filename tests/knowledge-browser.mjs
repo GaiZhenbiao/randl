@@ -138,10 +138,10 @@ try {
   await expect(controls.getByLabel('Validity')).toHaveValue('current');
   // Only the open claim's Markdown is rendered.
   await expect(page.locator('.knowledge-body')).toHaveCount(1);
-  // A long area name in the filter does not push the page's action under the header's own.
+  // A long area name in the filter does not push the page's action out of the header.
   const action = await controls.getByRole('button', { name: 'New claim' }).boundingBox(),
-    assistant = await page.getByRole('button', { name: 'Assistant' }).first().boundingBox();
-  assert.ok(action.x + action.width <= assistant.x, 'the rail ends before the Assistant button');
+    bar = await page.locator('.bx--header').boundingBox();
+  assert.ok(action.x + action.width <= bar.x + bar.width, 'the rail ends inside the header');
   checks.push('A linked claim opens in the reader; the list defaults to current claims');
 
   // Filters: validity, area, type and text combine; each option counts what the others leave.

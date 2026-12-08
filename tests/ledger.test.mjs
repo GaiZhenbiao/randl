@@ -329,7 +329,7 @@ test('plans know the run that carried them out; the graph carries evidence and r
   await call('plan_save', { project: 'e/p', id: 'p-carried', name: 'v2-planned' });
   await call('plan_save', { project: 'e/p', id: 'p-named', name: 'base' });
   const graph = await call('project_lineage', { id: 'e/p' });
-  // The graph, which the Assistant can read, carries no ledger records.
+  // The graph carries no ledger records.
   assert.equal(graph.recipe, undefined);
   assert.equal(graph.plans, undefined);
   const { plans } = await call('plans_list', { project: 'e/p' });

@@ -7,7 +7,7 @@
 <p align="center">
   <b>面向 W&amp;B Python SDK 的自托管实验跟踪。</b><br>
   保留你的 <code>wandb.init()</code> 和 <code>wandb.log()</code> 代码，把运行发送到你自己的服务器。<br>
-  可以在仪表盘中浏览它们，用 <code>randl</code> CLI 编写脚本，或询问内置的助手。
+  可以在仪表盘中浏览它们，或用 <code>randl</code> CLI 编写脚本。
 </p>
 
 <p align="center">
@@ -22,14 +22,13 @@
 
 ![一个 randl 工作区，正在比较学习率扫描中的十二个运行](.github/assets/readme/hero.webp)
 
-randl（“rewards and losses”，即奖励与损失）是一个由你自己运行的实验跟踪工具。只需设置两个环境变量，原版 `wandb` 包就会把数据记录到 randl，快速的 Web 仪表盘会在指标、媒体和制品到达时随即显示。同一个工作区还可以通过 `randl` 命令行操作，或交给运行在你所选模型提供商上的 AI 助手处理。所有内容都保存在你的机器或服务器上：一个 Node.js 进程、一个 SQLite 数据库和一个存放文件的文件夹。
+randl（“rewards and losses”，即奖励与损失）是一个由你自己运行的实验跟踪工具。只需设置两个环境变量，原版 `wandb` 包就会把数据记录到 randl，快速的 Web 仪表盘会在指标、媒体和制品到达时随即显示。同一个工作区还可以通过 `randl` 命令行操作。所有内容都保存在你的机器或服务器上：一个 Node.js 进程、一个 SQLite 数据库和一个存放文件的文件夹。
 
 ## 为什么选择 randl
 
 - **W&B SDK 即插即用。** 把 `WANDB_BASE_URL` 指向 randl，训练代码保持不变。指标、配置、摘要、图像、视频、音频、表格、直方图、文件、制品、恢复运行、离线同步和停止请求均可配合真实 SDK 使用。
 - **数据归你所有。** 无需账号，也无需云服务。默认监听 `127.0.0.1`；配置 API 密钥和 HTTPS 反向代理后，可以从任何地方访问。
 - **功能完整的仪表盘。** 带已保存视图的工作区、分组、平滑、计算指标、媒体面板、运行表格、制品和项目概览。界面提供七种语言。
-- **替你配置工作区的助手。** 用自然语言提出要求，例如“比较我最好的三个运行”或“添加一个按学习率分组的价值损失面板”，它就会读取你的运行，并使用与仪表盘和 CLI 相同的工具构建视图、面板和运行选择。模型提供商由你自选：Anthropic、OpenAI、Google、OpenRouter 等众多选择。未经你确认，它无法删除项目。
 - **可通过命令行编写脚本。** `randl` CLI 可在本地或远程服务器上管理项目、运行、视图、面板、运行选择、制品和插件，并输出 JSON，便于配合 `jq`、脚本和 CI 使用。`randl tools` 用 JSON Schema 描述每个工具，因此 Claude Code 或 Codex 等编码智能体也能操作 randl。
 - **长运行、多运行都很快。** 图表在滚动进入视野时才加载，获取的点数与绘图区的像素数大致相当（每个分桶取最小值和最大值，因此尖峰依然可见），并在你缩放图表或把图表调大时进一步细化。
 - **存储精简。** 历史记录以压缩块的形式无损保存。在我们的合成基准测试中，整个数据库（含索引）占用的空间约为其所存 JSON 历史记录的五分之一。
@@ -142,25 +141,9 @@ with wandb.init(project="quickstart", config={"lr": 3e-4, "batch_size": 64}) as 
 
 每个项目的概览会列出运行中的运行及其实时运行时长，按状态统计运行数，汇总计算时长和存储用量，并链接到最大的和最近的运行。**服务器**页面以图表展示最近一小时的请求数、响应时间、传输字节数和错误率，以及内存和数据库大小。
 
-### 向助手提问
-
-![助手正在使用与 CLI 相同的工具创建视图](.github/assets/readme/assistant.webp)
-
-点击标题栏中的**助手**，描述你想看到的内容。助手知道你当前打开的是哪个项目和视图，会查找运行、指标和已保存的视图，并亲自完成更改。例如：
-
-- “比较我在回合回报上表现最好的三个运行。”它会读取这些运行的摘要，创建一个包含回合回报图表的视图，并单独显示这三个运行。
-- “添加一个按学习率分组的价值损失面板。”它会在当前打开的视图中添加一个折线图，按配置值 `learning_rate` 分组。
-- “给已崩溃的运行加上‘不稳定’标签并隐藏它们。”它会为这些运行添加标签，并更新视图的运行选择。
-
-每次工具调用在执行时都会列在对话中，得到的结果是一个普通的已保存视图，你可以继续手动编辑。对话保存在**对话历史**中。助手删除的运行可在项目设置中恢复。删除项目是唯一需要你确认的操作：对话中会出现一张卡片，等待你输入项目名称，模型无法代为确认。
-
-助手基于 Pi 编码智能体构建，只加载 randl 的管理工具，无法访问 shell 或文件。在**应用设置 → 助手**中选择提供商和模型：可以为 Anthropic、OpenAI、Google、Mistral、OpenRouter 或 Pi 支持的其他提供商保存 API 密钥，在服务器上通过 Pi 登录，或者在 Pi 的 `models.json` 中添加你自己的端点。提示词和工具结果会发送给模型的提供商。
-
 ### 用 randl CLI 编写脚本
 
-![一个终端会话：创建视图、添加面板、单独显示运行并向助手提问](.github/assets/readme/cli.webp)
-
-助手能做的一切也都有对应的 `randl` 命令，此外还有制品、插件和项目管理命令。命令输出 JSON，因此可以与 `jq`、shell 脚本和 CI 作业组合使用，对远程服务器也同样适用。下面这个会话手动构建了一个视图：
+对工作区的每项更改也都有对应的 `randl` 命令，此外还有制品、插件和项目管理命令。命令输出 JSON，因此可以与 `jq`、shell 脚本和 CI 作业组合使用，对远程服务器也同样适用。下面这个会话手动构建了一个视图：
 
 ```sh
 alias randl="node $PWD/backend/dist/cli.js"  # once, from the repository root
@@ -179,15 +162,7 @@ randl tools | jq -r '.tools[].name'
 randl tool panel_add --json '{"view": "'$VIEW'", "plugin": "line", "metric": "losses/value_loss", "settings": {"groupBy": "config.learning_rate"}}'
 ```
 
-`randl agent` 向助手发送一个请求并输出其回复，每次工具调用都输出到标准错误。除非你用 `--confirm-delete-project entity/project` 允许删除某个项目，否则它会拒绝删除项目。
-
-```sh
-randl agent 'Compare my three best runs on episodic return'
-```
-
 **配合编码智能体使用。** 命令从不要求交互输入，输出 JSON，出错时把错误输出到标准错误并以非零状态退出，因此 Claude Code 或 Codex 等编码智能体可以直接使用 randl。让智能体先阅读 `randl --help` 和 `randl tools`，然后就可以让它做事，例如为它刚启动的实验设置一个视图。
-
-截图中使用的是本地替代模型；工具调用是在真实的服务器上执行的。
 
 ### 适配各种屏幕，支持你的语言
 
@@ -239,7 +214,7 @@ export WANDB_BASE_URL="$RANDL_URL"
 export WANDB_API_KEY="$RANDL_API_KEY"
 ```
 
-[docs/guides/deployment.md](docs/guides/deployment.md)（英文）介绍了 [deploy/Caddyfile](deploy/Caddyfile) 中的 Caddy 示例、备份、上传限制以及助手提供商的设置。
+[docs/guides/deployment.md](docs/guides/deployment.md)（英文）介绍了 [deploy/Caddyfile](deploy/Caddyfile) 中的 Caddy 示例、备份和上传限制。
 
 | `randl serve` 选项 | 默认值          | 用途                                              |
 | ------------------ | --------------- | ------------------------------------------------- |
@@ -250,7 +225,6 @@ export WANDB_API_KEY="$RANDL_API_KEY"
 | `--entity`         | `local`         | 未指定实体的运行所使用的实体（或 `RANDL_ENTITY`） |
 | `--run-timeout`    | `600`           | 运行中的运行在没有 SDK 联系多少秒后被标记为已崩溃 |
 | `--frontend-dir`   | `frontend/dist` | 提供已部署的构建版界面副本                        |
-| `--pi-agent-dir`   | `<data-dir>/pi` | 助手配置文件目录（或 `RANDL_PI_AGENT_DIR`）       |
 
 如果已安装 `ffmpeg`，randl 会用它生成视频封面；可将 `RANDL_FFMPEG` 设置为其路径，或设为 `off`。
 

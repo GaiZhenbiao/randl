@@ -330,7 +330,7 @@ try {
     'true',
   );
   await expect(page).toHaveURL(/[?&]page=app-settings/);
-  for (const name of ['General', 'Assistant', 'Panel plugins', 'Storage'])
+  for (const name of ['General', 'Panel plugins', 'Storage'])
     await expect(dialog.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
   // Storage: the media limit is a switch with its size, never a special number.
   await dialog.getByRole('tab', { name: 'Storage', exact: true }).click();

@@ -43,7 +43,6 @@ import {
   runGroupRule,
   chartGroupRule,
 } from './tools.js';
-import { Agent } from './agent.js';
 import { ConnectorSupervisor, type SupervisorOptions } from './connectors.js';
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export class Cache {
@@ -92,7 +91,6 @@ export async function createServer(
     frontend?: string;
     port?: number;
     runTimeoutSeconds?: number;
-    piAgentDir?: string;
     // The W&B entity reported as the SDK viewer's default; runs logged without an entity use it.
     entity?: string;
     // Keep enabled connectors' SSH tunnels up (connectors.ts). Off unless asked for, so a server
@@ -132,7 +130,6 @@ export async function createServer(
       });
       return failures;
     }, (dryRun) => mediaCap.applyAll(dryRun), () => void mediaCap.sweep().catch(() => {})),
-    agent = new Agent(tools,directory,options.piAgentDir||process.env.RANDL_PI_AGENT_DIR),
     cache = new Cache(),
     selections = new ChartSelections(),
     posters = new VideoPosters(directory);
@@ -1136,98 +1133,6 @@ export async function createServer(
       )
       .send(createReadStream(path));
   });
-  app.get('/api/conversations',{schema:{querystring:object({search:str,offset:{type:'string',pattern:'^[0-9]+$'}})}},async req=>{
-    const query=req.query as any;return {conversations:await db.call('chatList',{search:query.search||'',offset:Number(query.offset||0)})};
-  });
-  app.get('/api/conversations/:id',{schema:{querystring:object({before:{type:'string',pattern:'^[0-9]+$'},since:{type:'string',pattern:'^[0-9]+$'}})}},async req=>{
-    const query=req.query as any;return db.call('chatGet',{id:(req.params as any).id,...(query.before===undefined?{}:{before:Number(query.before)}),...(query.since===undefined?{}:{since:Number(query.since)})});
-  });
-  app.patch('/api/conversations/:id',{schema:{body:object({title:{type:'string',minLength:1,maxLength:200}},['title'])}},async req=>db.call('chatRename',{id:(req.params as any).id,title:(req.body as any).title}));
-  app.delete('/api/conversations/:id',async req=>agent.removeConversation((req.params as any).id));
-  app.get('/api/agent/providers', async () => agent.providers());
-  app.post(
-    '/api/agent/credential',
-    {
-      schema: {
-        body: object({ provider: str, key: { type: 'string', minLength: 1, maxLength: 4096 } }, [
-          'provider',
-          'key',
-        ]),
-      },
-    },
-    async (req) => {
-      const { provider, key } = req.body as any;
-      return agent.credential(provider, key);
-    },
-  );
-  app.delete('/api/agent/credential/:provider', async (req) =>
-    agent.credential((req.params as any).provider),
-  );
-  app.post(
-    '/api/agent/test',
-    { schema: { body: object({ provider: str, id: str }, ['provider', 'id']) } },
-    async (req) => {
-      const { provider, id } = req.body as any;
-      return agent.testConnection(provider, id);
-    },
-  );
-  app.get('/api/agent/models', async () => agent.models());
-  app.post(
-    '/api/agent/model',
-    { schema: { body: object({ provider: str, id: str }, ['provider', 'id']) } },
-    async (req) => agent.select(req.body as any),
-  );
-  app.get('/api/agent/status', async () => ({
-    busy: agent.busy,
-    conversation:agent.activeId||null,
-  }));
-  app.post(
-    '/api/agent/chat',
-    {
-      schema: {
-        body: object(
-          {
-            session: { type: 'string', pattern: '^[a-zA-Z0-9-]{1,64}$' },
-            message: { type: 'string', minLength: 1, maxLength: 12000 },
-            project:str,view:str,replaceTurn:str,retryTurn:str,
-          },
-          ['session', 'message'],
-        ),
-      },
-    },
-    async (req, reply) => {
-      if (agent.busy) return reply.code(409).send({ error: 'Agent is busy' });
-      const body = req.body as any;
-      reply.hijack();
-      reply.raw.writeHead(200, {
-        'Content-Type': 'application/x-ndjson',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      const emit = (event: any) => {
-        if (!reply.raw.destroyed) reply.raw.write(JSON.stringify(event) + '\n');
-      };
-      const cancel = () => {
-        if (!reply.raw.writableEnded) void agent.cancel(body.session);
-      };
-      reply.raw.on('close', cancel);
-      try {
-        await agent.chat(body.session, body.message, emit,{project:body.project,view:body.view,replaceTurn:body.replaceTurn,retryTurn:body.retryTurn});
-      } catch (error) {
-        const details = errorFields(error as Error);
-        emit({ type: 'error', text: details.message, code: details.code, params: details.params });
-      } finally {
-        reply.raw.off('close', cancel);
-        reply.raw.end();
-      }
-    },
-  );
-  app.post('/api/agent/confirm',{schema:{body:object({session:str,call:str,token:str,decision:{type:'string',enum:['confirm','decline']},name:str,reason:{type:'string',enum:['cli-not-allowed']}},['session','call','token','decision'])}},async(req)=>agent.confirmations.decide(req.body as any));
-  app.post(
-    '/api/agent/cancel',
-    { schema: { body: object({ session: str }, ['session']) } },
-    async (req) => agent.cancel((req.body as any).session),
-  );
   app.post('/graphql', async (req) => {
     try {
       const origin =
@@ -1385,11 +1290,10 @@ export async function createServer(
     });
   app.addHook('onClose', async () => {
     await tools.supervisor?.close();
-    agent.close();
     await db.close();
   });
   await app.ready();
   // Runs already over the media limit, finished ones included, are thinned from the start.
   void mediaCap.sweep().catch(() => {});
-  return { app, db, tools, plugins, agent, live, mediaCap };
+  return { app, db, tools, plugins, live, mediaCap };
 }

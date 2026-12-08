@@ -561,37 +561,6 @@ test('shared tools preserve independent visibility and solo', async (t) => {
   });
   assert.equal(invalid.statusCode, 400);
 });
-test('Pi SDK registers only randl tools without making a model request', async (t) => {
-  const { createAgentSession, SessionManager, SettingsManager, createExtensionRuntime } =
-    await import('@earendil-works/pi-coding-agent');
-  const { toolCatalog } = await import('../backend/dist/tools.js');
-  const resourceLoader = {
-    getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
-    getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => '',
-    getSystemPromptSource: () => undefined,
-    getAppendSystemPrompt: () => [],
-    getAppendSystemPromptSources: () => [],
-    extendResources: () => {},
-    reload: async () => {},
-  };
-  const { session } = await createAgentSession({
-    tools: toolCatalog.map((t) => t.name),
-    customTools: toolCatalog.map((t) => ({
-      ...t,
-      label: t.name,
-      execute: async () => ({ content: [{ type: 'text', text: 'ok' }], details: {} }),
-    })),
-    resourceLoader,
-    sessionManager: SessionManager.inMemory(),
-    settingsManager: SettingsManager.inMemory({}),
-  });
-  t.after(() => session.dispose());
-  assert.deepEqual(new Set(session.getActiveToolNames()), new Set(toolCatalog.map((t) => t.name)));
-});
 test('constant custom X stays bounded and exact record joins omit missing X', async (t) => {
   const s = await storeTest(t),
     r = s.upsert({ name: 'r' });

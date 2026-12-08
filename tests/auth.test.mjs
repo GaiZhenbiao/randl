@@ -23,11 +23,6 @@ test('every protected route family rejects unauthenticated and encoded prefixes'
     ['POST', '/%66iles/e/p/r/file_stream'],
     ['PUT', '/%75pload/e/p/r/test.bin'],
     ['GET', '/%73torage/artifacts/00000000-0000-0000-0000-000000000000/manifest'],
-    ['POST', '/%61pi/agent/chat'],
-    ['GET', '/api/agent/providers'],
-    ['POST', '/api/agent/credential'],
-    ['DELETE', '/api/agent/credential/deepseek'],
-    ['POST', '/api/agent/test'],
     ['GET', '/%61pi/plugins/test/revisions/x/source/main.js'],
     ['DELETE', '/%61pi/views/test'],
   ];

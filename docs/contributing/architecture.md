@@ -7,17 +7,15 @@ format see [storage.md](storage.md); for tests see [testing.md](testing.md).
 randl is one Node 22 process. Fastify serves the browser app, the JSON API, a server-sent
 event stream and the endpoints the W&B SDK talks to. SQLite (through `better-sqlite3`) holds
 everything except uploaded files. The frontend is a Svelte 5 and TypeScript single-page app
-built by Vite, using `carbon-components-svelte`, Carbon icons and modular ECharts. The
-Assistant runs on Pi (`@earendil-works/pi-coding-agent`), which is imported only when it is
-first used.
+built by Vite, using `carbon-components-svelte`, Carbon icons and modular ECharts.
 
 ## Processes and threads
 
-| Thread             | Source                         | Owns                                                                          |
-| ------------------ | ------------------------------ | ----------------------------------------------------------------------------- |
-| HTTP (main thread) | `backend/src/server.ts`        | Fastify routes, authentication, live updates, caches, file I/O, the Assistant |
-| Database worker    | `backend/src/db-worker.ts`     | The application `better-sqlite3` connection (`Store` in `database.ts`)        |
-| Checkpoint worker  | `backend/src/db-checkpoint.ts` | A second connection that syncs and checkpoints the WAL                        |
+| Thread             | Source                         | Owns                                                                   |
+| ------------------ | ------------------------------ | ---------------------------------------------------------------------- |
+| HTTP (main thread) | `backend/src/server.ts`        | Fastify routes, authentication, live updates, caches, file I/O         |
+| Database worker    | `backend/src/db-worker.ts`     | The application `better-sqlite3` connection (`Store` in `database.ts`) |
+| Checkpoint worker  | `backend/src/db-checkpoint.ts` | A second connection that syncs and checkpoints the WAL                 |
 
 The HTTP thread never runs SQL. `backend/src/db.ts` wraps the database worker: `db.call(name,
 ...args)` posts a named operation and returns a promise. The worker runs only names listed
@@ -178,7 +176,7 @@ from closing the stream.
 
 ## Management tools
 
-The dashboard, the `randl` CLI and the Assistant change things through one catalog:
+The dashboard, the `randl` CLI and scripts change things through one catalog:
 `toolCatalog` in `backend/src/tools.ts`. Each entry has a name, a description and a JSON
 schema for its arguments. The server registers each tool as
 `POST /api/tools/<name>`, validating the body with that schema (no type coercion, no
@@ -190,21 +188,14 @@ the CLI reference is [../reference/cli.md](../reference/cli.md).
 `Tools.execute` checks selection limits and plugin option values, then runs the tool. Writes
 to one view are serialized by a per-view lock, with at most 128 queued (503 above that).
 Writes to an existing view must name its current `version`; a stale version is refused with
-409 and code VIEW_CONFLICT, so two browsers or the Assistant cannot silently overwrite each
-other.
+409 and code VIEW_CONFLICT, so two browsers or a browser and a script cannot silently
+overwrite each other.
 
 Every tool call that changes something is recorded in the `audit` table: the tool name, its
 arguments and the time. Reads, dry runs and repeats that change nothing are not recorded.
 Run selections are recorded as counts rather than ID lists, and a project deletion as the
 project ID and its counts. Nothing in the server reads the log back yet; it is for
 inspection with SQLite.
-
-### The Assistant's subset
-
-The Assistant gets only tools without `agent: false`. Server settings, the media limit,
-run history edits and every ledger and planning tool are excluded; the CLI and dashboard
-use them. `project_delete` has `tier: 'confirm'`: Pi sees an ID-only schema, and the call
-pauses until the person confirms in the browser (see [The Assistant](#the-assistant)).
 
 ### Errors
 
@@ -313,27 +304,6 @@ enabled plugins are trusted frontend code. Bundled plugins can only be enabled o
 Source files are served only for an enabled plugin at its current revision, and only from
 inside its folder.
 
-## The Assistant
-
-`backend/src/agent.ts` runs chats on Pi. The Pi profile (credentials, model list, settings)
-is the `pi/` folder of the data directory unless `--pi-agent-dir` or `RANDL_PI_AGENT_DIR`
-names a shared one (`backend/src/pi-profile.ts`). Each session gets randl's management tools
-as Pi custom tools, randl's system prompt, and no skills, prompt templates, context files or
-project extensions; Pi's settings are read in memory with the project untrusted.
-
-- At most four live sessions are kept, and an idle session is disposed after 20 minutes.
-  Conversation turns and Pi session entries are stored in SQLite
-  (`backend/src/conversations.ts`), so a session is restored when reopened.
-- A turn times out after 120 seconds, not counting time spent waiting for a confirmation.
-- Provider keys the Assistant learns are redacted from error messages, as are the data,
-  profile, working and home directories.
-- `project_delete` goes through `ProjectConfirmations` (`agent-confirmations.ts`): the turn
-  and its timeout pause, a `confirmation` event with a random token goes to the browser that
-  owns the turn, and `POST /api/agent/confirm` must return that token and the project's
-  displayed name. The token is never stored, logged or shown to the model. A declined call
-  returns a normal tool result, and repeating it in the same turn is declined without asking
-  again.
-
 ## Authentication
 
 `backend/src/auth.ts` runs before every route.
@@ -358,10 +328,9 @@ Deployment, reverse proxies and key handling are covered in
 ## Server metrics and compression
 
 Fastify hooks time every request except the event stream and count it in one-minute buckets
-per route group: SDK (`/graphql`, `/files`, `/upload`, `/storage`, `/sdk`), Assistant
-(`/api/agent`, `/api/conversations`), other API, and interface assets
-(`backend/src/metrics.ts`). Each bucket keeps request, 4xx and 5xx counts, bytes in and out,
-and a latency histogram whose bins grow by 25%. A separate histogram records database worker
+per route group: SDK (`/graphql`, `/files`, `/upload`, `/storage`, `/sdk`), the rest of the
+API, and interface assets (`backend/src/metrics.ts`). Each bucket keeps request, 4xx and 5xx
+counts, bytes in and out, and a latency histogram whose bins grow by 25%. A separate histogram records database worker
 call times and queue depth. 180 minutes are kept.
 `GET /api/server/metrics?since=<ms>` returns them with process memory, the worker queue,
 the database and WAL file sizes, and logical storage totals; the Server page polls it every
@@ -374,33 +343,32 @@ sent as they are. The frontend build writes gzip and Brotli copies of static tex
 
 ## Source layout
 
-| Path                                                                                  | Contents                                                                    |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `backend/src/server.ts`                                                               | Fastify app, routes, chart streaming, caches, uploads                       |
-| `backend/src/database.ts`                                                             | `Store`: every SQL operation, chart planning and bucketing                  |
-| `backend/src/db.ts`, `db-worker.ts`, `db-checkpoint.ts`                               | Database worker client, worker, checkpoint worker                           |
-| `backend/src/history-store.ts`, `history-codec.ts`                                    | Compressed history blocks and tails                                         |
-| `backend/src/schema.ts`                                                               | Table creation and column upgrades                                          |
-| `backend/src/sdk.ts`, `artifact-api.ts`                                               | W&B GraphQL adapter for runs and artifacts                                  |
-| `backend/src/tools.ts`                                                                | Management tool catalog and execution                                       |
-| `backend/src/cli.ts`                                                                  | The `randl` command                                                         |
-| `backend/src/ledger.ts`, `plan-queue.ts`, `occupancy.ts`, `lineage.ts`                | Ledger, queue, GPU timeline, lineage                                        |
-| `backend/src/agent.ts`, `pi-profile.ts`, `agent-confirmations.ts`, `conversations.ts` | The Assistant                                                               |
-| `backend/src/auth.ts`                                                                 | Host and origin checks, API key, sessions, signed URLs                      |
-| `backend/src/plugins.ts`, `plugin-options.ts`                                         | Plugin installation and option checks                                       |
-| `backend/src/media-cap.ts`                                                            | The media limit                                                             |
-| `backend/src/*.json`                                                                  | Shared limits (`panel-limits.json`, `selection-limits.json`) and run fields |
-| `frontend/src/`                                                                       | Svelte components, chart loading, routes, theme                             |
-| `frontend/src/plugins/`                                                               | Bundled panel plugins, the registry and the ECharts engine                  |
-| `frontend/src/extensions/`                                                            | Panel extensions: host, sites, slot layout and the media clock              |
-| `frontend/src/locales/`                                                               | Interface text catalogs                                                     |
-| `tests/`                                                                              | Unit, browser, performance and W&B SDK tests                                |
-| `scripts/`                                                                            | Demo seeding, docs generation, screenshots, maintenance scripts             |
-| `examples/plugins/`, `examples/extensions/`                                           | Installable plugin and extension examples                                   |
-| `deploy/`                                                                             | Reverse-proxy example                                                       |
-| `docs/`                                                                               | Guides, references and these contributor notes                              |
-| `.data/`                                                                              | Default data directory (ignored)                                            |
-| `vendor/wandb/`                                                                       | Optional W&B SDK reference checkout (ignored)                               |
+| Path                                                                   | Contents                                                                    |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `backend/src/server.ts`                                                | Fastify app, routes, chart streaming, caches, uploads                       |
+| `backend/src/database.ts`                                              | `Store`: every SQL operation, chart planning and bucketing                  |
+| `backend/src/db.ts`, `db-worker.ts`, `db-checkpoint.ts`                | Database worker client, worker, checkpoint worker                           |
+| `backend/src/history-store.ts`, `history-codec.ts`                     | Compressed history blocks and tails                                         |
+| `backend/src/schema.ts`                                                | Table creation and column upgrades                                          |
+| `backend/src/sdk.ts`, `artifact-api.ts`                                | W&B GraphQL adapter for runs and artifacts                                  |
+| `backend/src/tools.ts`                                                 | Management tool catalog and execution                                       |
+| `backend/src/cli.ts`                                                   | The `randl` command                                                         |
+| `backend/src/ledger.ts`, `plan-queue.ts`, `occupancy.ts`, `lineage.ts` | Ledger, queue, GPU timeline, lineage                                        |
+| `backend/src/auth.ts`                                                  | Host and origin checks, API key, sessions, signed URLs                      |
+| `backend/src/plugins.ts`, `plugin-options.ts`                          | Plugin installation and option checks                                       |
+| `backend/src/media-cap.ts`                                             | The media limit                                                             |
+| `backend/src/*.json`                                                   | Shared limits (`panel-limits.json`, `selection-limits.json`) and run fields |
+| `frontend/src/`                                                        | Svelte components, chart loading, routes, theme                             |
+| `frontend/src/plugins/`                                                | Bundled panel plugins, the registry and the ECharts engine                  |
+| `frontend/src/extensions/`                                             | Panel extensions: host, sites, slot layout and the media clock              |
+| `frontend/src/locales/`                                                | Interface text catalogs                                                     |
+| `tests/`                                                               | Unit, browser, performance and W&B SDK tests                                |
+| `scripts/`                                                             | Demo seeding, docs generation, screenshots, maintenance scripts             |
+| `examples/plugins/`, `examples/extensions/`                            | Installable plugin and extension examples                                   |
+| `deploy/`                                                              | Reverse-proxy example                                                       |
+| `docs/`                                                                | Guides, references and these contributor notes                              |
+| `.data/`                                                               | Default data directory (ignored)                                            |
+| `vendor/wandb/`                                                        | Optional W&B SDK reference checkout (ignored)                               |
 
 The frontend imports a few backend modules directly (`chart-diff.ts`, `chart-selection.ts`,
 `plugin-options.ts`, the limit JSON files) so both sides share one definition.

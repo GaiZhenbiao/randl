@@ -7,7 +7,7 @@
 <p align="center">
   <b>Suivi d’expériences auto-hébergé pour le SDK Python W&amp;B.</b><br>
   Conservez votre code <code>wandb.init()</code> et <code>wandb.log()</code> ; envoyez les exécutions vers votre propre serveur.<br>
-  Explorez-les dans le tableau de bord, automatisez-les avec la CLI <code>randl</code> ou interrogez l’Assistant intégré.
+  Explorez-les dans le tableau de bord ou automatisez-les avec la CLI <code>randl</code>.
 </p>
 
 <p align="center">
@@ -26,8 +26,8 @@ randl (« rewards and losses », récompenses et pertes) est un outil de suivi
 que vous hébergez vous-même. Le paquet `wandb` standard y enregistre ses données dès que
 vous définissez deux variables d’environnement, et un tableau de bord web rapide affiche
 vos métriques, médias et artefacts au fur et à mesure de leur arrivée. Le même espace
-de travail répond à la ligne de commande `randl` et à un Assistant IA qui fonctionne avec
-le fournisseur de modèle de votre choix. Tout reste sur votre machine ou votre serveur :
+de travail répond aussi à la ligne de commande `randl`. Tout reste sur votre machine ou
+votre serveur :
 un processus Node.js, une base de données SQLite et un dossier de fichiers.
 
 ## Pourquoi randl
@@ -44,13 +44,6 @@ un processus Node.js, une base de données SQLite et un dossier de fichiers.
   regroupement, le lissage, des métriques calculées, des panneaux de médias, un tableau
   des exécutions, des artefacts et des aperçus de projet. L’interface est disponible en
   sept langues.
-- **Un Assistant qui configure l’espace de travail pour vous.** Formulez votre demande en
-  langage courant, par exemple « comparez mes trois meilleures exécutions » ou « ajoutez
-  un panneau pour la perte de valeur regroupée par taux d’apprentissage », et il lit vos
-  exécutions puis construit les vues, les panneaux et les sélections d’exécutions avec
-  les mêmes outils que le tableau de bord et la CLI. Utilisez votre propre fournisseur de
-  modèle : Anthropic, OpenAI, Google, OpenRouter et bien d’autres. Il ne peut pas
-  supprimer un projet sans votre confirmation.
 - **Scriptable depuis la ligne de commande.** La CLI `randl` gère les projets, les
   exécutions, les vues, les panneaux, les sélections d’exécutions, les artefacts et les
   plugins sur un serveur local ou distant, et affiche du JSON pour `jq`, les scripts et
@@ -218,48 +211,13 @@ renvoie vers les exécutions les plus volumineuses et les plus récentes. La pag
 octets transférés et les taux d’erreur de la dernière heure, ainsi que la mémoire et la
 taille de la base de données.
 
-### Demandez à l’Assistant
-
-![L’Assistant qui crée une vue avec les mêmes outils que la CLI](.github/assets/readme/assistant.webp)
-
-Ouvrez **Assistant** dans l’en-tête et décrivez ce que vous voulez voir. L’Assistant
-sait quel projet et quelle vue vous avez ouverts, recherche les exécutions, les
-métriques et les vues enregistrées, et effectue lui-même la modification. Par exemple :
-
-- _« Comparez mes trois meilleures exécutions sur le retour épisodique. »_ Il lit les
-  résumés des exécutions, crée une vue avec un graphique du retour épisodique et met les
-  trois exécutions en solo.
-- _« Ajoutez un panneau pour la perte de valeur regroupée par taux d’apprentissage. »_ Il
-  ajoute un graphique linéaire à la vue ouverte, regroupé selon la valeur de
-  configuration `learning_rate`.
-- _« Étiquetez les exécutions plantées comme instables et masquez-les. »_ Il étiquette
-  les exécutions et met à jour la sélection d’exécutions de la vue.
-
-Chaque appel d’outil s’affiche dans la conversation pendant son exécution, et le
-résultat est une vue enregistrée ordinaire que vous pouvez continuer à modifier à la
-main. Les conversations sont conservées dans **Historique des conversations**. Les
-exécutions que l’Assistant supprime peuvent être restaurées depuis les paramètres du projet.
-La suppression d’un projet est la seule action qui demande votre confirmation : une
-carte dans la conversation attend que vous saisissiez le nom du projet, et le modèle ne
-peut pas la confirmer.
-
-L’Assistant est construit sur l’agent de programmation Pi et ne charge que les outils
-de gestion de randl, sans accès au shell ni aux fichiers. Choisissez un fournisseur et
-un modèle dans **Paramètres de l’application → Assistant** : enregistrez une clé API
-pour Anthropic, OpenAI, Google, Mistral, OpenRouter ou un autre fournisseur pris en
-charge par Pi, connectez-vous avec Pi sur le serveur, ou ajoutez votre propre point de
-terminaison au fichier `models.json` de Pi. Les requêtes et les résultats des outils
-sont envoyés au fournisseur du modèle.
-
 ### Automatisez-le avec la CLI randl
 
-![Une session de terminal qui crée une vue, ajoute un panneau, met des exécutions en solo et interroge l’Assistant](.github/assets/readme/cli.webp)
-
-Tout ce que l’Assistant sait faire existe aussi sous forme de commande `randl`, de même
-que les artefacts, les plugins et la gestion des projets. Les commandes affichent du
-JSON ; elles se combinent donc avec `jq`, les scripts shell et les tâches de CI, et
-fonctionnent de la même façon avec un serveur distant. Cette session construit une vue
-à la main :
+Chaque modification de l’espace de travail existe aussi sous forme de commande `randl`,
+de même que les artefacts, les plugins et la gestion des projets. Les commandes
+affichent du JSON ; elles se combinent donc avec `jq`, les scripts shell et les tâches de
+CI, et fonctionnent de la même façon avec un serveur distant. Cette session construit une
+vue à la main :
 
 ```sh
 alias randl="node $PWD/backend/dist/cli.js"  # once, from the repository root
@@ -280,23 +238,12 @@ randl tools | jq -r '.tools[].name'
 randl tool panel_add --json '{"view": "'$VIEW'", "plugin": "line", "metric": "losses/value_loss", "settings": {"groupBy": "config.learning_rate"}}'
 ```
 
-`randl agent` envoie une requête à l’Assistant et affiche sa réponse, avec chaque appel
-d’outil sur la sortie d’erreur standard. Il refuse les suppressions de projet, sauf si
-vous en autorisez une avec `--confirm-delete-project entity/project`.
-
-```sh
-randl agent 'Compare my three best runs on episodic return'
-```
-
 **Avec des agents de programmation.** Les commandes ne demandent jamais de saisie,
 affichent du JSON et signalent les erreurs sur la sortie d’erreur standard avec un code
 de sortie non nul ; des agents de programmation comme Claude Code ou Codex peuvent donc
 utiliser randl directement. Dites à l’agent de lire `randl --help` et `randl tools`,
 puis demandez-lui, par exemple, de configurer une vue pour l’expérience qu’il vient de
 lancer.
-
-Les captures d’écran utilisent un modèle local de substitution ; les appels d’outils ont
-été exécutés sur un vrai serveur.
 
 ### Sur tous les écrans, dans votre langue
 
@@ -363,8 +310,7 @@ export WANDB_API_KEY="$RANDL_API_KEY"
 ```
 
 [docs/guides/deployment.md](docs/guides/deployment.md) (en anglais) décrit l’exemple Caddy de
-[deploy/Caddyfile](deploy/Caddyfile), les sauvegardes, les limites d’envoi et la
-configuration des fournisseurs de l’Assistant.
+[deploy/Caddyfile](deploy/Caddyfile), les sauvegardes et les limites d’envoi.
 
 | Option de `randl serve` | Valeur par défaut | Rôle                                                                               |
 | ----------------------- | ----------------- | ---------------------------------------------------------------------------------- |
@@ -375,7 +321,6 @@ configuration des fournisseurs de l’Assistant.
 | `--entity`              | `local`           | Entité des exécutions qui n’en indiquent aucune (ou `RANDL_ENTITY`)                |
 | `--run-timeout`         | `600`             | Secondes sans contact du SDK avant qu’une exécution en cours soit déclarée plantée |
 | `--frontend-dir`        | `frontend/dist`   | Servir une copie déployée de l’interface compilée                                  |
-| `--pi-agent-dir`        | `<data-dir>/pi`   | Répertoire du profil de l’Assistant (ou `RANDL_PI_AGENT_DIR`)                      |
 
 Si `ffmpeg` est installé, randl l’utilise pour générer les images d’aperçu des vidéos ;
 définissez `RANDL_FFMPEG` sur son chemin, ou sur `off`.

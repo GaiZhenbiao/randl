@@ -168,9 +168,6 @@ test('structured server error codes map to catalog messages', async () => {
   const mapped = [...block.matchAll(/^\s+'?([\w.]+)'?: '([\w.]+)',$/gm)];
   assert.ok(mapped.length > 40);
   for (const [, code, key] of mapped) assert.ok(catalogs.en[key], code + ' -> ' + key);
-  const { agentErrorCodes } = await import('../backend/dist/management-errors.js');
-  for (const code of agentErrorCodes)
-    assert.ok(mapped.some((item) => item[1] === code), code + ' has an interface message');
 });
 
 test('Traditional Chinese uses Taiwan wording', () => {

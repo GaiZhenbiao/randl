@@ -8,16 +8,12 @@
 // it, logs the experiments of scripts/readme-demo.py with the real W&B SDK (--python,
 // default .venv-sdk/bin/python), keeps one run logging while it captures, and writes WebP
 // files with ffmpeg. --only hero,grid captures some scenes; --serve keeps the server up
-// afterwards for inspection. The Assistant and CLI scenes use a local stand-in model that
-// calls randl's real management tools; no model provider is contacted. The CLI scene runs
-// a real shell session (bash, jq and column) and renders its output as a terminal window.
+// afterwards for inspection.
 import { spawn, execFileSync } from 'node:child_process';
-import { createServer as createHTTPServer } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser } from '../tests/helpers.mjs';
 
@@ -66,124 +62,7 @@ const python = (args, wait = true) => {
   );
 };
 
-// A stand-in OpenAI-compatible model that drives one scripted Assistant turn: it calls the
-// real tools in order and reports what their results say.
-const assistantPrompt = 'Make a view that compares the three lr=3e-4 seeds on episodic return.';
-// The CLI scene's shell session; `randl` is a function that runs backend/dist/cli.js.
-const cliSession = [
-  `randl projects list | jq -r '.projects[] | select(.archived == 0) | [.id, .runs] | @tsv' | column -t`,
-  `VIEW=$(randl views create --project ${project} --name "Best learning rate" | jq -r .id)`,
-  `randl panels add --view $VIEW --metric charts/episodic_return | jq -c '.body.panels[].title'`,
-  [
-    `randl runs --project ${project} \\`,
-    `  | jq '[.[] | select(.group_name == "lr=0.0003") | .id]' \\`,
-    `  | randl select --view $VIEW --solo-file - | jq -c .body.solo`,
-  ].join('\n'),
-  `randl agent '${assistantPrompt}'`,
-];
-const provider = createHTTPServer(async (request, response) => {
-  let body = '';
-  for await (const chunk of request) body += chunk;
-  const { messages } = JSON.parse(body);
-  const results = messages
-    .filter((message) => message.role === 'tool')
-    .map((message) => {
-      const text =
-        typeof message.content === 'string'
-          ? message.content
-          : message.content.map((part) => part.text || '').join('');
-      try {
-        return JSON.parse(text);
-      } catch {
-        return { error: text };
-      }
-    });
-  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-  const send = (delta, finish = null) =>
-    response.write(
-      `data: ${JSON.stringify({
-        id: 'readme',
-        object: 'chat.completion.chunk',
-        created: 1,
-        model: 'readme-stand-in',
-        choices: [{ index: 0, delta, finish_reason: finish }],
-      })}\n\n`,
-    );
-  const call = (text, name, args) => {
-    send({ role: 'assistant', content: text });
-    send({
-      tool_calls: [
-        {
-          index: 0,
-          id: 'call-' + results.length,
-          type: 'function',
-          function: { name, arguments: JSON.stringify(args) },
-        },
-      ],
-    });
-    send({}, 'tool_calls');
-  };
-  const seeds = (results[0] || [])
-    .filter((run) => run.group_name === 'lr=0.0003')
-    .sort((a, b) => a.display_name.localeCompare(b.display_name));
-  const view = results[1];
-  if (results.length === 0) call('Listing the runs in cartpole-ppo.', 'runs_list', { project });
-  else if (results.length === 1)
-    call(`Found ${seeds.length} runs in the lr=0.0003 group. Creating the view.`, 'view_create', {
-      project,
-      name: 'lr=3e-4 seeds',
-      body: { generation: 'manual', panels: [], visible: [], solo: [] },
-    });
-  else if (results.length === 2)
-    call('', 'panel_add', {
-      view: view.id,
-      plugin: 'line',
-      metric: 'charts/episodic_return',
-      title: 'Episodic return',
-      settings: { smoothingMethod: 'ema', smoothingValue: 0.8 },
-    });
-  else if (results.length === 3)
-    call('', 'runs_select', { view: view.id, visible: seeds.map((run) => run.id), solo: [] });
-  else {
-    send({
-      role: 'assistant',
-      content:
-        `Created the view **${view.name}** with an *Episodic return* line panel ` +
-        `(EMA smoothing 0.8) and made ${seeds.map((run) => '`' + run.display_name + '`').join(', ')} ` +
-        'visible. Open it from the view menu in the workspace header.',
-    });
-    send({}, 'stop');
-  }
-  response.end('data: [DONE]\n\n');
-});
-await new Promise((done) => provider.listen(0, '127.0.0.1', done));
-const runtime = await ModelRuntime.create({
-  authPath: join(workDir, 'auth.json'),
-  modelsPath: null,
-  modelsStorePath: join(workDir, 'models-cache.json'),
-  refreshOnCreate: false,
-  allowModelNetwork: false,
-});
-runtime.registerProvider('readme', {
-  name: 'Local',
-  baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
-  api: 'openai-completions',
-  apiKey: 'local',
-  models: [
-    {
-      id: 'readme-stand-in',
-      name: 'Scripted stand-in',
-      reasoning: false,
-      input: ['text'],
-      contextWindow: 32768,
-      maxTokens: 1024,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    },
-  ],
-});
-
 const server = await createServer(dataDir, { entity: 'demo' });
-server.agent.runtimeFactory = async () => runtime;
 await server.app.listen({ host: '127.0.0.1', port: Number(options.port) });
 const tool = (name, args) => server.tools.execute(name, args);
 let live;
@@ -223,7 +102,6 @@ try {
   live?.kill();
   await server.close?.();
   await server.app.close();
-  provider.close();
 }
 
 async function runsOf(id) {
@@ -250,9 +128,6 @@ async function createViews() {
   });
   const smooth = { smoothingMethod: 'ema', smoothingValue: 0.8 };
   const existing = (await tool('workspace_snapshot', {})).views;
-  // The Assistant scene creates this view; remove it so the scene can run again.
-  for (const view of existing)
-    if (view.name === 'lr=3e-4 seeds') await tool('view_delete', { id: view.id });
   const create = async (name, projectId, body) => {
     for (const view of existing)
       if (view.name === name && view.project === projectId)
@@ -496,83 +371,6 @@ async function capture(views) {
         .check({ force: true });
     await page.waitForTimeout(1500);
     return { x: 0, y: 0, width: 1440, height: 780 };
-  });
-  await shoot('assistant', { height: 1000 }, async (page) => {
-    await page.goto(workspace(views.hero));
-    await settle(page);
-    await page.evaluate(() =>
-      fetch('/api/agent/model', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'readme', id: 'readme-stand-in' }),
-      }),
-    );
-    await page.getByRole('button', { name: 'Assistant', exact: true }).click();
-    const drawer = page.getByRole('dialog', { name: 'Assistant', exact: true });
-    await drawer.getByRole('textbox', { name: 'Message' }).fill(assistantPrompt);
-    await drawer.getByRole('button', { name: 'Send', exact: true }).click();
-    await drawer.getByText('Open it from the view menu').waitFor();
-    await page.waitForTimeout(1500);
-  });
-  await shoot('cli', { width: 1040, height: 1000 }, async (page) => {
-    for (const view of (await tool('workspace_snapshot', {})).views)
-      if (['Best learning rate', 'lr=3e-4 seeds'].includes(view.name))
-        await tool('view_delete', { id: view.id });
-    await fetch(`${base}/api/conversations/cli`, { method: 'DELETE' });
-    await fetch(`${base}/api/agent/model`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'readme', id: 'readme-stand-in' }),
-    });
-    // One shell runs every command so $VIEW carries over; a separator marks each output.
-    const script = [
-      `randl() { node ${JSON.stringify(join(root, 'backend/dist/cli.js'))} "$@"; }`,
-      ...cliSession.flatMap((command) => [`printf '\\036\\n'`, command]),
-    ].join('\n');
-    // Asynchronous, because this process also serves the commands' requests.
-    const shell = spawn('bash', ['-e', '-o', 'pipefail', '-c', `{\n${script}\n} 2>&1`], {
-      env: { ...process.env, RANDL_URL: base },
-    });
-    let text = '';
-    shell.stdout.on('data', (chunk) => (text += chunk));
-    const status = await new Promise((done) => shell.on('exit', done));
-    if (status) throw Error('CLI session failed:\n' + text);
-    const outputs = text.split('\x1e\n').slice(1);
-    const escape = (text) =>
-      text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-    const lines = cliSession.flatMap((command, i) => [
-      ...command
-        .split('\n')
-        .map((line, j) => `<span class="prompt">${j ? '&gt;' : '$'}</span> ${escape(line)}`),
-      ...outputs[i]
-        .replace(/\n{3,}/g, '\n\n')
-        .trimEnd()
-        .split('\n')
-        .filter((line, j, all) => line || (j && all[j - 1]))
-        .map((line) =>
-          /^\[[a-z_]+\]$/.test(line) ? `<span class="tool">${escape(line)}</span>` : escape(line),
-        ),
-    ]);
-    await page.route(`${base}/readme-terminal`, (route) =>
-      route.fulfill({
-        contentType: 'text/html',
-        body: `<!doctype html><style>
-          @font-face { font-family: 'IBM Plex Mono'; src: url('/fonts/IBMPlexMono-Regular-Latin1.woff2'); }
-          body { margin: 0; background: #161616; }
-          .window { background: #161616; }
-          .bar { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
-            background: #262626; }
-          .bar i { width: 12px; height: 12px; border-radius: 50%; background: #525252; }
-          pre { margin: 0; padding: 18px 22px 22px; color: #f4f4f4; white-space: pre-wrap;
-            font: 15px/1.6 'IBM Plex Mono', monospace; }
-          .prompt { color: #42be65; } .tool { color: #8d8d8d; }
-        </style><div class="window"><div class="bar"><i></i><i></i><i></i></div>
-        <pre>${lines.join('\n')}</pre></div>`,
-      }),
-    );
-    await page.goto(`${base}/readme-terminal`);
-    await page.evaluate(() => document.fonts.ready);
-    return around(page.locator('.window'), 0);
   });
   await shoot('overview', {}, async (page) => {
     await page.goto(`${base}/demo/lunar-lander-dqn/overview`);

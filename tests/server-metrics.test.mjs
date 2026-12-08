@@ -11,8 +11,6 @@ test('routes are grouped by client and the event stream is not timed', () => {
   assert.equal(routeGroup('/files/e/p/r/file_stream'), 'sdk');
   assert.equal(routeGroup('/upload/e/p/r/a.txt'), 'sdk');
   assert.equal(routeGroup('/storage/artifacts/x/files/y'), 'sdk');
-  assert.equal(routeGroup('/api/agent/chat'), 'agent');
-  assert.equal(routeGroup('/api/conversations/x?since=1'), 'agent');
   assert.equal(routeGroup('/api/chart'), 'api');
   assert.equal(routeGroup('/api/events'), undefined);
   assert.equal(routeGroup('/assets/index.js'), 'ui');

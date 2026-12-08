@@ -18,7 +18,7 @@ Comma-separated flags (`--ids`, `--tags`, `--gpus`, `--cite`) take lists; flags 
 ```text
 randl — rewards and losses
 
-randl serve [--port 8742] [--data-dir .data] [--pi-agent-dir DIR] [--frontend-dir DIR] [--host 127.0.0.1] [--run-timeout 600] [--public-url https://randl.example.com] [--entity local] [--connectors]
+randl serve [--port 8742] [--data-dir .data] [--frontend-dir DIR] [--host 127.0.0.1] [--run-timeout 600] [--public-url https://randl.example.com] [--entity local] [--connectors]
   --entity (or RANDL_ENTITY) is the W&B entity the SDK uses when wandb.init() names none.
   --connectors keeps enabled connectors' SSH tunnels up; leave it off for a server on a copy of the data.
 randl status
@@ -69,7 +69,6 @@ randl connectors list|save|delete|restart [--host HOST] [--destination ALIAS|use
 randl journal list|add [--run RUN | --project entity/project] [--text TEXT] [--update N] [--time DATE] [--key KEY] [--by NAME]
 randl tools
 randl tool NAME --json '{"arguments":"value"}'
-randl agent 'Manage my workspace' [--session ID] [--confirm-delete-project entity/project]
 
 Global: --url http://127.0.0.1:8742. Outputs JSON. Plugin enable runs trusted frontend code.
 ```

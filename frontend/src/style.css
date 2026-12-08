@@ -30,19 +30,6 @@ button:focus-visible {
 .bx--btn--primary {
   color: var(--randl-on-primary);
 }
-.header-actions {
-  display: flex;
-  gap: 0;
-  margin-left: auto;
-  height: 48px;
-  align-items: center;
-  padding-right: 8px;
-}
-.header-actions .bx--btn {
-  height: 48px;
-  max-height: 48px;
-  color: var(--cds-text-01);
-}
 .bx--header {
   background: var(--cds-ui-01);
   border-color: var(--cds-ui-03);
@@ -232,9 +219,6 @@ button:focus-visible {
     align-items: center;
     min-width: 0;
     background: var(--cds-ui-01);
-  }
-  .header-actions {
-    padding-right: 0;
   }
   .save-status {
     display: none;
@@ -679,9 +663,6 @@ pre {
   .shell {
     display: block;
   }
-  .header-actions .bx--btn svg {
-    display: none;
-  }
   /* The run list's drawer, not every aside on the page (such as the Lineage run panel). */
   .shell > aside {
     position: fixed;
@@ -720,12 +701,6 @@ pre {
   .palette-swatches label {
     width: 40px;
     height: 40px;
-  }
-}
-@media (max-width: 380px) {
-  .header-actions .bx--btn {
-    font-size: 12px;
-    padding-inline: 8px;
   }
 }
 @font-face {
@@ -3097,9 +3072,6 @@ aside {
   .section-actions > .bx--btn {
     display: inline-flex;
   }
-  .header-actions .bx--btn:not(.bx--btn--icon-only) {
-    padding-inline: 8px;
-  }
 }
 .run-row.dim .run-name strong {
   opacity: 1;
@@ -4554,239 +4526,6 @@ main:has(.bx--tab-content:not([hidden]) .field-tree) {
     min-height: 44px;
   }
 }
-.assistant-chat {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-}
-.conversation-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  padding-bottom: 8px;
-  flex: none;
-}
-.conversation-title {
-  min-width: 0;
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 14px;
-  font-weight: 600;
-}
-.chat-transcript {
-  flex: 1;
-  min-height: 96px;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  overflow: hidden;
-}
-.assistant-chat .agent-messages {
-  font-size: 14px;
-  line-height: 1.5;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  max-height: none;
-  padding: 0 4px 16px 0;
-  overscroll-behavior: contain;
-}
-.chat-message {
-  padding: 12px 0;
-  font-size: 14px;
-  line-height: 1.5;
-  border: 0;
-}
-.chat-message > strong {
-  display: block;
-  font-size: 12px;
-  color: var(--cds-text-02);
-  margin-bottom: 4px;
-}
-.chat-message > p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.chat-message.user-message {
-  padding: 12px;
-  background: var(--cds-layer-accent-01, var(--cds-ui-03));
-  margin-top: 12px;
-}
-.message-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  opacity: 0;
-}
-.chat-message:hover .message-actions,
-.chat-message:focus-within .message-actions {
-  opacity: 1;
-}
-.message-actions > span {
-  font-size: 12px;
-  color: var(--cds-text-02);
-}
-.chat-markdown {
-  overflow-wrap: anywhere;
-}
-.chat-markdown p {
-  margin: 8px 0;
-}
-.chat-markdown pre,
-.chat-tool-actions pre {
-  overflow: auto;
-  background: var(--cds-field-01);
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  max-height: 300px;
-  white-space: pre;
-}
-.chat-markdown ul,
-.chat-markdown ol {
-  padding-left: 24px;
-  margin: 8px 0;
-}
-.chat-markdown table {
-  display: block;
-  overflow: auto;
-  border-collapse: collapse;
-  max-width: 100%;
-}
-.chat-markdown td,
-.chat-markdown th {
-  padding: 4px 8px;
-  border: 1px solid var(--cds-ui-03);
-}
-.chat-markdown h1,
-.chat-markdown h2,
-.chat-markdown h3 {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 16px 0 8px;
-}
-.chat-tool-actions details {
-  border: 1px solid var(--cds-ui-03);
-  margin: 8px 0;
-  padding: 8px;
-}
-.chat-tool-actions summary {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  cursor: pointer;
-  font-size: 12px;
-}
-.chat-tool-actions .failed {
-  border-color: var(--cds-support-01);
-}
-.chat-tool-actions p,
-.chat-turn-error {
-  color: var(--cds-text-error);
-}
-.chat-composer {
-  flex: none;
-  border-top: 1px solid var(--cds-ui-03);
-  padding-top: 12px;
-}
-.chat-composer .bx--text-area {
-  min-height: 72px;
-  max-height: min(200px, 30dvh);
-}
-.chat-composer-controls {
-  display: flex;
-  align-items: end;
-  gap: 8px;
-  margin-top: 8px;
-}
-.chat-composer-controls > .bx--form-item,
-.chat-composer-controls > .editor-choice {
-  min-width: 0;
-  flex: 1;
-}
-.conversation-history {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
-  padding-top: 8px;
-}
-.conversation-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--cds-ui-03);
-}
-.conversation-row > form {
-  width: 100%;
-  padding: 8px 0;
-}
-.conversation-row > form > div:last-child {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-.conversation-link {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  background: none;
-  border: 0;
-  color: var(--cds-text-01);
-  cursor: pointer;
-  padding: 12px 0;
-  font: inherit;
-}
-.conversation-link strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 400;
-}
-.conversation-link time {
-  display: block;
-  color: var(--cds-text-02);
-  font-size: 12px;
-  margin-top: 4px;
-}
-.conversation-link:focus-visible {
-  outline: 2px solid var(--cds-focus);
-  outline-offset: 2px;
-}
-.edit-message-notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: var(--cds-text-02);
-}
-.jump-to-messages {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  right: 8px;
-  margin-inline: auto;
-  width: fit-content;
-  max-width: calc(100% - 16px);
-  background: var(--cds-ui-01);
-  z-index: 1;
-}
-@media (hover: none) {
-  .message-actions {
-    opacity: 1;
-  }
-}
-.chat-markdown img {
-  max-width: 100%;
-  height: auto;
-}
 .editor-choice {
   min-width: 0;
 }
@@ -5385,31 +5124,6 @@ main:has(.bx--tab-content:not([hidden]) .field-tree) {
     max-height: 48px;
   }
 }
-/* Model fields always have a value (Automatic is an option), so Clear has no effect. */
-.chat-composer-controls > .bx--btn--icon-only {
-  flex: none;
-}
-.chat-composer-controls .bx--list-box__selection,
-.model-group .bx--list-box__selection {
-  display: none;
-}
-.chat-composer-controls .editor-choice .bx--list-box .bx--text-input,
-.model-group .editor-choice .bx--list-box .bx--text-input {
-  padding-right: 3rem;
-}
-@media (pointer: coarse) {
-  .chat-composer-controls > .bx--btn--icon-only {
-    width: 48px;
-    height: 48px;
-    min-height: 48px;
-    padding: 0;
-    justify-content: center;
-  }
-  .chat-composer-controls .editor-choice .bx--list-box .bx--text-input,
-  .model-group .editor-choice .bx--list-box .bx--text-input {
-    padding-right: 52px;
-  }
-}
 .setting-origin {
   display: flex;
   align-items: center;
@@ -5554,16 +5268,6 @@ main:has(.bx--tab-content:not([hidden]) .field-tree) {
   width: auto;
   padding-inline: 8px;
 }
-.confirmation-badge {
-  margin-left: 8px;
-  padding: 0 8px;
-  border-radius: 12px;
-  background: var(--cds-tag-background-red);
-  color: var(--cds-tag-color-red);
-  font-size: 12px;
-  line-height: 20px;
-  white-space: nowrap;
-}
 .runs-empty {
   padding: 12px 16px;
   font-size: 14px;
@@ -5707,33 +5411,11 @@ main:has(.bx--tab-content:not([hidden]) .field-tree) {
     margin-left: auto;
   }
 }
-.header-actions .confirmation-dot {
-  position: relative;
-  left: -14px;
-  top: -10px;
-  width: 8px;
-  height: 8px;
-  margin-right: -8px;
-  border-radius: 50%;
-  background: var(--cds-support-01);
-  pointer-events: none;
-}
 @media (max-width: 760px) {
   /* Phones keep the header to one row: the menu, the page title and icon actions. */
   .bx--header__name {
     display: none;
   }
-  .header-actions .bx--btn--icon-only {
-    width: 48px;
-    padding: 0;
-    justify-content: center;
-  }
-  .header-actions .bx--btn--icon-only svg {
-    display: block;
-  }
-}
-.header-actions .assistant-button svg {
-  display: block;
 }
 /* Phone navigation: Carbon's overlay side navigation with 48 px targets. */
 .phone-navigation.bx--side-nav {

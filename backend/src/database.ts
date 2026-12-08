@@ -14,7 +14,6 @@ import {
   type Pass,
 } from './record-chart.js';
 import { GroupBuckets, RunBuckets, planGroupBuckets, type Extent } from './group-chart.js';
-import { Conversations } from './conversations.js';
 import { runFieldCatalog, liveRuntimeSQL, groupRuns, groupSeries } from './run-fields.js';
 import { metricDefinitions, definitionFor, environmentMetadata } from './run-metadata.js';
 import { advanceRuntime, plausibleRuntime, type RuntimeState } from './run-runtime.js';
@@ -149,7 +148,6 @@ export class Store {
   history: HistoryStore;
   artifacts: Artifacts;
   projectStore: Projects;
-  conversations: Conversations;
   ledger: Ledger;
   hosts: Hosts;
   constructor(readonly directory: string) {
@@ -189,7 +187,8 @@ export class Store {
       `CREATE TABLE IF NOT EXISTS metric_renames(id INTEGER PRIMARY KEY,run TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,merged INTEGER NOT NULL,offsets TEXT NOT NULL,steps TEXT,summary TEXT NOT NULL,by TEXT NOT NULL DEFAULT '',created REAL NOT NULL,undone REAL);`,
     );
     this.artifacts = new Artifacts(this.db);
-    this.conversations = new Conversations(this.db);
+    // These held the removed Assistant's chats; their indexes go with them.
+    this.db.exec('DROP TABLE IF EXISTS conversation_turns; DROP TABLE IF EXISTS conversations;');
     this.ledger = new Ledger(this.db);
     this.hosts = new Hosts(this.db);
     this.migratePlans();
@@ -226,16 +225,6 @@ export class Store {
         this.syncPlans(project);
     })();
   }
-  chatList(args:any){return this.conversations.list(args);}
-  chatGet(args:any){return this.conversations.get(args);}
-  chatEnsure(args:any){return this.conversations.ensure(args);}
-  chatRename(args:any){return this.conversations.rename(args);}
-  chatEntries(id:string){return this.conversations.entries(id);}
-  chatCheckpoint(args:any){return this.conversations.checkpoint(args);}
-  chatAppend(args:any){return this.conversations.append(args);}
-  chatUpdate(args:any){return this.conversations.update(args);}
-  chatReplace(args:any){return this.conversations.replace(args);}
-  chatDelete(id:string){return this.conversations.delete(id);}
   settingGet(key: string) {
     const row = this.db.prepare('SELECT value FROM server_settings WHERE key=?').get(key) as
       Row | undefined;

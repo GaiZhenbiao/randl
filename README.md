@@ -23,8 +23,8 @@
 
 randl ("rewards and losses") is an experiment tracker you run yourself. The stock `wandb`
 package logs to it when you set two environment variables. One Node.js process serves a fast
-dashboard, the `randl` command line, an HTTP tools API and an optional AI Assistant, and keeps
-everything in one SQLite database and a folder of files.
+dashboard, the `randl` command line and an HTTP tools API, and keeps everything in one SQLite
+database and a folder of files.
 
 - **Drop-in for the W&B SDK:** metrics, config, media, files, artifacts, resume, offline sync
   and stop requests, tested with `wandb` 0.30.0.
@@ -60,9 +60,8 @@ Open <http://127.0.0.1:8742>. [Getting started](docs/getting-started.md) walks t
 - [Overview](docs/overview.md) and [getting started](docs/getting-started.md)
 - Guides: [workspace and panels](docs/guides/workspace.md), [lineage](docs/guides/lineage.md),
   [experiment ledger](docs/guides/ledger.md), [planning and the GPU queue](docs/guides/planning.md),
-  [scripting and agents](docs/guides/scripting.md), [the Assistant](docs/guides/assistant.md),
-  [custom panels](docs/guides/custom-panels.md), [deployment](docs/guides/deployment.md),
-  [performance](docs/guides/performance.md)
+  [scripting and agents](docs/guides/scripting.md), [custom panels](docs/guides/custom-panels.md),
+  [deployment](docs/guides/deployment.md), [performance](docs/guides/performance.md)
 - Reference: [tools](docs/reference/tools.md), [CLI](docs/reference/cli.md),
   [lineage block](docs/reference/lineage-block.md), [configuration](docs/reference/configuration.md),
   [panel plugin API](docs/reference/panel-api.md),

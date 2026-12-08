@@ -584,7 +584,7 @@ and the editor says so; the stored value is not rewritten. Options never reach d
 requests, and `panel.settings` never contains them.
 
 A panel stores its own plugin's options and those of the [extensions](panel-extensions.md)
-that apply to it, and the editor keeps only keys declared for the layer's scope. Every write (the browser, the CLI and the assistant through the view
+that apply to it, and the editor keeps only keys declared for the layer's scope. Every write (the browser, the CLI and scripts through the view
 and panel tools, and `PUT /api/views/:id`) checks submitted values against the installed
 plugin and refuses a changed invalid value with `400` and code `PLUGIN_OPTION_INVALID`,
 `params: {plugin, key}`. Values of plugins that are not installed, undeclared keys and
@@ -593,7 +593,7 @@ unsavable. A layer holds options for at most 64 plugins, each with at most 32 ke
 string values are at most 200 characters.
 
 [`plugins_list`](tools.md#plugins_list) returns each plugin's descriptors, so the
-assistant and scripts can discover option keys. [`panel_add`](tools.md#panel_add) and
+CLI and scripts can discover option keys. [`panel_add`](tools.md#panel_add) and
 `panel_update` take option values in `settings.options`.
 
 ### Locales and messages

@@ -9,10 +9,6 @@ export const projectErrors:Record<string,string>={
   'projects.errors.confirmName':"Type the project's current name, {name}, exactly to confirm.",
   'projects.errors.runningRuns':'Stop or wait for {count} running runs before deleting this project.',
   'projects.errors.changed':'The project changed after you reviewed it. Review the new counts and confirm again.',
-  'projects.confirmation.expired':'This confirmation is no longer pending.',
-  'projects.confirmation.ownerOnly':'Only the tab that sent this request can confirm it.',
-  'projects.confirmation.invalidDecision':'Choose confirm or decline.',
-  'projects.confirmation.noRequest':'No active request is waiting for confirmation.',
 };
 export function projectError(code:string,params:Record<string,string|number>={},statusCode=400){
   const message=(projectErrors[code]||code).replace(/\{(\w+)\}/g,(token,key)=>String(params[key]??token));
