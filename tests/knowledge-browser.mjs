@@ -387,7 +387,7 @@ try {
         caption: 'Only v123, alone.',
       },
     });
-    await page.reload();
+    await page.goto(url('?claim=embedded-chart'));
     const grid = reader.locator('.knowledge-panels');
     const own = grid.locator('[data-report-panel="probe-only"]');
     await expect(own).toHaveCount(1);
@@ -422,6 +422,36 @@ try {
     await expect(panelEditor).toHaveCount(0);
     checks.push(
       "A claim's own panels replace the default chart, keep their width, runs and linked caption, and duplicate and delete from the panel menu",
+    );
+
+    // The report editor adds a panel to a claim showing the default chart, which is stored
+    // first so it stays.
+    await page.goto(url('?claim=both-runs'));
+    await grid.getByRole('button', { name: 'Add panel', exact: true }).click();
+    const added = page.getByRole('dialog', { name: 'Add panel', exact: true });
+    await expect(added.locator('.metric-picker')).toHaveAttribute('aria-busy', 'false');
+    await added.getByRole('combobox', { name: 'Y metrics', exact: true }).fill('update');
+    await page.getByRole('option', { name: 'update', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await added.getByText('v2_arm', { exact: true }).click();
+    await added.getByText('Full width', { exact: true }).click();
+    await added.getByLabel('Caption').fill('The arm alone.');
+    await added.getByRole('button', { name: 'Save panel', exact: true }).click();
+    await expect(grid.locator('[data-report-panel]')).toHaveCount(2);
+    const both = (await call('claim_get', { project, id: 'both-runs' })).claim.panels;
+    assert.deepEqual(
+      both.map((item) => [item.id, item.metric, item.runs, item.width, item.caption]),
+      [
+        ['eval-success', metric, undefined, 'half', undefined],
+        ['update', 'update', [arm], 'full', 'The arm alone.'],
+      ],
+    );
+    assert.equal(both[0].settings.marks, undefined);
+    await expect(grid.locator('[data-report-panel="update"] figcaption')).toHaveText(
+      'The arm alone.',
+    );
+    checks.push(
+      'The report editor adds a panel with its runs, width and caption; the default chart is kept',
     );
   } else checks.push('SKIPPED claim panel writes: claim_panel_save is not in this build');
   await call('claim_delete', { project, id: 'embedded-chart' });

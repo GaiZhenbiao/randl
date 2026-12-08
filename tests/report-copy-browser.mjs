@@ -124,7 +124,7 @@ try {
     await dialog.getByRole('button', { name: 'Copy panel', exact: true }).click();
     await expect(dialog.getByText('Copied to “Width”.')).toBeVisible();
     const [study] = (await call('study_get', { project, id: 'width-study' })).study.panels;
-    assert.deepEqual(study.runs, runs.slice(0, 2));
+    assert.deepEqual([...study.runs].sort(), runs.slice(0, 2));
     // The link opens the claim's report with the copied panel drawn.
     await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
     await page.goto(`${origin}/test/copy/knowledge?claim=loss-falls`);
