@@ -174,9 +174,6 @@ try {
   await page.getByRole('button', { name: 'Workspace settings', exact: true }).click();
   let drawer = page.getByRole('dialog', { name: 'Workspace settings', exact: true });
   await expect(drawer.getByRole('tab', { name: 'Panel list', exact: true })).toBeVisible();
-  await expect(drawer.getByRole('combobox', { name: 'Panel settings', exact: true })).toHaveCount(
-    0,
-  );
   await drawer.getByRole('tab', { name: 'Smoothing', exact: true }).click();
   await drawer.getByRole('combobox', { name: 'Smoothing method', exact: true }).selectOption('ema');
   await expect(

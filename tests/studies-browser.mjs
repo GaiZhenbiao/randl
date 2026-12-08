@@ -735,23 +735,29 @@ try {
   await expect(rows.filter({ hasText: 'Cosine learning rate' })).toBeVisible();
   checks.push('A link to a study opens on its status tab');
 
-  // Phone width: filters move into a popover; the dossier takes the page with a Back button.
+  // Phone width: the status tabs stay tabs above the list, the area filter moves into a
+  // popover, and the dossier takes the page with a Back button.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
   await expect(dossier.locator('#studies-title')).toBeVisible();
   await expect(page.locator('.studies-list')).toBeHidden();
   await dossier.getByRole('button', { name: 'Back to studies' }).click();
   await expect(page.locator('.studies-list')).toBeVisible();
+  // The linked study's status tab is the selected one.
+  await expect(page.locator('.studies-list [role="tab"]')).toHaveCount(4);
+  await expect(page.locator('.studies-list [role="tab"][aria-selected="true"]')).toHaveCount(1);
   await page.getByRole('button', { name: 'Filter studies' }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'Filter studies' }).getByRole('combobox', { name: 'Status' }),
-  ).toBeVisible();
+  const filters = page.getByRole('dialog', { name: 'Filter studies' });
+  await expect(filters.getByRole('combobox', { name: 'Area' })).toBeVisible();
+  await expect(filters.getByRole('combobox')).toHaveCount(1);
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     true,
     'no page-level horizontal scrolling at 390 px',
   );
-  checks.push('At phone width the filters fold into a popover and the dossier has a Back button');
+  checks.push(
+    'At phone width the status tabs stay above the list, the area filter folds into a popover and the dossier has a Back button',
+  );
 
   // The two refused notes saves are the only failed requests.
   assert.deepEqual(errors, [

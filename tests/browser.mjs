@@ -81,22 +81,9 @@ async function workspace(page) {
 }
 
 async function editorTab(editor, label) {
-  const picker = editor.getByRole('combobox', { name: 'Panel settings', exact: true });
-  await expect
-    .poll(
-      async () =>
-        (await picker.isVisible()) ||
-        (await editor.getByRole('tab', { name: label, exact: true }).isVisible()),
-    )
-    .toBe(true);
-  if (await picker.isVisible()) {
-    await picker.selectOption({ label });
-    await expect(picker.locator('option:checked')).toHaveText(label);
-  } else {
-    const tab = editor.getByRole('tab', { name: label, exact: true });
-    await tab.click();
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
-  }
+  const tab = editor.getByRole('tab', { name: label, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
 async function withView(fixture, run, { touch = true } = {}) {
@@ -922,17 +909,16 @@ try {
         await navigation.getByRole('link', { name: 'Workspace', exact: true }).click();
         await expect(page.locator('aside')).toHaveAttribute('inert', '');
 
-        // Narrow run details use the native picker while retaining deep-link routing.
+        // Narrow run details keep their tabs, and the tab stays in the URL.
         const knownViews = new Set((await call('/api/views')).views.map((view) => view.id));
         await opener.click();
         await page.locator('#run-list .run-name').first().click();
-        const picker = page.getByRole('combobox', { name: 'Run details', exact: true });
-        await expect(picker).toBeVisible();
-        await picker.selectOption('config');
-        await expect(picker).toHaveValue('config');
+        const configTab = page.getByRole('tab', { name: 'Config', exact: true });
+        await configTab.click();
+        await expect(configTab).toHaveAttribute('aria-selected', 'true');
         await page.waitForURL((url) => url.pathname.endsWith('/config'));
         await page.reload();
-        await expect(picker).toHaveValue('config');
+        await expect(configTab).toHaveAttribute('aria-selected', 'true');
         for (const created of (await call('/api/views')).views) {
           if (!knownViews.has(created.id) && created.run === runId) ownedViews.add(created.id);
         }

@@ -225,3 +225,25 @@ export function formatBytes(
   }
   return format(value, { maximumFractionDigits: unit ? 1 : 0 }) + ' ' + units[unit];
 }
+
+/**
+ * Keeps the selected tab of a scrolling tab strip in view, on load and whenever `key` changes,
+ * by scrolling the strip itself so the page never moves. A direct link to a later tab on a
+ * phone would otherwise open with that tab off screen.
+ */
+export function revealSelected(node: HTMLElement, key: unknown) {
+  const reveal = (_key?: unknown) =>
+    requestAnimationFrame(() => {
+      const selected = node.querySelector<HTMLElement>('[aria-selected="true"]');
+      for (let box = selected?.parentElement; box && node.contains(box); box = box.parentElement) {
+        if (box.scrollWidth <= box.clientWidth + 1) continue;
+        const item = selected!.getBoundingClientRect(),
+          view = box.getBoundingClientRect();
+        if (item.left < view.left) box.scrollLeft -= view.left - item.left;
+        else if (item.right > view.right) box.scrollLeft += item.right - view.right;
+        return;
+      }
+    });
+  reveal(key);
+  return { update: reveal };
+}

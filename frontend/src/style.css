@@ -3283,10 +3283,8 @@ aside {
     grid-column: 1;
   }
 }
-/* Category tabs (or their compact select) stay in place while the settings under them scroll. */
+/* Category tabs stay in place while the settings under them scroll. */
 .editor-categories > .bx--tabs,
-.editor-categories > .bx--form-item,
-.editor-categories > .bx--select,
 .side-drawer-content > .bx--tabs {
   position: sticky;
   top: 0;
@@ -3316,14 +3314,8 @@ aside {
   padding-top: 0;
 }
 .side-drawer-content > .bx--tabs,
-.side-drawer-content > .editor-categories > :is(.bx--tabs, .bx--form-item, .bx--select) {
+.side-drawer-content > .editor-categories > .bx--tabs {
   padding-top: 16px;
-}
-.editor-categories.compact-categories > .bx--tabs {
-  display: none;
-}
-.editor-categories > .bx--select {
-  margin-bottom: 16px;
 }
 .empty-preview {
   height: 360px;
@@ -3555,9 +3547,6 @@ aside {
 .metadata-tree summary {
   cursor: pointer;
 }
-.run-tab-picker {
-  display: none;
-}
 /* Run tabs and the active tab's search and actions share one row, wrapping when narrow. */
 .run-tabs {
   display: flex;
@@ -3573,9 +3562,6 @@ aside {
   flex: 0 1 auto;
   width: auto;
   max-width: 100%;
-}
-.run-tabs > .run-tab-picker {
-  flex: 1 1 200px;
 }
 .run-tabs > .run-tab-actions {
   /* Stay beside the tabs while the search can shrink; wrap below them only after that. */
@@ -3616,9 +3602,12 @@ aside {
 .run-tabs > .run-tab-actions:has(.field-tree-actions) {
   flex-basis: 560px;
 }
-/* The run page keeps its scrollbar's room, so opening config sections never narrows it. */
-main:has(.bx--tab-content:not([hidden]) .field-tree) {
-  scrollbar-gutter: stable;
+/* The run page keeps its scrollbar's room, so opening config sections never narrows it. Phones
+   overlay their scrollbars, so they need no room kept. */
+@media (min-width: 761px) {
+  main:has(.bx--tab-content:not([hidden]) .field-tree) {
+    scrollbar-gutter: stable;
+  }
 }
 /* The config tree starts just below the tab row's search. */
 .content-inset.metadata-section {
@@ -3658,12 +3647,22 @@ main:has(.bx--tab-content:not([hidden]) .field-tree) {
   .project-rail {
     display: none !important;
   }
-  .run-tabs > .bx--tabs {
-    display: none;
+  /* Phones keep the 12px page gutter on run tabs too. */
+  .content-inset {
+    padding: 12px;
   }
-  .run-tab-picker {
-    display: block;
-    padding: 12px 16px;
+  .run-tabs > .run-tab-actions {
+    padding: 4px 12px;
+  }
+  /* A tab's search takes the room its row leaves. */
+  .run-tabs > .run-tab-actions .panel-group {
+    flex: 1 1 auto;
+  }
+  .run-tab-actions > .bx--search,
+  .run-tabs > .run-tab-actions .panel-search {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
   }
   .run-overview dl {
     grid-template-columns: 1fr 1.5fr;
@@ -7713,11 +7712,13 @@ td.queue-col-actions {
   }
   .queue-table > tbody > tr.queue-row {
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) auto;
+    /* The position badge's width; the times go under the GPUs so the run name keeps the row. */
+    grid-template-columns: 22px minmax(0, 1fr) auto;
     grid-template-areas:
       'pos run state'
       '. purpose purpose'
-      '. slot when'
+      '. slot slot'
+      '. when when'
       '. actions actions';
     gap: 4px 8px;
     padding: 12px 12px 4px;
@@ -7769,7 +7770,7 @@ td.queue-col-actions {
     text-align: left;
   }
   .queue-table > tbody > tr.queue-details-row {
-    padding: 0 12px 12px 48px;
+    padding: 0 12px 12px 42px;
   }
   .queue-table > tbody > tr.queue-details-row > td:first-child {
     display: none;

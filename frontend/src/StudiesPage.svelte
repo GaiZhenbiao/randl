@@ -57,7 +57,15 @@
   import { runFocus, setHoveredRuns } from './hover';
   import { api, ApiError, apiMessage, tool } from './api';
   import { t, number, date, dateMinute, type Message, type MessageKey } from './i18n';
-  import { filterChoice, interceptLink, resultCount, runChoices, runURL, slug } from './ui';
+  import {
+    filterChoice,
+    interceptLink,
+    resultCount,
+    revealSelected,
+    runChoices,
+    runURL,
+    slug,
+  } from './ui';
   import {
     formatMetric,
     shortKey,
@@ -355,7 +363,7 @@
     event.preventDefault();
   }
   let filtersAnchor = $state<HTMLElement | null>(null),
-    // Wide windows show the status tabs; narrower ones a status menu, so the header fits.
+    // Wide windows show the status tabs in the header; narrower ones above the study list.
     windowWidth = $state(innerWidth);
   const wideRail = $derived(windowWidth >= 1200);
 
@@ -1075,19 +1083,20 @@
   const runItems = $derived(runChoices(runs));
 </script>
 
+<!-- The status tabs: in the header where it has room, otherwise above the study list. -->
+{#snippet statusSwitcher()}
+  <ContentSwitcher
+    size="sm"
+    selectedIndex={statuses.indexOf(tab)}
+    on:change={(event) => (tab = statuses[event.detail])}
+    >{#each statuses as status (status)}<Switch
+        text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
+      />{/each}</ContentSwitcher
+  >
+{/snippet}
+
 {#snippet filterSelects(inline: boolean)}
-  {#if !inline || !wideRail}<Select
-      size="sm"
-      {inline}
-      hideLabel={inline}
-      labelText={$t('studies.filter.status')}
-      selected={tab}
-      on:change={(event) => (tab = (event.target as HTMLSelectElement).value as StudyStatus)}
-      >{#each statuses as status (status)}<SelectItem
-          value={status}
-          text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
-        />{/each}</Select
-    >{/if}<Select
+  <Select
     size="sm"
     {inline}
     hideLabel={inline}
@@ -1125,16 +1134,7 @@
       aria-expanded={!!filtersAnchor}
       on:click={(event) =>
         (filtersAnchor = filtersAnchor ? null : (event.currentTarget as HTMLElement))}
-    />{:else}{#if wideRail}<div class="studies-tabs">
-        <ContentSwitcher
-          size="sm"
-          selectedIndex={statuses.indexOf(tab)}
-          on:change={(event) => (tab = statuses[event.detail])}
-          >{#each statuses as status (status)}<Switch
-              text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
-            />{/each}</ContentSwitcher
-        >
-      </div>{/if}
+    />{:else}{#if wideRail}<div class="studies-tabs">{@render statusSwitcher()}</div>{/if}
     {@render filterSelects(true)}{/if}
   <span class="page-rail-end"
     >{#if narrow}<Button
@@ -1251,9 +1251,12 @@
       style:--studies-list-width={listWidth ? listWidth + 'px' : undefined}
     >
       <section class="studies-list" aria-label={$t('studies.list')}>
+        {#if !wideRail}<div class="studies-tabs studies-list-tabs" use:revealSelected={tab}>
+            {@render statusSwitcher()}
+          </div>{/if}
         <div class="studies-list-bar lineage-muted">
           <span
-            >{narrow ? $t(statusLabels[tab]) + ' · ' : ''}{shown.length === inTab
+            >{shown.length === inTab
               ? $t('studies.count', { count: inTab })
               : $t('studies.countFiltered', { shown: shown.length, total: inTab })}</span
           ><ListSortControl
@@ -2349,6 +2352,25 @@
     flex: 0 0 auto;
     width: auto;
     white-space: nowrap;
+  }
+  /*
+   * Above the list the tabs scroll sideways when their labels outgrow the column, with a thin
+   * scrollbar where a pointer can hover to show that more follow.
+   */
+  .studies-list-tabs {
+    flex: none;
+    padding: 8px 16px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    border-bottom: 1px solid var(--cds-ui-03);
+  }
+  .studies-list-tabs :global(.bx--content-switcher) {
+    width: max-content;
+  }
+  @media (hover: none) {
+    .studies-list-tabs {
+      scrollbar-width: none;
+    }
   }
   .studies-layout {
     position: relative;

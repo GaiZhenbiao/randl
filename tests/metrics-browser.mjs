@@ -738,27 +738,9 @@ try {
     { width: 320, height: 568 },
   ]) {
     await page.setViewportSize(viewport);
-    await expect
-      .poll(async () =>
-        editor.evaluate((node) => {
-          const layout = node.querySelector('.panel-editor-layout');
-          const categories = node.querySelector('.editor-categories');
-          return categories.classList.contains('compact-categories') === layout.clientWidth < 600;
-        }),
-      )
-      .toBe(true);
-    const dataCategory = editor.getByRole('combobox', { name: 'Panel settings', exact: true });
-    await expect
-      .poll(
-        async () =>
-          (await dataCategory.isVisible()) ||
-          (await editor.getByRole('tab', { name: 'Data', exact: true }).isVisible()),
-      )
-      .toBe(true);
-    if (await dataCategory.isVisible()) {
-      await dataCategory.focus();
-      await dataCategory.selectOption({ label: 'Data' });
-    } else await editor.getByRole('tab', { name: 'Data', exact: true }).click();
+    // The categories stay tabs at every width, scrolling sideways when they outgrow the editor.
+    await expect(editor.getByRole('combobox', { name: 'Panel settings', exact: true })).toHaveCount(0);
+    await editor.getByRole('tab', { name: 'Data', exact: true }).click();
     const metricInput = editor.getByRole('combobox', { name: 'Y metrics', exact: true });
     await metricInput.focus();
     await metricInput.fill('metric');
@@ -783,18 +765,7 @@ try {
       );
     }
     await metricInput.press('Escape');
-    const category = editor.getByRole('combobox', { name: 'Panel settings', exact: true });
-    await expect
-      .poll(
-        async () =>
-          (await category.isVisible()) ||
-          (await editor.getByRole('tab', { name: 'Display', exact: true }).isVisible()),
-      )
-      .toBe(true);
-    if (await category.isVisible()) {
-      await category.focus();
-      await category.selectOption({ label: 'Display' });
-    } else await editor.getByRole('tab', { name: 'Display', exact: true }).click();
+    await editor.getByRole('tab', { name: 'Display', exact: true }).click();
     const lastSetting = editor.getByRole('checkbox', {
       name: 'Show highlighted runs only',
       exact: true,
@@ -1120,7 +1091,7 @@ try {
       await touchPage.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       await touchPage.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
       await expect(
-        touchEditor.getByRole('combobox', { name: 'Panel settings', exact: true }),
+        touchEditor.locator('.editor-categories > .bx--tabs [role="tab"][aria-selected="true"]'),
       ).toBeFocused();
       await touchPage.keyboard.press(key);
       await expect(touchEditor).toBeVisible();

@@ -142,7 +142,7 @@
   function focusEditorCategory() {
     modalRef
       ?.querySelector<HTMLElement>(
-        '.editor-categories [role="tab"][aria-selected="true"], .editor-categories select',
+        '.editor-categories > .bx--tabs [role="tab"][aria-selected="true"]',
       )
       ?.focus();
   }
@@ -293,7 +293,9 @@
   // The categories re-render for each editing session; restore the initial focus if
   // that removed the element the modal focused.
   let primaryFocus = $derived(
-    panel.id ? '.editor-categories [role="tab"][aria-selected="true"]' : '.metric-picker input',
+    panel.id
+      ? '.editor-categories > .bx--tabs [role="tab"][aria-selected="true"]'
+      : '.metric-picker input',
   );
   $effect(() => {
     if (!open || settingsOnly || !editorSession) return;
@@ -682,15 +684,6 @@
     ['gaussian', 'panelSettings.smoothing.method.gaussian'],
     ['running', 'panelSettings.smoothing.method.running'],
   ];
-  let categories = $derived<MessageKey[]>([
-    ...(workspaceScope ? (['panelSettings.tabs.panelList'] as const) : []),
-    'panelSettings.tabs.data',
-    ...(hasAxes ? (['panelSettings.tabs.axes'] as const) : []),
-    ...(hasSmoothing ? (['panelSettings.tabs.smoothing'] as const) : []),
-    ...(hasGrouping ? (['panelSettings.tabs.grouping'] as const) : []),
-    ...(hasDisplay ? (['panelSettings.tabs.display'] as const) : []),
-    ...(hasExtensions ? (['panelSettings.tabs.extensions'] as const) : []),
-  ]);
   // Beside the fields the preview fills its column; stacked above them it keeps a fixed height.
   const stacked = new MediaQuery('max-width: 900px');
   function measureEditor(node: HTMLElement) {
@@ -1064,17 +1057,7 @@
 {/snippet}
 
 {#snippet editorForm()}
-  <div class="editor-categories" class:compact-categories={!settingsOnly && editorWidth < 600}>
-    {#if !settingsOnly && editorWidth < 600}<Select
-        labelText={$t('panelSettings.title.edit')}
-        hideLabel
-        selected={String(tab)}
-        on:change={(event) => (tab = Number((event.target as HTMLSelectElement).value))}
-        >{#each categories as category, index}<SelectItem
-            value={String(index)}
-            text={$t(category)}
-          />{/each}</Select
-      >{/if}
+  <div class="editor-categories">
     {#key editorSession}<Tabs autoWidth bind:selected={tab}
         >{#if workspaceScope}<Tab label={$t('panelSettings.tabs.panelList')} />{/if}<Tab
           label={$t('panelSettings.tabs.data')}
