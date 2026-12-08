@@ -11,6 +11,7 @@
   import ChevronRight from 'carbon-icons-svelte/lib/ChevronRight.svelte';
   import ChevronLeft from 'carbon-icons-svelte/lib/ChevronLeft.svelte';
   import PanelCard from './Panel.svelte';
+  import CopyPanelToReport from './CopyPanelToReport.svelte';
   import { columnLimit, columnsFor, cardWidth } from './section-layout';
   import { Swipe } from './swipe';
   import type { Run, View, Panel, Plugin, PlotSettings, SectionLayout, Section } from './types';
@@ -61,6 +62,8 @@
     onDefaults: (section?: string) => void;
     onConnect: () => void;
   } = $props();
+  // The panel being copied into a study or claim report, with the section it renders in.
+  let copying = $state<{ panel: Panel; section: string } | null>(null);
   let pageBySection = $state<Record<string, number>>({}),
     widths = $state<Record<string, number>>({}),
     renaming = $state(''),
@@ -1177,6 +1180,7 @@
                     }}
                     onremove={() => removePanel(panel)}
                     onduplicate={() => onDuplicate(panel)}
+                    oncopy={() => (copying = { panel, section: section.id })}
                     columns={g.columns}
                     position={content.indexOf(panel)}
                     count={content.length}
@@ -1210,6 +1214,17 @@
       >{$t('workspace.addSection')}</Button
     >
   </div>{/if}
+{#if copying && view}<CopyPanelToReport
+    panel={copying.panel}
+    project={view.project}
+    inherited={[
+      { scope: 'workspace', settings: view.body.plotSettings },
+      { scope: 'section', settings: view.body.sectionSettings?.[copying.section] },
+    ]}
+    {runs}
+    {plugins}
+    onclose={() => (copying = null)}
+  />{/if}
 {#if drag?.moved}{@const g = geometry(drag.id)}
   {@const index = drag.absoluteIndex % (drag.columns * drag.rows)}
   <div

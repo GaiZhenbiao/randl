@@ -122,6 +122,7 @@ try {
     );
   assert.deepEqual(menuItems, [
     ['Duplicate', false],
+    ['Copy to study or claim…', false],
     ['Move to first', false],
     ['Move earlier', false],
     ['Move later', false],

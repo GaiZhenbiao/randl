@@ -54,6 +54,13 @@ appear beside them.
 Panels are created for every logged metric (the view's **automatic** generation) unless you
 switch the view to **manual**. Hide metrics by name or pattern.
 
+**Copy to study or claim…** in the panel menu adds the panel to a study's or a claim's report
+(see [Studies and Knowledge](ledger.md)). Pick the study or claim from a searchable list. The
+settings the panel inherits from the workspace and its section are folded into its own, so it
+draws the same way there. By default it draws the report's own runs: a study's visible arms
+and baseline, or a claim's cited runs. Turn on **Draw only the runs shown now** to keep the runs
+the workspace shows instead, up to 100.
+
 ## Plot settings
 
 ![Episodic return grouped by learning rate, with the hover card showing each group](../../.github/assets/readme/grouped.webp)
