@@ -223,6 +223,14 @@ a run started before the GPU was reserved, so history never silently disappears:
 and the rows of runs from then appear. **Show N GPUs not for plans** in the timeline's toolbar
 shows them all, struck through; the browser remembers the choice.
 
+A GPU's row is hatched for the time the inventory kept it out of plans: from when it was
+reserved until it was allowed again or removed. A GPU reserved today keeps its earlier runs
+unhatched, and one never reserved shows no hatch. randl records each GPU's changes between
+allowed, reserved and not listed as the inventory changes, through `gpus_save`, `gpus_delete`,
+the Hosts drawer, or a host's rename or deletion. A database from before this record is seeded
+once from the audit log, which keeps the last 5,000 tool calls; a change older than the log
+counts from the GPU's last inventory edit. The hatch keeps its size at every zoom.
+
 A run is drawn on the GPUs its `lineage.compute` block names, for the time it logged. A run
 paused and later resumed under the same run ID (no history record for over 30 minutes) draws as
 separate bars, leaving its GPUs free in between; a shorter silence, such as a crash relaunched on

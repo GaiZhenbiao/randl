@@ -897,6 +897,7 @@
   "occupancy.legend.past": "終了",
   "occupancy.legend.planned": "計画済み",
   "occupancy.legend.remaining": "残りの見込み",
+  "occupancy.legend.reserved": "計画対象外",
   "occupancy.legend.running": "実行中",
   "occupancy.now": "現在",
   "occupancy.reserved": "予約済み: 計画には使わない",

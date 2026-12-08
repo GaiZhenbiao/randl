@@ -897,6 +897,7 @@
   "occupancy.legend.past": "종료됨",
   "occupancy.legend.planned": "계획됨",
   "occupancy.legend.remaining": "예상 남은 구간",
+  "occupancy.legend.reserved": "계획에 쓰지 않음",
   "occupancy.legend.running": "실행 중",
   "occupancy.now": "현재",
   "occupancy.reserved": "예약됨: 계획에 쓰지 않음",

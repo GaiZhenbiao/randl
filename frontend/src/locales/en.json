@@ -897,6 +897,7 @@
   "occupancy.legend.past": "Finished",
   "occupancy.legend.planned": "Planned",
   "occupancy.legend.remaining": "Estimated remainder",
+  "occupancy.legend.reserved": "Not for plans",
   "occupancy.legend.running": "Running",
   "occupancy.now": "Now",
   "occupancy.reserved": "Reserved: not for plans",

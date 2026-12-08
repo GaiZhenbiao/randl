@@ -897,6 +897,7 @@
   "occupancy.legend.past": "已结束",
   "occupancy.legend.planned": "已计划",
   "occupancy.legend.remaining": "预计剩余",
+  "occupancy.legend.reserved": "不用于计划",
   "occupancy.legend.running": "运行中",
   "occupancy.now": "现在",
   "occupancy.reserved": "预留：不用于计划",

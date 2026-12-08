@@ -39,8 +39,10 @@ type Host = {
   host: string;
   model: string;
   rows: { key: string; gpu: number | null }[];
-  /** GPUs the inventory keeps out of allocation. */
+  /** GPUs the inventory keeps out of allocation now. */
   reserved?: number[];
+  /** When each GPU was kept out of allocation; `to` null: still is (gpu-availability.ts). */
+  unavailable?: { gpu: number; from: number; to: number | null }[];
   /** Its GPU rows before GPUs not for plans were hidden (visibleHosts). */
   listed?: number;
 };
@@ -144,6 +146,16 @@ export function visibleHosts(data: OccupancyData, all: boolean, view: [number, n
     .filter((host) => host.rows.length);
   return { hosts, hidden };
 }
+/**
+ * Where a GPU's unavailable span is drawn, in track pixels: its part within `view` (the pixels
+ * in view and around them), so the element stays small at any zoom, rounded to whole pixels.
+ * Null when none of it is there.
+ */
+export function hatchExtent(start: number, end: number, view: [number, number]) {
+  const left = Math.round(Math.max(start, view[0])),
+    right = Math.round(Math.min(end, view[1]));
+  return right > left ? { left, width: right - left } : null;
+}
 /** Whether this browser shows GPUs not for plans (the timeline's toggle). */
 const reservedKey = 'randl.occupancy.showReserved';
 function loadShowReserved() {
@@ -232,7 +244,9 @@ export function create({
     to = 0,
     placed = false,
     frame = 0,
-    showReserved = loadShowReserved();
+    showReserved = loadShowReserved(),
+    // Unavailable spans drawn on the rows shown, placed for the part in view as it scrolls.
+    hatches: { item: HTMLElement; from: number; to: number | null; top: number }[] = [];
   const t = (key: string, values?: Record<string, unknown>) =>
     ctx ? ctx.translate(key as any, values as any) : key;
   const x = (time: number) => ((time - from) / hour) * scale;
@@ -353,6 +367,28 @@ export function create({
     now.style.left = x(data.now) + 'px';
     now.textContent = t('occupancy.now');
     axis.replaceChildren(...ticks, now);
+    placeHatches();
+  }
+  /**
+   * Places each unavailable span on the part of the track in view and a view's width either
+   * side. Its tile is fixed in pixels and anchored to the track's origin, so the hatch keeps
+   * its size at every zoom and does not crawl as the view moves.
+   */
+  function placeHatches() {
+    if (!data) return;
+    const width = scroller.clientWidth,
+      view: [number, number] = [
+        Math.max(0, scroller.scrollLeft - width),
+        Math.min(x(to), scroller.scrollLeft + 2 * width),
+      ];
+    for (const hatch of hatches) {
+      const extent = hatchExtent(x(hatch.from), x(hatch.to ?? to), view);
+      hatch.item.hidden = !extent;
+      if (!extent) continue;
+      hatch.item.style.left = extent.left + 'px';
+      hatch.item.style.width = extent.width + 'px';
+      hatch.item.style.backgroundPosition = -extent.left + 'px ' + -hatch.top + 'px';
+    }
   }
 
   function describe(bar: Bar) {
@@ -479,6 +515,7 @@ export function create({
     track.style.height = labels.style.height = height + 'px';
     const labelItems: HTMLElement[] = [],
       trackItems: HTMLElement[] = [];
+    hatches = [];
     for (const { host, top } of headers) {
       const label = document.createElement('div');
       label.className = 'occupancy-host';
@@ -514,9 +551,25 @@ export function create({
         if (row.gpu === null) item.title = t('occupancy.unloggedHelp');
         labelItems.push(item);
         const line = document.createElement('div');
-        line.className = 'occupancy-row' + (reserved ? ' reserved' : '');
+        line.className = 'occupancy-row';
         line.style.top = rowTop + 'px';
         trackItems.push(line);
+        // The spans the inventory kept this GPU out of allocation.
+        for (const period of host.unavailable ?? []) {
+          if (period.gpu !== row.gpu || (period.to ?? Infinity) <= from || period.from >= to)
+            continue;
+          const hatch = document.createElement('div');
+          hatch.className = 'occupancy-unavailable';
+          hatch.style.top = rowTop + 'px';
+          hatch.title = t('occupancy.reserved');
+          hatches.push({
+            item: hatch,
+            from: Math.max(period.from, from),
+            to: period.to,
+            top: rowTop,
+          });
+          trackItems.push(hatch);
+        }
       }
     }
     // Day boundaries as faint lines across the rows.
@@ -608,12 +661,17 @@ export function create({
       ['kind-running', 'occupancy.legend.running'],
       ['kind-remaining', 'occupancy.legend.remaining'],
       ['kind-planned', 'occupancy.legend.planned'],
+      // Only while a GPU was kept out of allocation.
+      ...(data?.hosts.some((host) => host.unavailable?.length)
+        ? ([['occupancy-unavailable', 'occupancy.legend.reserved']] as [string, string][])
+        : []),
     ];
     legend.replaceChildren(
       ...entries.map(([kind, key]) => {
         const item = document.createElement('span'),
           swatch = document.createElement('span');
-        swatch.className = 'occupancy-swatch occupancy-bar ' + kind;
+        swatch.className =
+          'occupancy-swatch ' + (kind.startsWith('kind-') ? 'occupancy-bar ' : '') + kind;
         item.append(swatch, document.createTextNode(t(key)));
         return item;
       }),
