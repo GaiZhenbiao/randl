@@ -489,9 +489,11 @@ try {
     await expect(page.getByRole('dialog', { name: 'Composing video' })).toBeVisible();
     await exportDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(exportDialog).toHaveCount(0);
-    const [frameRect, boxRect, reelSize, playedAt] = await Promise.all([
+    const [frameRect, boxRect, slotRect, labelRect, reelSize, playedAt] = await Promise.all([
       markedFrame.evaluate((node) => node.getBoundingClientRect().toJSON()),
       markedFrame.locator('.media-box').evaluate((node) => node.getBoundingClientRect().toJSON()),
+      markedFrame.locator('.extension-slot[data-slot="strip"]').evaluate((node) => node.getBoundingClientRect().toJSON()),
+      markedFrame.locator('.extension-slot[data-slot="strip"] > div').evaluate((node) => node.getBoundingClientRect().toJSON()),
       markedVideo.evaluate((el) => [el.videoWidth, el.videoHeight]),
       markedVideo.evaluate((el) => el.currentTime),
     ]);
@@ -525,11 +527,19 @@ try {
         left: boxRect.left - frameRect.left + (boxRect.width - reelSize[0] * fit) / 2,
         top: boxRect.top - frameRect.top + (boxRect.height - reelSize[1] * fit) / 2,
         width: reelSize[0] * fit,
+      },
+      // The strip's slot and the label over its corner, in the frame.
+      strip = { left: slotRect.left - frameRect.left, bottom: slotRect.bottom - frameRect.top },
+      label = {
+        left: labelRect.left - frameRect.left,
+        top: labelRect.top - frameRect.top,
+        right: labelRect.right - frameRect.left,
+        bottom: labelRect.bottom - frameRect.top,
       };
     // Decoded in a blank page: the dashboard's policy admits no blob: media.
     const blank = await browser.newPage();
     const marks = await blank.evaluate(
-      async ({ data, frames, picture, scale }) => {
+      async ({ data, frames, picture, strip, label, scale }) => {
         const video = document.createElement('video');
         video.muted = true;
         video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'video/mp4' }));
@@ -544,24 +554,52 @@ try {
           await new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
           pen.drawImage(video, 0, 0);
           // The marker's colour (#ff4fe0) around where the frame puts it, and at the far end.
-          const marked = (x) => {
-            const pixels = pen.getImageData(Math.round(x * scale) - 4, Math.round((picture.top + 10) * scale) - 4, 9, 9).data;
+          const marked = (x, y = picture.top + 10) => {
+            const pixels = pen.getImageData(Math.round(x * scale) - 4, Math.round(y * scale) - 4, 9, 9).data;
             for (let i = 0; i < pixels.length; i += 4)
               if (pixels[i] > 200 && pixels[i + 1] < 140 && pixels[i + 2] > 170) return true;
             return false;
           };
+          // The strip's cursor, in the same colour, under the label and below it; and the
+          // label's pixels, which its text changes.
+          const cursor = strip.left + (picture.width * (frame + 0.5)) / 80,
+            labelPixels = pen.getImageData(
+              Math.round(label.left * scale),
+              Math.round(label.top * scale),
+              Math.round((label.right - label.left) * scale),
+              Math.round((label.bottom - label.top) * scale),
+            ).data;
+          const ink = [];
+          for (let i = 0; i < labelPixels.length; i += 4) ink.push(labelPixels[i] + labelPixels[i + 1] + labelPixels[i + 2]);
           found.push([
             marked(picture.left + (picture.width * (frame + 0.5)) / 80),
             marked(picture.left + (picture.width * (frame < 40 ? 79.5 : 0.5)) / 80),
+            marked(cursor, (label.top + label.bottom) / 2),
+            marked(cursor, (label.bottom + strip.bottom) / 2),
+            ink,
           ]);
         }
         URL.revokeObjectURL(video.src);
         return found;
       },
-      { data: bytes.toString('base64'), frames: [0, 37, 79], picture, scale },
+      { data: bytes.toString('base64'), frames: [0, 37, 79], picture, strip, label, scale },
     );
     await blank.close();
-    assert.deepEqual(marks, [[true, false], [true, false], [true, false]]);
+    // The label, drawn after the strip's canvas, covers the cursor while it passes under it,
+    // and shows each frame's own text.
+    const covered = [0, 37, 79].map((frame) => {
+      const cursor = strip.left + (picture.width * (frame + 0.5)) / 80;
+      return cursor > label.left + 1 && cursor < label.right - 1;
+    });
+    assert.ok(covered[0] && !covered[2], JSON.stringify({ strip, label, picture }));
+    assert.deepEqual(
+      marks.map((mark) => mark.slice(0, 4)),
+      covered.map((under) => [true, false, !under, true]),
+      JSON.stringify({ marks: marks.map((mark) => mark.slice(0, 4)), strip, label }),
+    );
+    // Glyph strokes, well beyond the encoder's noise, differ between the first and last frames.
+    const changed = marks[0][4].filter((ink, i) => Math.abs(ink - marks[2][4][i]) > 192).length;
+    assert.ok(changed > 0.01 * marks[0][4].length, `${changed} of ${marks[0][4].length} label pixels changed`);
     // Coverflow: the current item has the extension, with its slot moved to the right.
     await open(
       await createView(
