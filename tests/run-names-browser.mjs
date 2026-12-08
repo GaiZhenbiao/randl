@@ -127,9 +127,9 @@ try {
   const dossier = page.locator('.studies-study');
   await oneLine(dossier.locator('.studies-arms'), 'Study arms');
   // One chart graphs the baseline and the arm on the primary metric.
-  await expect(dossier.locator('.studies-chart .chart')).toHaveCount(1);
-  await expect(dossier.locator('.studies-chart .chart-title')).toHaveText('audit/rate');
-  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
+  await expect(dossier.locator('.studies-panels .chart')).toHaveCount(1);
+  await expect(dossier.locator('.studies-panels .chart-title')).toHaveText('audit/rate');
+  await expect(dossier.locator('.studies-panels canvas').first()).toBeVisible();
   checks.push('Studies: arms keep the name on one line and graph the primary metric');
 
   await page.goto(`${origin}/test/names/runs/long`);
