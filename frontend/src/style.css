@@ -2933,10 +2933,14 @@ aside {
   .runs-table-toolbar {
     padding: 8px 12px;
   }
+  /* The runs table runs to the screen edge; its checkbox column keeps the rows off it. */
   .runs-table-region {
     --runs-top-gutter: 12px;
-    --runs-side-gutter: 12px;
+    --runs-side-gutter: 0px;
     --runs-bottom-gutter: 0px;
+  }
+  .runs-table-region .empty-table {
+    padding-inline: 12px;
   }
   .runs-table-search {
     flex: 0 0 100%;
@@ -3021,7 +3025,14 @@ aside {
     padding-inline: 8px;
   }
   .runs-table-region {
-    padding: var(--runs-top-gutter) 12px var(--runs-bottom-gutter);
+    padding: var(--runs-top-gutter) var(--runs-side-gutter) var(--runs-bottom-gutter);
+  }
+  /* With no side gutter, the checkbox column (its width set by RunTable) adds the gutter. */
+  .runs-table-region td:first-child,
+  .runs-table-region th:first-child {
+    min-width: 0;
+    max-width: none;
+    padding-left: 12px;
   }
 }
 .table-sort,
@@ -5398,6 +5409,45 @@ aside {
   }
   .overview-tiles > div:last-child:nth-child(odd) {
     grid-column: span 2;
+  }
+}
+/*
+ * Phone cards run to the screen edge: each cancels the page gutter around it and drops its side
+ * borders, so its content gets the full width. A page whose gutter is not 12px sets
+ * --page-gutter, and a workspace section widens its grid past the section's padding instead,
+ * because the section clips its pages at that grid's edge.
+ */
+@media (max-width: 760px) {
+  .overview-tiles,
+  .overview-charts figure,
+  .plans-occupancy .chart,
+  .report-panels.single .chart:not(.fullscreen),
+  .project-page-content .empty-table,
+  .project-page-content .project-table,
+  .content-inset .field-tree {
+    max-width: none;
+    margin-inline: calc(-1 * var(--page-gutter, 12px));
+    border-inline: 0;
+  }
+  /* Their titles, after the title's own 8px, line up with the page's text. */
+  /* The recipe tile keeps its accent on the left. */
+  .recipe-tile {
+    margin-inline: calc(-1 * var(--page-gutter, 12px));
+    border-right: 0;
+  }
+  .plans-occupancy .chart-header,
+  .report-panels.single .chart:not(.fullscreen) .chart-header {
+    padding-left: calc(var(--page-gutter, 12px) - 8px);
+  }
+  .metric-section .section-grid {
+    margin-inline: calc(-1 * var(--section-padding));
+  }
+  .metric-section .chart {
+    border-inline: 0;
+  }
+  .metric-section .section-row-resize {
+    left: 0;
+    right: 0;
   }
 }
 /* Narrow headings wrap the pager and actions below the title instead of overflowing. */

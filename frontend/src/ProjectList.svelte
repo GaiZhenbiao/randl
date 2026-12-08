@@ -182,6 +182,17 @@
     :global(.project-table .bx--table-sort) {
       padding-inline: 8px;
     }
+    /* The table runs to the screen edge, so its outer cells keep the page gutter. */
+    :global(.project-table .bx--data-table td:first-child) {
+      padding-left: 12px;
+    }
+    /* The sort button pads its label by 8px, so the header lines up with the rows. */
+    :global(.project-table .bx--data-table th:first-child) {
+      padding-left: 4px;
+    }
+    :global(.project-table .bx--data-table :is(th, td):last-child) {
+      padding-right: 12px;
+    }
     :global(.project-table th:nth-child(2)),
     :global(.project-table td:nth-child(2)),
     :global(.project-table th:nth-child(4)),

@@ -45,10 +45,10 @@ A project page's controls live in the header rail after the page name, through
   `suggestions` and `onsearchkey` add a list of matches, as Lineage's run search does.
 - On phones, buttons become icons and secondary controls move into a popover, so the header
   stays one row. Check the fit at 1056 px in French and Spanish and at 390 px.
-- Tabs and status switchers stay what they are at every width and never turn into a select.
-  Carbon's tabs scroll sideways when they outgrow their row; a switcher with no room in the
-  header moves above the list it filters, as on Studies below 1200 px.
-- Phone pages keep a 12 px gutter at each side, run pages included.
+- Tabs stay tabs at every width and never turn into a select: Carbon's tabs scroll sideways when
+  they outgrow their row. A list's filters are inline selects in the header, as on Studies and
+  Knowledge, never tabs or switchers.
+- Phone pages keep a 12 px gutter at each side for text and form fields, run pages included. Cards, charts in a single column and the projects and runs tables run to the screen edge instead: they cancel the gutter with a negative margin and drop their side borders, so their content gets the full width. A page with a different gutter sets `--page-gutter`; a card inside a modal keeps the modal's padding.
 - Rarely used lists (such as plan history) open in a modal from a rail button rather than taking
   page space.
 

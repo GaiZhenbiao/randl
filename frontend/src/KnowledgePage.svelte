@@ -1808,6 +1808,7 @@
     background: var(--cds-ui-01);
   }
   .knowledge-claim {
+    --page-gutter: 24px;
     padding: 0 24px 24px;
   }
   .knowledge-claim-header {
@@ -2054,6 +2055,7 @@
       grid-template-columns: minmax(0, 1fr) auto;
     }
     .knowledge-claim {
+      --page-gutter: 16px;
       padding: 0 16px 24px;
     }
     .knowledge-claim-header {

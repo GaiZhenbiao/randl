@@ -87,7 +87,7 @@ try {
       await axis.press('Enter');
       await editor.getByRole('button', { name: 'Save panel', exact: true }).click();
       await expect
-        .poll(async () => (await server.db.call('view', view.id)).body.panels[0].settings.xAxis)
+        .poll(async () => (await server.db.call('view', view.id)).body.panels[0]?.settings?.xAxis)
         .toBe(stored);
       await openPanelSettings(page, 'Metric picker fixture');
       await axis.click();
@@ -112,7 +112,7 @@ try {
       await expect(axis).toHaveValue(expected);
       await editor.getByRole('button', { name: 'Save panel', exact: true }).click();
       await expect
-        .poll(async () => (await server.db.call('view', view.id)).body.panels[0].settings.xAxis)
+        .poll(async () => (await server.db.call('view', view.id)).body.panels[0]?.settings?.xAxis)
         .toBe(expected);
       await openPanelSettings(page, 'Metric picker fixture');
     }

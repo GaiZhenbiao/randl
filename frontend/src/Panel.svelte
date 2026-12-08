@@ -1133,11 +1133,12 @@
     <!-- svelte-ignore a11y_no_static_element_interactions (Blank space after the title keeps the title's pointer drag; the reorder button is the keyboard equivalent.) -->
     <div
       class="panel-title-drag-region"
-      onpointerdown={readonly || expanded
+      onpointerdown={readonly || expanded || !onreorderstart
         ? undefined
         : (event) => event.target === event.currentTarget && startTitleDrag(event)}
     >
-      {#if !readonly && !expanded}<button
+      <!-- Only a workspace reorders its panels; a report moves them through the panel menu. -->
+      {#if !readonly && !expanded && onreorderstart}<button
           type="button"
           class="panel-drag-handle"
           title={$t('panel.reorder', { name: panel.title || panel.metric })}

@@ -165,6 +165,7 @@
     }
   }
   let coarse = $state(matchMedia('(pointer: coarse)').matches);
+  let narrow = $state(matchMedia('(max-width: 760px)').matches);
   /**
    * Column widths come from the column's kind, not from the rows currently rendered, so the
    * table keeps its layout while virtual scrolling swaps rows. The run name takes the rest.
@@ -177,7 +178,12 @@
   }
   const nameMinWidth = 240;
   let headers = $derived([
-    { key: 'selection', value: $t('runs.table.selection.column'), width: (coarse ? 48 : 40) + 'px' },
+    // On phones the table meets the screen edge, so the checkbox column adds the 12px gutter.
+    {
+      key: 'selection',
+      value: $t('runs.table.selection.column'),
+      width: (coarse ? 48 : 40) + (narrow ? 12 : 0) + 'px',
+    },
     { key: 'display_name', value: $t('runs.columns.run') },
     ...columns
       .filter((key) => !['display_name', 'name'].includes(key))
@@ -246,7 +252,6 @@
   let tableInset = $state(2);
   let headerHeight = $state(32);
   const containerHeight = $derived(Math.max(1, Math.floor(regionHeight - tableInset)));
-  let narrow = $state(matchMedia('(max-width: 760px)').matches);
   let rowPitch = $state(32);
   onMount(() => () => setHoveredRuns('runs-table', []));
   onMount(() => {
