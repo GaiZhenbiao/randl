@@ -117,11 +117,14 @@ is what a project established or ruled out, citing runs. Both are filed under th
 4. **Attach** runs that did not log it, such as diagnostics or runs started earlier.
 5. **Judge** each arm with a verdict tag (section 3). `needs_verdict` in `randl studies list`
    flags active studies with nothing running or queued; `randl studies get` gives each arm's
-   delta against the baseline and its config changes.
+   change, result, parent, config changes and deltas against the baseline at the same progress.
+   Keep `--summary` (the current takeaway) up to date, and add report charts with
+   `randl studies panel save`; `::panel[ID]` on its own line shows them inside the notes.
 6. **Conclude** with `--status concluded --outcome adopted|ruled_out|inconclusive` and a
    `decision` (Markdown, via `--json`). No outcome: `STUDY_OUTCOME_REQUIRED`.
-7. **Distill claims** with `--study ID` and citations; **supersede** a claim a later result
-   replaces, or mark one `--validity historical` when it no longer applies.
+7. **Distill claims** with `--study ID` and citations, and charts with `randl knowledge panel save`;
+   **supersede** a claim a later result replaces, or mark one `--validity historical` when it no
+   longer applies.
 
 ```sh
 randl areas set --project team/navigation --areas 'Model,Exploration' --by me
@@ -130,6 +133,9 @@ randl studies save --project team/navigation --id width --title 'Does a wider po
   --json '{"hypothesis": "Doubling the hidden layer raises return at equal updates"}' --by me
 randl studies attach --project team/navigation --id width --runs team/navigation/wide02 --note 'Started before the study' --by me
 randl studies get --project team/navigation --id width
+randl studies panel save --project team/navigation --id width \
+  --panel-json '{"id": "return", "plugin": "line", "metric": "eval/return"}' --by me
+randl studies save --project team/navigation --id width --summary 'Wider learns faster up to 1024 units.' --by me
 randl studies save --project team/navigation --id width --status concluded --outcome adopted \
   --json '{"decision": "Adopt the 1024-unit layer: return rose by 11 at update 20000."}' --by me
 randl knowledge save --project team/navigation --id width-helps --area Model --study width \
@@ -142,8 +148,11 @@ randl knowledge list --project team/navigation --validity current
 - **Versions.** Studies and claims keep every version. Pass the `version` you read
   (`--version N`); `STUDY_CONFLICT` or `CLAIM_CONFLICT` means someone saved after you read:
   get it again, merge, save. `randl studies attach` and `detach` take no version.
-- **Fields without flags** (`hypothesis`, `decision`, `waits_on`, `source`) go in `--json`.
-  Omitted fields keep their value; `--notes-file` replaces the whole notes.
+- **Fields without flags** (`hypothesis`, `decision`, `waits_on`, `source`, `panels`,
+  `metric_options`) go in `--json`. Omitted fields keep their value; `--notes-file` replaces the
+  whole notes and `panels` the whole list. A report panel is a workspace panel with its `id`,
+  optional `runs` (default: the study's visible arms and baseline, or a claim's cited runs),
+  `width` and `caption`; `randl studies panel save|remove` changes one without a version check.
 - **Read-only claim fields:** `supersedes`, `legacy_topic` (a topic imported from an earlier
   ledger) and `created_by`. A new claim records the current best recipe in `recipe_run`.
 - **Lists:** `randl knowledge list` returns every validity unless `--validity` narrows it;
