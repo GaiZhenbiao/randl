@@ -167,10 +167,11 @@ randl studies panel save --project team/navigation --id width --panel-id return 
 randl studies panel remove --project team/navigation --id width --panel-id return --by me
 ```
 
-The summary, notes and decision can show report panels inline. A line holding only
-`::panel[ID]` tokens, separated by spaces, becomes one row of those panels; inside fenced code
-it stays text. A Markdown image whose address is `run-file:RUN/path` shows a file of a run,
-where `RUN` is the full run ID or the run's ID within the project:
+A study's notes and a claim's body can place report panels between paragraphs. A line holding
+only `::panel[ID]` tokens, separated by spaces, becomes one row of those panels; inside fenced
+code, or with other text on the line, it stays text. Panels placed this way are left out of the
+**Panels** grid, which shows the rest. A Markdown image whose address is `run-file:RUN/path`
+shows a file of a run, where `RUN` is the full run ID or the run's ID within the project:
 
 ```markdown
 ::panel[return] ::panel[success]
@@ -183,6 +184,12 @@ where `RUN` is the full run ID or the run's ID within the project:
 such as an episode count, shown as `k/scale` as the Lineage settings' scale is; and `format`
 `percent` shows a value in [0, 1] as a percentage. A metric without options takes the Lineage
 settings when it is their metric, and otherwise shows as a plain number with no delta colour.
+
+Rendered summaries, notes, decisions, claim bodies and captions link the references they
+contain. A run links by its full ID, its ID within the project, or a display name no other run
+shares; a short name such as `v849` links when exactly one run is named `v849` or starts with
+`v849_`. Claim and study IDs link inside code spans, and in plain text only when they contain a
+hyphen. Text inside links and code blocks is never linked.
 
 ```sh
 randl studies save --project team/navigation --id width \
@@ -204,9 +211,30 @@ Deleting a study keeps its versions; plans and claims that name it keep the ID.
 On the **Studies** page, studies sit under status tabs with search and an area filter. The sort
 button at the top of the list orders a tab by last modification or creation, newest or oldest
 first, and each row then shows that time; the page's own order puts backlog studies by priority
-and the rest by last modification. The open study shows its arms against the baseline, a chart of the baseline and arms, its waiting plans,
-notes and the claims distilled from it. **Queue plan** opens the plan editor for the study,
-**Attach run or diagnostic** attaches a run, and a concluded study offers **Distill claim**.
+and the rest by last modification.
+
+The open study reads from top to bottom. Its header names the study, with pills that change its
+status, area, priority and, once concluded, outcome, and a second row of actions: **Queue plan**
+opens the plan editor for the study, **Compare in Workspace** and **View in Lineage** open its
+runs there, and **Edit details** edits its fields. Choosing Concluded asks for the outcome and
+decision. A callout follows with the hypothesis and the current state, the `summary`, which its
+pencil edits in place, then the decision once concluded, what the study waits on and the claims
+distilled from it, with **Distill claim**.
+
+The arms table lists the baseline, the arms and the waiting plans. Each arm shows its `change`,
+the run it started from with the update, and its `result`. Its **N keys** badge lists the changed
+config keys as `key: from → to`, against the parent arm when there is one, with a switch to the
+baseline. Metric columns carry short headers, the full key in their tooltip, and each delta
+reads `value @ u<update>`, the update it was matched at. The gear sets each metric's format and
+goal (`metric_options`), and the verdict pill sets the run's [verdict](#verdicts), with the
+lineage verdict's reason as its tooltip. Checkboxes choose which arms the panels draw, **All**
+and **Hide rejected** set them at once, and the choice is kept in this browser. Hovering a row
+highlights the run in every panel.
+
+The **Panels** section shows the report panels, or a line chart of each study metric while the
+study has none. **Add panel** opens the panel editor with three more fields: the runs it shows,
+its width and its caption. Each panel's menu edits, duplicates, moves or deletes it. Evidence runs
+attached by hand follow, then the notes. **Attach run or diagnostic** attaches a run.
 The Lineage panel and a run's overview link to the studies the run belongs to.
 
 ## Knowledge
@@ -286,9 +314,11 @@ run's overview and its Lineage panel list the claims that cite it.
 The **Knowledge** page lists claims by area, current ones by default, with search and filters
 for area, type (established or ruled out) and validity. The sort button at the top of the list
 orders the claims by last modification or creation instead, newest or oldest first, as one list
-whose rows show their area and that time. The open claim shows beside the list
-with one chart of its cited runs on the Lineage metric, marking each cited update, and links
-to the claim that superseded it. **Supersede…** replaces the open claim.
+whose rows show their area and that time. The open claim shows beside the list with its body,
+its report panels and a link to the claim that superseded it. A claim without panels shows a
+chart of its cited runs on the Lineage metric, marking each cited update. **Add panel** adds a
+report panel; adding the first one keeps that default chart as a panel. **Supersede…** replaces
+the open claim.
 
 ## Areas
 
