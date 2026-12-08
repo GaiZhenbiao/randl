@@ -585,11 +585,13 @@ try {
   await timeline.getByRole('button', { name: 'Go to now' }).click();
   const zoomedIn = await checkHatches('zoomed in');
   assert.ok(zoomedIn.hatches.some((hatch) => hatch.row === 'hostA/GPU 2'));
-  await scroller.evaluate((el) => (el.scrollLeft -= 5000));
+  // Panned ahead, the open span is drawn from a view's width before the part in view.
+  await scroller.evaluate((el) => (el.scrollLeft += 3000));
   await expect
     .poll(async () => (await hatches()).hatches.find((h) => h.row === 'hostA/GPU 2')?.left)
-    .not.toBe(zoomedIn.hatches.find((h) => h.row === 'hostA/GPU 2')?.left);
-  await checkHatches('scrolled back');
+    .toBeGreaterThan(zoomedIn.now + 500);
+  const panned = await checkHatches('panned');
+  assert.ok(panned.hatches.length, 'hatches in view');
   for (let step = 0; step < 9; step++)
     await timeline.getByRole('button', { name: 'Zoom out on time' }).click();
   await checkHatches('zoomed out');
