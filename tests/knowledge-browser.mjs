@@ -297,11 +297,11 @@ try {
     'Supersede creates the replacement and marks the old claim superseded; making it current again clears the link',
   );
 
-  // One chart for every cited run, each cited update marked.
+  // One chart for every cited run, each cited update marked: the claim's default panel.
   await page.goto(url('?claim=both-runs'));
-  const panel = reader.locator('[data-panel-id="knowledge-both-runs"]');
+  const panel = reader.locator('.knowledge-panels [data-report-panel="eval-success"]');
   await expect(panel).toHaveCount(1);
-  await expect(reader.locator('.knowledge-chart [data-panel-id]')).toHaveCount(1);
+  await expect(reader.locator('.knowledge-panels [data-panel-id]')).toHaveCount(1);
   const option = await panel.locator('[_echarts_instance_]').evaluate(async (host) => {
     const url = performance
       .getEntriesByType('resource')
@@ -327,6 +327,104 @@ try {
   );
   assert.deepEqual([...option.marks].sort(), [200, 300]);
   checks.push('The reader draws one chart of all cited runs with a mark at each cited update');
+
+  // A panel embedded in the body sits between its paragraphs and is not repeated below; names
+  // of runs and claims in the body link to them.
+  const probe = await seed('v123_probe', [0.3, 0.4, 0.5, 0.55]);
+  await call('claim_save', {
+    project,
+    id: 'embedded-chart',
+    area: 'Model',
+    title: 'An embedded chart',
+    body: [
+      'Before the chart, v123 leads.',
+      '',
+      '::panel[eval-success]',
+      '',
+      'After the chart, `both-runs` agrees.',
+    ].join('\n'),
+    status: 'established',
+    citations: [{ run: probe, update: 200 }, { run: arm }],
+  });
+  await page.goto(url('?claim=embedded-chart'));
+  const body = reader.locator('.knowledge-body');
+  await expect(body.locator('[data-report-panel="eval-success"] [data-panel-id]')).toHaveCount(1);
+  await expect(reader.locator('.knowledge-panels [data-report-panel]')).toHaveCount(0);
+  assert.deepEqual(
+    await body.evaluate((node) =>
+      [...node.children].map((child) =>
+        child.matches('.report-panels') ? 'panels' : child.textContent.trim().split(',')[0],
+      ),
+    ),
+    ['Before the chart', 'panels', 'After the chart'],
+  );
+  const runLink = body.locator('a[data-ref-kind="run"]');
+  await expect(runLink).toHaveText('v123');
+  await expect(runLink).toHaveAttribute('href', '/test/knowledge/runs/v123_probe');
+  await runLink.click();
+  await expect(page).toHaveURL(/\/test\/knowledge\/runs\/v123_probe/);
+  await page.goBack();
+  await expect(title).toHaveText('An embedded chart');
+  await body.locator('a[data-ref-kind="claim"]').click();
+  await expect(title).toHaveText('The arm beats the base at matched updates');
+  checks.push(
+    'An embedded panel mounts between its paragraphs, not again below; v123 and a claim ID in the body open the run and the claim',
+  );
+
+  // Panels of the claim's own (claim_panel_save): they replace the default chart; the panel
+  // menu duplicates and removes them, and the reader's Add panel opens the report editor.
+  const tools = (await (await fetch(origin + '/api/tools')).json()).tools.map((item) => item.name);
+  if (tools.includes('claim_panel_save')) {
+    await call('claim_panel_save', {
+      project,
+      id: 'embedded-chart',
+      panel: {
+        id: 'probe-only',
+        plugin: 'line',
+        metric,
+        runs: [probe],
+        width: 'full',
+        caption: 'Only v123, alone.',
+      },
+    });
+    await page.reload();
+    const grid = reader.locator('.knowledge-panels');
+    const own = grid.locator('[data-report-panel="probe-only"]');
+    await expect(own).toHaveCount(1);
+    // The embed names the default panel, which a claim with panels of its own no longer has.
+    await expect(body.locator('.report-panel-missing')).toContainText('eval-success');
+    await expect(own).toHaveClass(/full/);
+    await expect(own.locator('figcaption a[data-ref-kind="run"]')).toHaveText('v123');
+    await own.hover();
+    await own.getByRole('button', { name: 'Panel actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
+    await expect(grid.locator('[data-report-panel]')).toHaveCount(2);
+    const saved = (await call('claim_get', { project, id: 'embedded-chart' })).claim.panels;
+    assert.deepEqual(
+      saved.map((item) => [item.id, item.runs]),
+      [
+        ['probe-only', [probe]],
+        ['probe-only-2', [probe]],
+      ],
+    );
+    const copy = grid.locator('[data-report-panel="probe-only-2"]');
+    await copy.hover();
+    await copy.getByRole('button', { name: 'Panel actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete panel', exact: true }).click();
+    await expect(grid.locator('[data-report-panel]')).toHaveCount(1);
+    await grid.getByRole('button', { name: 'Add panel', exact: true }).click();
+    const panelEditor = page.locator('.panel-editor-modal.is-visible');
+    await expect(panelEditor.getByText('Runs', { exact: true })).toBeVisible();
+    await expect(panelEditor.getByLabel('v123_probe')).not.toBeChecked();
+    await expect(panelEditor.getByLabel('Full width')).toBeVisible();
+    await expect(panelEditor.getByLabel('Caption')).toBeVisible();
+    await panelEditor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(panelEditor).toHaveCount(0);
+    checks.push(
+      "A claim's own panels replace the default chart, keep their width, runs and linked caption, and duplicate and delete from the panel menu",
+    );
+  } else checks.push('SKIPPED claim panel writes: claim_panel_save is not in this build');
+  await call('claim_delete', { project, id: 'embedded-chart' });
 
   // A new claim prefilled from the URL (a study's Record claim action); the params then go.
   await page.goto(url('?new=1&study=wide-heads-study&area=Reward&cite=v1_base,v2_arm'));
