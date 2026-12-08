@@ -1,6 +1,7 @@
 // The Lineage page's graph model: which runs to show, the path to a run, and node positions.
 // The server derives nodes and edges (`project_lineage`); this module only arranges them.
 import type { Message, MessageKey } from './i18n';
+import type { ReportPanel } from './report-panels';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Verdict = 'adopted' | 'rejected' | 'running';
@@ -740,6 +741,12 @@ export type Study = {
   baseline: string | null;
   /** Up to four pinned metric keys; empty means the project's primary metric. */
   metrics: string[];
+  /** The current takeaway (Markdown), shown at the top of the dossier. */
+  summary: string;
+  /** How each metric is shown; a metric without one uses the Lineage settings if it is theirs. */
+  metric_options: Record<string, MetricOption>;
+  /** The report's charts; none shows one line chart per pinned metric. */
+  panels: ReportPanel[];
   waits_on: StudyLink[];
   /** Runs and diagnostics attached by hand (full run IDs). */
   runs: { run: string; note?: string }[];
@@ -761,6 +768,16 @@ export type StudySummary = Study & {
   baseline_name: string | null;
   metrics_effective: string[];
 };
+/** How a study shows one metric: `scale` counts as in the Lineage settings, `percent` as %. */
+export type MetricOption = {
+  goal?: 'max' | 'min';
+  scale?: number | null;
+  format?: 'number' | 'percent';
+};
+/** Config differences of an arm; `items` is capped, `count` is the true total. */
+export type ConfigChanges = { count: number; items: { key: string; from: Json; to: Json }[] };
+/** An arm minus the baseline, matched by progress at `at` (null: recent means). */
+export type StudyDelta = { value: number; at: number | null; baseline: number };
 /** One run of a study, as study_get returns it. */
 export type StudyArm = {
   id: string;
@@ -774,8 +791,16 @@ export type StudyArm = {
   progress: number | null;
   budget: number | null;
   values: Record<string, number | null>;
-  deltas: Record<string, number | null>;
-  changes: { count: number; keys: string[] };
+  deltas: Record<string, StudyDelta | null>;
+  /** Against the baseline. */
+  changes: ConfigChanges;
+  /** Against the parent, when the parent is another arm of the study. */
+  parent_changes: ConfigChanges | null;
+  /** The plan's or the lineage block's one-line change. */
+  change: string | null;
+  result: string | null;
+  verdict_reason: string | null;
+  parent: { id: string | null; display_name: string; update: number | null } | null;
   note?: string;
 };
 export type StudyDetail = {

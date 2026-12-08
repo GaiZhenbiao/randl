@@ -1,9 +1,10 @@
 <script lang="ts">
   // A project's studies (docs/guides/ledger.md): multi-arm investigations, each comparing its
-  // arms with one baseline run. The list sits beside the open study's dossier: its live arms
-  // and queued plans with config changes, pinned metrics and verdicts, one chart of all arms,
-  // its notes, and the claims distilled from it. `?study=<id>` opens a study, `?status=` picks
-  // the status tab, and `?new=1&runs=` opens the new-study form with those runs attached.
+  // arms with one baseline run. The list sits beside the open study's dossier, read top down:
+  // the hypothesis and current state with the claims distilled from it, the live arms and
+  // queued plans with their changes, pinned metrics and verdicts, the report's panels over the
+  // shown arms, and its notes, which embed panels and link runs, claims and studies. `?study=<id>` opens a study, `?status=` picks the status tab, and
+  // `?new=1&runs=` opens the new-study form with those runs attached.
   import { onMount, tick, untrack } from 'svelte';
   import {
     Accordion,
@@ -26,7 +27,10 @@
   import Add from 'carbon-icons-svelte/lib/Add.svelte';
   import ArrowLeft from 'carbon-icons-svelte/lib/ArrowLeft.svelte';
   import ChartLine from 'carbon-icons-svelte/lib/ChartLine.svelte';
+  import Checkmark from 'carbon-icons-svelte/lib/Checkmark.svelte';
   import CheckmarkFilled from 'carbon-icons-svelte/lib/CheckmarkFilled.svelte';
+  import ChevronDown from 'carbon-icons-svelte/lib/ChevronDown.svelte';
+  import Close from 'carbon-icons-svelte/lib/Close.svelte';
   import DecisionTree from 'carbon-icons-svelte/lib/DecisionTree.svelte';
   import Edit from 'carbon-icons-svelte/lib/Edit.svelte';
   import Filter from 'carbon-icons-svelte/lib/Filter.svelte';
@@ -43,17 +47,27 @@
   import { readSort, syncSortParam, timeComparator } from './list-sort';
   import RunName from './RunName.svelte';
   import RunStateTag from './RunStateTag.svelte';
-  import PanelCard from './Panel.svelte';
+  import ReportPanelEditor from './ReportPanelEditor.svelte';
+  import ReportPanels from './ReportPanels.svelte';
+  import { buildRefIndex, embeddedIds, linkify, markdownEnv, splitEmbeds } from './report-markdown';
+  import { defaultStudyPanels, storable, type ReportPanel } from './report-panels';
+  import { pageURL } from './routes';
   import { loadWidth } from './sidebar-width';
   import { runColors } from './run-name';
+  import { runFocus, setHoveredRuns } from './hover';
   import { api, ApiError, apiMessage, tool } from './api';
   import { t, number, date, dateMinute, type Message, type MessageKey } from './i18n';
   import { filterChoice, interceptLink, resultCount, runChoices, runURL, slug } from './ui';
   import {
     formatMetric,
+    shortKey,
     verdictLabels,
     type Claim,
+    type ConfigChanges,
+    type Json,
+    type MetricOption,
     type Plan,
+    type StudyDelta,
     type StudyArm,
     type StudyDetail,
     type StudyLink,
@@ -125,8 +139,20 @@
   const priorities: StudyPriority[] = ['high', 'medium', 'low'];
   const outcomes: StudyOutcome[] = ['adopted', 'ruled_out', 'inconclusive'];
   const linkKinds: StudyLink['kind'][] = ['run', 'plan', 'study', 'claim'];
-  const outcomeTag = (outcome: StudyOutcome | null) =>
+  // Pill tones are Carbon tag colors.
+  const outcomeTone = (outcome: StudyOutcome | null) =>
     outcome === 'adopted' ? 'green' : outcome === 'ruled_out' ? 'red' : 'gray';
+  const statusTones: Record<StudyStatus, string> = {
+    active: 'blue',
+    backlog: 'gray',
+    parked: 'warm-gray',
+    concluded: 'cool-gray',
+  };
+  const verdictTones: Record<string, string> = {
+    adopted: 'green',
+    rejected: 'red',
+    running: 'blue',
+  };
 
   // The list: every study of the project, filtered here by status tab, area and search.
   const params = new URL(location.href).searchParams;
@@ -152,6 +178,34 @@
   let layout = $state<HTMLElement>(),
     listWidth = $state(loadWidth('studies-list'));
 
+  // Names of runs, claims and studies in the summary, decision and notes link to them
+  // (report-markdown.ts); followReference opens them in place.
+  linkify(markdown, () => refs, {
+    href: (kind, id) =>
+      pageURL(project, kind === 'claim' ? 'knowledge' : 'studies') +
+      (kind === 'claim' ? '?claim=' : '?study=') +
+      encodeURIComponent(id),
+  });
+  let claimIds = $state<string[]>([]);
+  const refs = $derived(
+    buildRefIndex(
+      runs,
+      claimIds,
+      (studies ?? []).map((study) => study.id),
+      (run) => runURL(run),
+    ),
+  );
+
+  /** The project's claim IDs, which the study's text links to. */
+  async function loadClaimIds() {
+    try {
+      claimIds = ((await tool('knowledge_list', { project })).claims ?? []).map(
+        (claim: Claim) => claim.id,
+      );
+    } catch {
+      // The IDs loaded before stay.
+    }
+  }
   // Only the latest request's answer is shown, so an older reload never replaces a newer one.
   let listRequest = 0;
   async function loadList() {
@@ -170,6 +224,7 @@
       (result) => (areas = result.areas ?? []),
       () => (areas = []),
     );
+    void loadClaimIds();
     tool('project_lineage_settings_get', { id: project }).then(
       (result) => (settings = result),
       () => (settings = null),
@@ -205,7 +260,8 @@
     pending: ReturnType<typeof setTimeout> | undefined;
   async function refresh() {
     lastRefresh = Date.now();
-    await Promise.all([loadList(), open ? loadDetail(open) : null]);
+    // loadDetail reloads the list once the first load has given one.
+    await Promise.all([open ? loadDetail(open) : null, !open || !studies ? loadList() : null]);
   }
   // A run changed (new history, a new state): refresh, at most every fifteen seconds.
   const refreshInterval = 15_000;
@@ -313,17 +369,26 @@
     attempt = $state(0),
     loadedFor = '';
   let detailRequest = 0;
+  /**
+   * Loads a study; the study list and the claim IDs reload with it, so a claim or study made
+   * since links in its text.
+   */
   async function loadDetail(id: string) {
     loadedFor = id;
     const request = ++detailRequest;
+    void loadClaimIds();
+    // The page's first list load is its own, which opens a linked study's status tab.
+    const listed = studies ? loadList() : null;
     try {
       const result: StudyDetail = await tool('study_get', { project, id });
-      if (request !== detailRequest) return;
-      detail = result;
-      detailError = '';
+      if (request === detailRequest) {
+        detail = result;
+        detailError = '';
+      }
     } catch (reason) {
       if (request === detailRequest) detailError = apiMessage(reason);
     }
+    await listed;
   }
   $effect(() => {
     const id = open;
@@ -334,7 +399,10 @@
       conflict = false;
       concluding = null;
       notesDraft = null;
-      chartMetric = '';
+      summaryDraft = null;
+      changesOf = null;
+      panelEditorOpen = false;
+      hidden = loadHidden(id);
       if (id) void loadDetail(id);
       else loadedFor = '';
     });
@@ -367,8 +435,9 @@
   async function reload() {
     conflict = false;
     await refresh();
-    // A notes draft is kept and now saves over the version just loaded.
+    // A draft is kept and now saves over the version just loaded.
     if (notesDraft && detail) notesDraft.version = detail.study.version;
+    if (summaryDraft && detail) summaryDraft.version = detail.study.version;
   }
 
   // Status: concluding asks for the outcome and the decision first.
@@ -411,21 +480,73 @@
     const run = runById.get(id);
     return run ? runURL(run) : undefined;
   };
-  const value = (metric: string, number_: number | null | undefined) =>
-    number_ === null || number_ === undefined
-      ? '–'
-      : metric === settings?.metric
-        ? formatMetric(number_, settings.scale, $number)
-        : $number(number_, { maximumSignificantDigits: 4 });
+  /** How a metric shows: the study's option, else the Lineage settings for their metric. */
+  const optionOf = (metric: string): MetricOption | null =>
+    detail?.study.metric_options[metric] ??
+    (settings && metric === settings.metric
+      ? { goal: settings.goal, scale: settings.scale, format: 'number' }
+      : null);
+  const value = (metric: string, number_: number | null | undefined) => {
+    if (number_ === null || number_ === undefined) return '–';
+    const option = optionOf(metric);
+    return option?.format === 'percent'
+      ? $number(number_, { style: 'percent', maximumFractionDigits: 1 })
+      : formatMetric(number_, option?.scale ?? null, $number);
+  };
   const signed = (metric: string, delta: number) =>
     (delta > 0 ? '+' : delta < 0 ? '−' : '±') + value(metric, Math.abs(delta));
-  /** Better or worse than the baseline, for the lineage metric whose goal is known. */
-  const deltaClass = (metric: string, delta: number | null | undefined) =>
-    delta && settings?.metric === metric
-      ? delta > 0 === (settings.goal !== 'min')
-        ? 'better'
-        : 'worse'
-      : '';
+  /** Better or worse than the baseline, for a metric whose goal is known. */
+  const deltaClass = (metric: string, delta: number) => {
+    const goal = optionOf(metric)?.goal;
+    return delta && goal ? (delta > 0 === (goal !== 'min') ? 'better' : 'worse') : '';
+  };
+  const compact = (update: number) =>
+    $number(update, { notation: 'compact', maximumFractionDigits: 1 });
+  const deltaTitle = (metric: string, delta: StudyDelta) =>
+    delta.at === null
+      ? $t('studies.arms.deltaRecent', { baseline: value(metric, delta.baseline) })
+      : $t('studies.arms.deltaMatched', {
+          baseline: value(metric, delta.baseline),
+          update: $number(delta.at),
+        });
+  // Pinned metric keys are long paths that share most of their parts: the column headers keep
+  // the parts that tell them apart and the last meaningful one, such as
+  // `audit/arrival_d025_30m/navigation/exact_success/rate` → `arrival_d025_30m · exact_success`.
+  const genericLeaves = new Set(['rate', 'mean', 'avg', 'average', 'value']);
+  function metricLabels(names: string[]) {
+    const parts = names.map((name) => {
+      const segments = name.split('/').filter(Boolean);
+      while (segments.length > 2 && genericLeaves.has(segments.at(-1)!.toLowerCase()))
+        segments.pop();
+      return segments;
+    });
+    const shortest = Math.min(...parts.map((segments) => segments.length));
+    let head = 0,
+      tail = 0;
+    if (names.length > 1) {
+      while (head < shortest - 1 && parts.every((segments) => segments[head] === parts[0][head]))
+        head++;
+      while (
+        tail < shortest - 1 - head &&
+        parts.every((segments) => segments.at(-1 - tail) === parts[0].at(-1 - tail))
+      )
+        tail++;
+    } else if (shortest > 1) {
+      head = shortest > 2 ? 1 : 0;
+      tail = shortest - head - 1;
+    }
+    const labels = parts.map((segments) =>
+      [segments.slice(head, segments.length - tail).join('/'), tail ? segments.at(-1) : '']
+        .filter(Boolean)
+        .join(' · '),
+    );
+    const usable = labels.every(Boolean) && new Set(labels).size === labels.length;
+    return new Map(names.map((name, index) => [name, usable ? labels[index] : name]));
+  }
+  const metricLabel = $derived(metricLabels(metrics));
+  /** A config value in one line: strings as they are, anything else as JSON. */
+  const configValue = (item: Json | undefined) =>
+    item === undefined ? '–' : typeof item === 'string' ? item : JSON.stringify(item);
 
   // Verdicts are the run's `verdict:*` tags, as elsewhere (lineage nodes read them).
   type VerdictChoice = '' | 'running' | 'adopted' | 'rejected';
@@ -446,6 +567,82 @@
     // gives) puts the menu back to the stored value.
     if ((detail?.arms.find((other) => other.id === arm.id)?.verdict ?? '') !== next) attempt++;
   }
+  const verdictChoices: { value: VerdictChoice; label: MessageKey }[] = [
+    { value: '', label: 'studies.verdict.none' },
+    { value: 'running', label: verdictLabels.running },
+    { value: 'adopted', label: verdictLabels.adopted },
+    { value: 'rejected', label: verdictLabels.rejected },
+  ];
+  const verdictLabel = (verdict: string | null) =>
+    $t(
+      verdict && Object.hasOwn(verdictLabels, verdict)
+        ? verdictLabels[verdict as keyof typeof verdictLabels]
+        : 'studies.verdict.none',
+    );
+
+  // Arm visibility: arms unticked here stay in the table but leave the chart. Kept per study in
+  // this browser only.
+  let hidden = $state<Set<string>>(new Set());
+  const hiddenKey = (id: string) => `randl:study-hidden:${project}:${id}`;
+  function loadHidden(id: string): Set<string> {
+    if (!id) return new Set();
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(hiddenKey(id)) ?? '[]');
+      return new Set(
+        Array.isArray(stored) ? stored.filter((item) => typeof item === 'string') : [],
+      );
+    } catch {
+      return new Set();
+    }
+  }
+  function setHidden(next: Set<string>) {
+    hidden = next;
+    try {
+      if (next.size) localStorage.setItem(hiddenKey(open), JSON.stringify([...next]));
+      else localStorage.removeItem(hiddenKey(open));
+    } catch {
+      // Storage may be unavailable; the choice then lasts until the study closes.
+    }
+  }
+  function showArm(id: string, on: boolean) {
+    const next = new Set(hidden);
+    if (on) next.delete(id);
+    else next.add(id);
+    setHidden(next);
+  }
+  const rejected = $derived(
+    compared.filter((arm) => arm.verdict === 'rejected').map((arm) => arm.id),
+  );
+  const hidingRejected = $derived(
+    rejected.length > 0 &&
+      hidden.size === rejected.length &&
+      rejected.every((id) => hidden.has(id)),
+  );
+
+  // Hovering a row focuses its run in the charts; a run focused elsewhere highlights its row.
+  onMount(() => () => setHoveredRuns('study-arms', []));
+  const focused = $derived(
+    $runFocus && $runFocus.source !== 'study-arms' ? new Set($runFocus.ids) : null,
+  );
+
+  // An arm's config changes, against its parent arm when it has one, else the baseline.
+  let changesOf = $state<{ anchor: HTMLElement; id: string; vs: 'parent' | 'baseline' } | null>(
+    null,
+  );
+  const changesArm = $derived(
+    changesOf ? (detail?.arms.find((arm) => arm.id === changesOf!.id) ?? null) : null,
+  );
+  const changeSet = (arm: StudyArm, vs: 'parent' | 'baseline'): ConfigChanges =>
+    (vs === 'parent' && arm.parent_changes) || arm.changes;
+  function openChanges(event: MouseEvent, arm: StudyArm) {
+    const anchor = event.currentTarget as HTMLElement;
+    changesOf =
+      changesOf?.id === arm.id
+        ? null
+        : { anchor, id: arm.id, vs: arm.parent_changes ? 'parent' : 'baseline' };
+  }
+  /** Splits a message around its `{name}` value, so a link can stand in its place. */
+  const around = (message: string) => message.split('\u0000');
 
   // Attaching runs and diagnostics by hand; detaching them from a row's menu.
   let attach = $state<{ run: string; note: string; error: Message } | null>(null);
@@ -481,13 +678,109 @@
     }
   }
 
-  // The chart: one metric at a time over the baseline and the arms; up to four pinned.
-  let chartMetric = $state('');
-  const shownMetric = $derived(metrics.includes(chartMetric) ? chartMetric : (metrics[0] ?? ''));
+  // The report's panels (docs/guides/ledger.md): the study's own, else one line chart per pinned
+  // metric. A panel without runs of its own draws the baseline and the shown arms; the notes
+  // embed some with `::panel[ID]` lines and the rest sit above them.
   const lineChart = $derived(plugins.find((plugin) => plugin.id === 'line' && plugin.enabled));
   const chartRuns = $derived(
-    compared.map((arm) => runById.get(arm.id)).filter((run): run is Run => !!run),
+    compared
+      .filter((arm) => !hidden.has(arm.id))
+      .map((arm) => runById.get(arm.id))
+      .filter((run): run is Run => !!run),
   );
+  const candidateRuns = $derived(
+    (detail?.arms ?? []).map((arm) => runById.get(arm.id)).filter((run): run is Run => !!run),
+  );
+  const usingDefaults = $derived(!detail?.study.panels.length);
+  const defaultPanels = $derived(lineChart ? defaultStudyPanels(metrics, settings) : []);
+  const reportPanels = $derived(usingDefaults ? defaultPanels : detail!.study.panels);
+  const notesChunks = $derived(detail ? splitEmbeds(detail.study.notes) : []);
+  // Rendered chunk by chunk, so reference-style links resolve across embed lines.
+  const notesEnv = $derived(markdownEnv(markdown, notesChunks));
+  const gridIds = $derived.by(() => {
+    const embedded = detail ? embeddedIds(detail.study.notes) : new Set<string>();
+    return reportPanels.filter((panel) => !embedded.has(panel.id)).map((panel) => panel.id);
+  });
+  let panelEditorOpen = $state(false),
+    editingPanel = $state<ReportPanel | null>(null);
+  function editPanel(panel: ReportPanel | null) {
+    editingPanel = panel;
+    panelEditorOpen = true;
+  }
+  /**
+   * One panel write of this page, made while the study was at `version`; the version after it.
+   * Panel writes have no version check, so an open draft begun on `version` moves on with a
+   * write that made exactly the next version: only a change made elsewhere makes it conflict.
+   */
+  async function panelWrite(
+    name: 'study_panel_save' | 'study_panel_remove',
+    args: { id: string; panel: ReportPanel | string; position?: number },
+    version: number,
+  ): Promise<number> {
+    const result = await tool(name, { project, ...args }),
+      next = result.study?.version;
+    if (typeof next !== 'number') return version;
+    if (result.status === 'updated' && next === version + 1) {
+      if (notesDraft?.study === args.id && notesDraft.version === version) notesDraft.version = next;
+      if (summaryDraft?.study === args.id && summaryDraft.version === version) summaryDraft.version = next;
+      if (draft?.version === version && draft.id === args.id) draft.version = next;
+    }
+    return next;
+  }
+  /**
+   * Saves one panel; a study showing the default charts stores them first, so they stay, a
+   * changed one in its own place.
+   */
+  async function savePanel(panel: ReportPanel, position?: number) {
+    if (!detail) return;
+    const id = detail.study.id,
+      place = usingDefaults ? defaultPanels.findIndex((item) => item.id === panel.id) : -1;
+    let version = detail.study.version;
+    if (usingDefaults)
+      for (const fallback of defaultPanels)
+        if (fallback.id !== panel.id)
+          version = await panelWrite(
+            'study_panel_save',
+            { id, panel: storable(fallback) },
+            version,
+          );
+    position ??= place >= 0 ? place : undefined;
+    await panelWrite(
+      'study_panel_save',
+      { id, panel: storable(panel), ...(position === undefined ? {} : { position }) },
+      version,
+    );
+    await loadDetail(id);
+  }
+  /** Removes one panel; removing a default chart stores the others. */
+  async function removePanel(panelId: string) {
+    if (!detail) return;
+    const id = detail.study.id;
+    let version = detail.study.version;
+    if (usingDefaults)
+      for (const fallback of defaultPanels)
+        if (fallback.id !== panelId)
+          version = await panelWrite(
+            'study_panel_save',
+            { id, panel: storable(fallback) },
+            version,
+          );
+    if (!usingDefaults) await panelWrite('study_panel_remove', { id, panel: panelId }, version);
+    await loadDetail(id);
+  }
+  /** Opens references in the study's text in place: runs, claims and studies. */
+  function followReference(event: MouseEvent) {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-ref-kind]');
+    if (!link) return;
+    const id = link.dataset.refId ?? '',
+      run = runById.get(id);
+    if (link.dataset.refKind === 'run' && !run) return;
+    interceptLink(event, () => {
+      if (run) onRun(run);
+      else if (link.dataset.refKind === 'claim') onPage('knowledge', { claim: id });
+      else if (link.dataset.refKind === 'study') select(id);
+    });
+  }
   let metricsAnchor = $state<HTMLElement | null>(null),
     metricNames = $state<string[]>([]);
   async function openMetrics(event: MouseEvent) {
@@ -502,20 +795,46 @@
   }
   /** Pins or unpins a metric; an unpinned study shows the project metric, kept on first pin. */
   function pinMetric(metric: string, on: boolean) {
-    const current = detail?.study.metrics.length ? detail.study.metrics : metrics;
+    if (!detail) return;
+    const current = detail.study.metrics.length ? detail.study.metrics : metrics;
     const next = on
       ? [...current.filter((item) => item !== metric), metric].slice(0, 4)
       : current.filter((item) => item !== metric);
-    void saveFields({ metrics: next });
+    // An unpinned metric's display option goes with it.
+    const options = { ...detail.study.metric_options };
+    delete options[metric];
+    void saveFields({
+      metrics: next,
+      ...(on || !(metric in detail.study.metric_options) ? {} : { metric_options: options }),
+    });
+  }
+  type FormatChoice = 'number' | 'percent' | 'scale';
+  const formatOf = (option: MetricOption | null): FormatChoice =>
+    option?.format === 'percent' ? 'percent' : option?.scale ? 'scale' : 'number';
+  /** Changes how a metric shows; the whole option map is saved. */
+  function setMetricOption(metric: string, patch: MetricOption) {
+    if (!detail) return;
+    const next: MetricOption = { ...optionOf(metric), ...patch };
+    if (!next.goal) delete next.goal;
+    if (!next.scale) delete next.scale;
+    void saveFields({ metric_options: { ...detail.study.metric_options, [metric]: next } });
+  }
+  function setFormat(metric: string, choice: FormatChoice) {
+    setMetricOption(
+      metric,
+      choice === 'scale'
+        ? { format: 'number', scale: optionOf(metric)?.scale || settings?.scale || 100 }
+        : { format: choice, scale: null },
+    );
   }
 
   // Notes: edited in place against the version shown when editing began.
-  let notesDraft = $state<{ text: string; version: number } | null>(null),
+  let notesDraft = $state<{ study: string; text: string; version: number } | null>(null),
     notesError = $state<Message>('');
   function editNotes() {
     if (!detail) return;
     notesError = '';
-    notesDraft = { text: detail.study.notes, version: detail.study.version };
+    notesDraft = { study: detail.study.id, text: detail.study.notes, version: detail.study.version };
     void tick().then(() =>
       document.querySelector<HTMLTextAreaElement>('.studies-notes textarea')?.focus(),
     );
@@ -536,6 +855,38 @@
     } catch (reason) {
       if (isConflict(reason)) conflict = true;
       else notesError = apiMessage(reason);
+    } finally {
+      saving = false;
+    }
+  }
+
+  // The current state: the summary at the top, edited in place like the notes.
+  let summaryDraft = $state<{ study: string; text: string; version: number } | null>(null),
+    summaryError = $state<Message>('');
+  function editSummary() {
+    if (!detail) return;
+    summaryError = '';
+    summaryDraft = { study: detail.study.id, text: detail.study.summary, version: detail.study.version };
+    void tick().then(() =>
+      document.querySelector<HTMLTextAreaElement>('.studies-summary-edit textarea')?.focus(),
+    );
+  }
+  async function saveSummary() {
+    if (!detail || !summaryDraft) return;
+    saving = true;
+    summaryError = '';
+    try {
+      await tool('study_save', {
+        project,
+        id: detail.study.id,
+        summary: summaryDraft.text,
+        version: summaryDraft.version,
+      });
+      summaryDraft = null;
+      await refresh();
+    } catch (reason) {
+      if (isConflict(reason)) conflict = true;
+      else summaryError = apiMessage(reason);
     } finally {
       saving = false;
     }
@@ -573,6 +924,7 @@
     status: StudyStatus;
     priority: StudyPriority;
     hypothesis: string;
+    summary: string;
     baseline: string;
     metrics: string;
     waits_on: StudyLink[];
@@ -591,6 +943,7 @@
       status: tab === 'concluded' ? 'backlog' : tab,
       priority: 'medium',
       hypothesis: '',
+      summary: '',
       baseline: attached[0] ?? '',
       metrics: '',
       waits_on: [],
@@ -610,6 +963,7 @@
       status: study.status,
       priority: study.priority,
       hypothesis: study.hypothesis,
+      summary: study.summary,
       baseline: study.baseline ?? '',
       metrics: study.metrics.join(', '),
       waits_on: study.waits_on.map((item) => ({ ...item })),
@@ -667,6 +1021,7 @@
         area: draft.area,
         priority: draft.priority,
         hypothesis: draft.hypothesis,
+        summary: draft.summary,
         baseline: draft.baseline || null,
         metrics: draftMetrics(draft.metrics),
         waits_on: draft.waits_on.filter((item) => item.id),
@@ -801,6 +1156,71 @@
     >{/if}
 {/snippet}
 
+<!-- A compact pill that opens a menu of choices: the study's status, area and so on, an arm's verdict. -->
+{#snippet pill(
+  field: string,
+  text: string,
+  tone: string,
+  choices: { value: string; text: string }[],
+  current: string,
+  pick: (value: string) => void,
+  title: string | null = null,
+  // Pills near the right edge open their menu leftwards.
+  flipped: boolean = !narrow,
+)}
+  <OverflowMenu
+    size="sm"
+    portalMenu
+    {flipped}
+    disabled={saving}
+    class="studies-pill-menu"
+    aria-label={$t('studies.pill', { field, value: text })}
+    title={title || $t('studies.pill', { field, value: text })}
+    ><span slot="menu" class="studies-pill tone-{tone}"
+      ><span class="studies-pill-text">{text}</span><ChevronDown size={12} /></span
+    >{#each choices as choice (choice.value)}<OverflowMenuItem
+        text={choice.text}
+        iconRight={choice.value === current ? Checkmark : undefined}
+        on:click={() => {
+          if (choice.value !== current) pick(choice.value);
+        }}
+      />{/each}</OverflowMenu
+  >
+{/snippet}
+
+<!-- The report's panels as a grid, or one row embedded in the notes. -->
+{#snippet panelSet(layout: 'grid' | 'row', ids: string[])}<ReportPanels
+    panels={reportPanels}
+    {ids}
+    {layout}
+    defaultRuns={chartRuns}
+    allRuns={runById}
+    {plugins}
+    {dark}
+    colors={$runColors}
+    {settings}
+    editable
+    onsave={savePanel}
+    onremove={removePanel}
+    removable={!usingDefaults || defaultPanels.length > 1}
+    onedit={editPanel}
+    refs={() => refs}
+  />{/snippet}
+
+<!-- A labelled button that shows as an icon at phone width. -->
+{#snippet action(icon: typeof Edit, label: string, disabled: boolean, run: () => void)}
+  {#if narrow}<Button
+      kind="ghost"
+      size="small"
+      {icon}
+      iconDescription={label}
+      tooltipPosition="bottom"
+      {disabled}
+      on:click={run}
+    />{:else}<Button kind="ghost" size="small" {icon} {disabled} on:click={run}>{label}</Button
+    >{/if}
+{/snippet}
+
 <div class="studies-page" class:reading={!!open}>
   {#if error}<InlineNotification
       lowContrast
@@ -908,10 +1328,58 @@
                   tooltipPosition="right"
                   on:click={() => (open = '')}
                 />
-                <h2 id="studies-title">{study.title}</h2>
+                <h2 id="studies-title" title={study.title}>{study.title}</h2>
+                <div class="studies-pills">
+                  {@render pill(
+                    $t('studies.field.status'),
+                    $t(statusLabels[study.status]),
+                    statusTones[study.status],
+                    statuses.map((status) => ({ value: status, text: $t(statusLabels[status]) })),
+                    study.status,
+                    (next) => changeStatus(next as StudyStatus),
+                  )}
+                  {#if study.status === 'concluded' && study.outcome}{@render pill(
+                      $t('studies.conclude.outcome'),
+                      $t(outcomeLabels[study.outcome]),
+                      outcomeTone(study.outcome),
+                      outcomes.map((outcome) => ({
+                        value: outcome,
+                        text: $t(outcomeLabels[outcome]),
+                      })),
+                      study.outcome,
+                      (next) => void saveFields({ outcome: next }),
+                    )}{/if}
+                  {@render pill(
+                    $t('studies.field.area'),
+                    study.area || $t('studies.area.none'),
+                    'outline',
+                    [
+                      { value: '', text: $t('studies.area.none') },
+                      ...[
+                        ...areas,
+                        ...(study.area && !areas.includes(study.area) ? [study.area] : []),
+                      ].map((name) => ({ value: name, text: name })),
+                    ],
+                    study.area,
+                    (next) => void saveFields({ area: next }),
+                  )}
+                  {#if study.status !== 'concluded'}{@render pill(
+                      $t('studies.field.priority'),
+                      $t(priorityLabels[study.priority]),
+                      study.priority === 'high' ? 'magenta' : 'outline',
+                      priorities.map((priority) => ({
+                        value: priority,
+                        text: $t(priorityLabels[priority]),
+                      })),
+                      study.priority,
+                      (next) => void saveFields({ priority: next }),
+                    )}{/if}
+                </div>
                 <OverflowMenu
                   flipped
+                  portalMenu
                   size="sm"
+                  class="studies-menu"
                   iconDescription={$t('studies.menu')}
                   aria-label={$t('studies.menu')}
                   ><OverflowMenuItem
@@ -925,57 +1393,6 @@
                   /></OverflowMenu
                 >
               </div>
-              {#key attempt}<div class="studies-fields">
-                  <Select
-                    size="sm"
-                    inline
-                    labelText={$t('studies.field.status')}
-                    disabled={saving}
-                    selected={concluding ? 'concluded' : study.status}
-                    on:change={(event) =>
-                      changeStatus((event.target as HTMLSelectElement).value as StudyStatus)}
-                    >{#each statuses as status (status)}<SelectItem
-                        value={status}
-                        text={$t(statusLabels[status])}
-                      />{/each}</Select
-                  >
-                  <Select
-                    size="sm"
-                    inline
-                    labelText={$t('studies.field.area')}
-                    disabled={saving}
-                    selected={'=' + study.area}
-                    on:change={(event) =>
-                      void saveFields({ area: (event.target as HTMLSelectElement).value.slice(1) })}
-                    ><SelectItem
-                      value="="
-                      text={$t('studies.area.none')}
-                    />{#each areas as name (name)}<SelectItem
-                        value={'=' + name}
-                        text={name}
-                      />{/each}{#if study.area && !areas.includes(study.area)}<SelectItem
-                        value={'=' + study.area}
-                        text={study.area}
-                      />{/if}</Select
-                  >
-                  <Select
-                    size="sm"
-                    inline
-                    labelText={$t('studies.field.priority')}
-                    disabled={saving}
-                    selected={study.priority}
-                    on:change={(event) =>
-                      void saveFields({ priority: (event.target as HTMLSelectElement).value })}
-                    >{#each priorities as priority (priority)}<SelectItem
-                        value={priority}
-                        text={$t(priorityLabels[priority])}
-                      />{/each}</Select
-                  >
-                  {#if study.status === 'concluded' && study.outcome}<Tag
-                      size="sm"
-                      type={outcomeTag(study.outcome)}>{$t(outcomeLabels[study.outcome])}</Tag
-                    >{/if}
-                </div>{/key}
               <div class="studies-actions">
                 <Button
                   kind="tertiary"
@@ -983,35 +1400,14 @@
                   icon={Roadmap}
                   on:click={() => onPage('plans', { queue: study.id })}
                   >{$t('studies.action.queue')}</Button
-                >{#if narrow}<Button
-                    kind="ghost"
-                    size="small"
-                    icon={ChartLine}
-                    iconDescription={$t('studies.action.compare')}
-                    tooltipPosition="bottom"
-                    disabled={!comparedIds.length}
-                    on:click={() => onCompare(comparedIds)}
-                  />{:else}<Button
-                    kind="ghost"
-                    size="small"
-                    icon={ChartLine}
-                    disabled={!comparedIds.length}
-                    on:click={() => onCompare(comparedIds)}>{$t('studies.action.compare')}</Button
-                  >{/if}{#if narrow}<Button
-                    kind="ghost"
-                    size="small"
-                    icon={DecisionTree}
-                    iconDescription={$t('studies.action.lineage')}
-                    tooltipPosition="bottom"
-                    disabled={!comparedIds.length}
-                    on:click={() => onLineage(comparedIds)}
-                  />{:else}<Button
-                    kind="ghost"
-                    size="small"
-                    icon={DecisionTree}
-                    disabled={!comparedIds.length}
-                    on:click={() => onLineage(comparedIds)}>{$t('studies.action.lineage')}</Button
-                  >{/if}
+                >{@render action(ChartLine, $t('studies.action.compare'), !comparedIds.length, () =>
+                  onCompare(comparedIds),
+                )}{@render action(
+                  DecisionTree,
+                  $t('studies.action.lineage'),
+                  !comparedIds.length,
+                  () => onLineage(comparedIds),
+                )}{@render action(Edit, $t('studies.edit.open'), false, editDetails)}
               </div>
             </header>
 
@@ -1020,7 +1416,11 @@
                 hideCloseButton
                 kind="warning"
                 title={$t('studies.conflict.title')}
-                subtitle={$t(notesDraft ? 'studies.conflict.keepDraft' : 'studies.conflict.body')}
+                subtitle={$t(
+                  notesDraft || summaryDraft
+                    ? 'studies.conflict.keepDraft'
+                    : 'studies.conflict.body',
+                )}
                 ><svelte:fragment slot="actions"
                   ><Button kind="ghost" size="small" on:click={reload}
                     >{$t('studies.conflict.reload')}</Button
@@ -1071,6 +1471,107 @@
                 </div>
               </form>{/if}
 
+            <!-- The hypothesis and where the study stands, with what it waits on and decided. -->
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+            <section
+              class="studies-callout"
+              aria-label={$t('studies.summary.region')}
+              onclick={followReference}
+            >
+              <dl class="studies-summary">
+                <div>
+                  <dt>{$t('studies.field.hypothesis')}</dt>
+                  <dd>{study.hypothesis || $t('studies.none')}</dd>
+                </div>
+                <div>
+                  <dt>{$t('studies.field.summary')}</dt>
+                  <dd class="studies-summary-state">
+                    {#if summaryDraft}<div class="studies-summary-edit">
+                        <TextArea
+                          labelText={$t('studies.summary.label')}
+                          hideLabel
+                          rows={3}
+                          bind:value={summaryDraft.text}
+                        />
+                        {#if summaryError}<InlineNotification
+                            lowContrast
+                            hideCloseButton
+                            kind="error"
+                            title={$t('studies.errors.saveFailed')}
+                            subtitle={$t(summaryError)}
+                          />{/if}
+                        <div class="studies-form-actions">
+                          <Button
+                            size="small"
+                            kind="secondary"
+                            disabled={saving}
+                            on:click={saveSummary}
+                            >{saving
+                              ? $t('common.status.saving')
+                              : $t('studies.summary.save')}</Button
+                          ><Button
+                            kind="ghost"
+                            size="small"
+                            on:click={() => {
+                              summaryDraft = null;
+                              conflict = false;
+                            }}>{$t('common.action.cancel')}</Button
+                          >
+                        </div>
+                      </div>{:else}{#if study.summary}<!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. -->
+                        <div class="studies-markdown">{@html markdown.render(study.summary)}</div>
+                      {:else}<button
+                          type="button"
+                          class="studies-summary-empty"
+                          onclick={editSummary}>{$t('studies.summary.empty')}</button
+                        >{/if}<Button
+                        kind="ghost"
+                        size="small"
+                        icon={Edit}
+                        class="studies-summary-button"
+                        iconDescription={$t('studies.summary.edit')}
+                        tooltipPosition="left"
+                        on:click={editSummary}
+                      />{/if}
+                  </dd>
+                </div>
+                {#if study.status === 'concluded'}<div>
+                    <dt>{$t('studies.field.decision')}</dt>
+                    <!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. -->
+                    <dd class="studies-markdown">
+                      {#if study.decision}{@html markdown.render(study.decision)}{:else}{$t(
+                          'studies.none',
+                        )}{/if}
+                    </dd>
+                  </div>{/if}
+                {#if detail.waits_on.length}<div>
+                    <dt>{$t('studies.field.waitsOn')}</dt>
+                    <dd>
+                      <ul class="studies-waits">
+                        {#each detail.waits_on as item (item.kind + ':' + item.id)}<li
+                            class:met={item.met}
+                          >
+                            {#if item.met}<CheckmarkFilled
+                                size={16}
+                                class="studies-met"
+                                aria-label={$t('studies.waits.met')}
+                              />{:else}<Time
+                                size={16}
+                                aria-label={$t('studies.waits.unmet')}
+                              />{/if}
+                            <span class="lineage-muted">{$t(kindLabels[item.kind])}</span>
+                            <button
+                              type="button"
+                              class="lineage-link"
+                              onclick={() => openLink(item)}>{item.label || item.id}</button
+                            ><span class="lineage-muted">{item.state}</span>
+                          </li>{/each}
+                      </ul>
+                    </dd>
+                  </div>{/if}
+              </dl>
+            </section>
+
             {#if study.status === 'concluded' && !detail.claims.length}<div
                 class="studies-distill-prompt"
               >
@@ -1078,54 +1579,71 @@
                 <Button kind="tertiary" size="small" icon={Add} on:click={distill}
                   >{$t('studies.distill.action')}</Button
                 >
+              </div>{:else}<div
+                class="studies-claims"
+                role="group"
+                aria-labelledby="studies-claims-title"
+              >
+                <span id="studies-claims-title" class="studies-claims-label"
+                  >{$t('studies.claims.title')}</span
+                >
+                {#each detail.claims as claim (claim.id)}<button
+                    type="button"
+                    class="studies-claim-chip"
+                    class:stale={claim.validity !== 'current'}
+                    title={claim.title}
+                    onclick={() => onPage('knowledge', { claim: claim.id })}
+                    ><span class="studies-claim-title">{claim.title}</span
+                    >{#if claim.status === 'ruled_out'}<span class="studies-claim-mark ruled-out"
+                        >{$t('studies.claim.ruledOut')}</span
+                      >{/if}{#if claim.validity !== 'current'}<span class="studies-claim-mark"
+                        >{$t(
+                          claim.validity === 'superseded'
+                            ? 'studies.claim.superseded'
+                            : 'studies.claim.historical',
+                        )}</span
+                      >{/if}</button
+                  >{:else}<span class="lineage-muted">{$t('studies.claims.empty')}</span>{/each}
+                <Button kind="ghost" size="small" icon={Add} on:click={distill}
+                  >{$t('studies.distill.action')}</Button
+                >
               </div>{/if}
-
-            <dl class="studies-summary">
-              <div>
-                <dt>{$t('studies.field.hypothesis')}</dt>
-                <dd>{study.hypothesis || $t('studies.none')}</dd>
-              </div>
-              {#if study.status === 'concluded'}<div>
-                  <dt>{$t('studies.field.decision')}</dt>
-                  <!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. -->
-                  <dd class="studies-markdown">
-                    {#if study.decision}{@html markdown.render(study.decision)}{:else}{$t(
-                        'studies.none',
-                      )}{/if}
-                  </dd>
-                </div>{/if}
-              {#if detail.waits_on.length}<div>
-                  <dt>{$t('studies.field.waitsOn')}</dt>
-                  <dd>
-                    <ul class="studies-waits">
-                      {#each detail.waits_on as item (item.kind + ':' + item.id)}<li
-                          class:met={item.met}
-                        >
-                          {#if item.met}<CheckmarkFilled
-                              size={16}
-                              class="studies-met"
-                              aria-label={$t('studies.waits.met')}
-                            />{:else}<Time size={16} aria-label={$t('studies.waits.unmet')} />{/if}
-                          <span class="lineage-muted">{$t(kindLabels[item.kind])}</span>
-                          <button type="button" class="lineage-link" onclick={() => openLink(item)}
-                            >{item.label || item.id}</button
-                          ><span class="lineage-muted">{item.state}</span>
-                        </li>{/each}
-                    </ul>
-                  </dd>
-                </div>{/if}
-            </dl>
 
             <section class="studies-section" aria-labelledby="studies-arms-title">
               <div class="studies-section-head">
                 <h3 id="studies-arms-title">{$t('studies.arms.title')}</h3>
+                {#if compared.length}<div
+                    class="studies-segmented"
+                    role="group"
+                    aria-label={$t('studies.arms.visibility')}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={hidden.size === 0}
+                      onclick={() => setHidden(new Set())}>{$t('studies.arms.showAll')}</button
+                    ><button
+                      type="button"
+                      aria-pressed={hidingRejected}
+                      disabled={!rejected.length}
+                      title={rejected.length ? undefined : $t('studies.arms.noRejected')}
+                      onclick={() => setHidden(new Set(rejected))}
+                      >{$t('studies.arms.hideRejected')}</button
+                    >
+                  </div>{/if}
                 <Button
                   kind="ghost"
                   size="small"
-                  icon={Add}
-                  on:click={() => (attach = { run: '', note: '', error: '' })}
-                  >{$t('studies.attach.open')}</Button
-                >
+                  icon={Settings}
+                  iconDescription={$t('studies.metrics.open')}
+                  tooltipPosition="bottom"
+                  tooltipAlignment="end"
+                  aria-haspopup="dialog"
+                  aria-expanded={!!metricsAnchor}
+                  on:click={openMetrics}
+                />
+                {@render action(Add, $t('studies.attach.open'), false, () => {
+                  attach = { run: '', note: '', error: '' };
+                })}
               </div>
               {#if !compared.length && !detail.plans.length}<p class="lineage-muted">
                   {$t('studies.arms.empty')}
@@ -1133,13 +1651,19 @@
                   <table class="studies-arms">
                     <thead>
                       <tr>
+                        <th scope="col" class="studies-check"
+                          ><span class="bx--assistive-text">{$t('studies.arms.shown')}</span></th
+                        >
                         <th scope="col">{$t('studies.arms.run')}</th>
                         <th scope="col">{$t('studies.arms.state')}</th>
-                        <th scope="col">{$t('studies.arms.changes')}</th>
+                        <th scope="col">{$t('studies.arms.change')}</th>
                         {#each metrics as metric (metric)}<th
                             scope="col"
                             class="studies-num"
-                            title={metric}>{metric}</th
+                            title={metric}
+                            >{#each (metricLabel.get(metric) ?? metric).split(' · ') as part, index (index)}<span
+                                class="studies-metric-part">{part}</span
+                              >{/each}</th
                           >{/each}
                         <th scope="col">{$t('studies.arms.verdict')}</th>
                         <th scope="col"
@@ -1148,11 +1672,24 @@
                       </tr>
                     </thead>
                     <tbody>
-                      {#each compared as arm (arm.id)}<tr
+                      {#each compared as arm (arm.id)}{@const set =
+                          arm.parent_changes ?? arm.changes}<tr
                           class:baseline={arm.role === 'baseline'}
+                          class:hidden-arm={hidden.has(arm.id)}
+                          class:focused={focused?.has(arm.id)}
                           data-arm={arm.id}
+                          onmouseenter={() => setHoveredRuns('study-arms', [arm.id])}
+                          onmouseleave={() => setHoveredRuns('study-arms', [])}
                         >
-                          <td
+                          <td class="studies-check"
+                            ><input
+                              type="checkbox"
+                              checked={!hidden.has(arm.id)}
+                              aria-label={$t('studies.arms.show', { name: arm.display_name })}
+                              onchange={(event) => showArm(arm.id, event.currentTarget.checked)}
+                            /></td
+                          >
+                          <td class="studies-run-cell"
                             ><div class="studies-arm-name">
                               <RunName
                                 id={arm.id}
@@ -1162,8 +1699,29 @@
                               />{#if arm.role === 'baseline'}<Tag size="sm" type="cool-gray"
                                   >{$t('studies.arms.baseline')}</Tag
                                 >{/if}
-                            </div></td
-                          >
+                            </div>
+                            {#if arm.parent}{@const parent = arm.parent}{@const member =
+                                parent.id !== null &&
+                                detail.arms.some((other) => other.id === parent.id)}{@const [
+                                before,
+                                after,
+                              ] = around($t('studies.arms.from', { name: '\u0000' }))}
+                              <div class="studies-arm-sub" title={parent.display_name}>
+                                {before}{#if member && parent.id}<a
+                                    class="lineage-link"
+                                    href={hrefOf(parent.id)}
+                                    onclick={(event) => openRun(event, parent.id!)}
+                                    >{parent.display_name}</a
+                                  >{:else}<span>{parent.display_name}</span
+                                  >{/if}{after}{#if parent.update !== null}{' '}{$t(
+                                    'studies.arms.at',
+                                    { update: compact(parent.update) },
+                                  )}{/if}
+                              </div>{/if}
+                            {#if arm.result}<div class="studies-arm-result" title={arm.result}>
+                                {arm.result}
+                              </div>{/if}
+                          </td>
                           <td>
                             <RunStateTag run={runOf(arm)} />{#if arm.progress !== null}<span
                                 class="lineage-muted studies-progress"
@@ -1177,53 +1735,65 @@
                           </td>
                           <td class="studies-changes">
                             {#if arm.role === 'baseline'}<span class="lineage-muted">–</span
-                              >{:else if !arm.changes.count}<span class="lineage-muted"
-                                >{$t('studies.arms.noChanges')}</span
-                              >{:else}<span title={arm.changes.keys.join(', ')}
-                                >{arm.changes.keys.slice(0, 3).join(', ')}</span
-                              >{#if arm.changes.count > 3}<span class="lineage-muted">
-                                  {$t('studies.arms.more', { count: arm.changes.count - 3 })}</span
+                              >{:else}{#if arm.change}<span
+                                  class="studies-change-text"
+                                  title={arm.change}>{arm.change}</span
+                                >{:else if set.count}<span
+                                  class="studies-change-text lineage-muted"
+                                  title={set.items.map((item) => item.key).join(', ')}
+                                  >{set.items
+                                    .slice(0, 3)
+                                    .map((item) => shortKey(item.key))
+                                    .join(', ')}</span
+                                >{/if}{#if set.count || arm.changes.count}<button
+                                  type="button"
+                                  class="studies-keys"
+                                  aria-haspopup="dialog"
+                                  aria-expanded={changesOf?.id === arm.id}
+                                  title={$t('studies.changes.title', { name: arm.display_name })}
+                                  onclick={(event) => openChanges(event, arm)}
+                                  >{$t(
+                                    arm.parent_changes
+                                      ? 'studies.arms.keysVsParent'
+                                      : 'studies.arms.keys',
+                                    { count: set.count },
+                                  )}</button
+                                >{:else}<span class="lineage-muted"
+                                  >{$t('studies.arms.noChanges')}</span
                                 >{/if}{/if}
                           </td>
                           {#each metrics as metric (metric)}{@const delta = arm.deltas[metric]}<td
                               class="studies-num"
                             >
                               <span>{value(metric, arm.values[metric])}</span>
-                              {#if arm.role !== 'baseline' && delta !== null && delta !== undefined}<span
-                                  class="studies-delta {deltaClass(metric, delta)}"
-                                  >{signed(metric, delta)}</span
+                              {#if arm.role !== 'baseline' && delta}<span
+                                  class="studies-delta {deltaClass(metric, delta.value)}"
+                                  title={deltaTitle(metric, delta)}
+                                  >{signed(metric, delta.value)}{#if delta.at !== null}{' '}<span
+                                      class="studies-delta-at"
+                                      >{$t('studies.arms.at', { update: compact(delta.at) })}</span
+                                    >{/if}</span
                                 >{/if}
                             </td>{/each}
-                          <td>
-                            {#key attempt}<Select
-                                size="sm"
-                                inline
-                                hideLabel
-                                labelText={$t('studies.arms.verdictOf', { name: arm.display_name })}
-                                selected={arm.verdict ?? ''}
-                                on:change={(event) =>
-                                  void setVerdict(
-                                    arm,
-                                    (event.target as HTMLSelectElement).value as VerdictChoice,
-                                  )}
-                                ><SelectItem
-                                  value=""
-                                  text={$t('studies.verdict.none')}
-                                /><SelectItem
-                                  value="running"
-                                  text={$t(verdictLabels.running)}
-                                /><SelectItem
-                                  value="adopted"
-                                  text={$t(verdictLabels.adopted)}
-                                /><SelectItem
-                                  value="rejected"
-                                  text={$t(verdictLabels.rejected)}
-                                /></Select
-                              >{/key}
-                          </td>
+                          <td
+                            >{#key attempt}{@render pill(
+                                $t('studies.arms.verdictOf', { name: arm.display_name }),
+                                verdictLabel(arm.verdict),
+                                (arm.verdict && verdictTones[arm.verdict]) || 'outline',
+                                verdictChoices.map((choice) => ({
+                                  value: choice.value,
+                                  text: $t(choice.label),
+                                })),
+                                arm.verdict ?? '',
+                                (next) => void setVerdict(arm, next as VerdictChoice),
+                                arm.verdict_reason,
+                                true,
+                              )}{/key}</td
+                          >
                           <td class="studies-row-menu">
                             {#if arm.via.includes('attached') && arm.role !== 'baseline'}<OverflowMenu
                                 flipped
+                                portalMenu
                                 size="sm"
                                 iconDescription={$t('studies.arms.menu', {
                                   name: arm.display_name,
@@ -1238,6 +1808,7 @@
                           </td>
                         </tr>{/each}
                       {#each detail.plans as plan (plan.id)}<tr class="planned" data-plan={plan.id}>
+                          <td></td>
                           <td>
                             <button
                               type="button"
@@ -1255,7 +1826,8 @@
                             >
                           </td>
                           <td class="studies-changes"
-                            >{#if plan.change}<span title={plan.change}>{plan.change}</span
+                            >{#if plan.change}<span class="studies-change-text" title={plan.change}
+                                >{plan.change}</span
                               >{/if}</td
                           >
                           {#each metrics as metric (metric)}<td class="studies-num lineage-muted"
@@ -1269,63 +1841,23 @@
                 </div>{/if}
             </section>
 
-            {#if compared.length && metrics.length}<section
-                class="studies-section studies-chart"
-                aria-labelledby="studies-chart-title"
-              >
-                <div class="studies-section-head">
-                  <h3 id="studies-chart-title">{$t('studies.chart.title')}</h3>
-                  {#if metrics.length > 1}<ContentSwitcher
-                      size="sm"
-                      class="studies-metric-switch"
-                      selectedIndex={Math.max(0, metrics.indexOf(shownMetric))}
-                      on:change={(event) => (chartMetric = metrics[event.detail])}
-                      >{#each metrics as metric (metric)}<Switch
-                          text={metric}
-                        />{/each}</ContentSwitcher
-                    >{/if}
-                  <Button
-                    kind="ghost"
-                    size="small"
-                    icon={Settings}
-                    iconDescription={$t('studies.metrics.open')}
-                    tooltipPosition="bottom"
-                    tooltipAlignment="end"
-                    aria-haspopup="dialog"
-                    aria-expanded={!!metricsAnchor}
-                    on:click={openMetrics}
-                  />
-                </div>
-                {#if !lineChart}<p class="lineage-muted">{$t('studies.chart.unavailable')}</p>
-                {:else if !chartRuns.length}<p class="lineage-muted">
-                    {$t('studies.chart.noRuns')}
-                  </p>
-                {:else}<div class="studies-chart-panel">
-                    {#key shownMetric}<PanelCard
-                        height={280}
-                        panel={{
-                          id: 'study-' + study.id,
-                          plugin: 'line',
-                          metric: shownMetric,
-                          metrics: [shownMetric],
-                          title: shownMetric,
-                          settings: {
-                            ...(settings?.progressKey ? { xAxis: settings.progressKey } : {}),
-                            legendPosition: 'bottom',
-                          },
-                        }}
-                        runs={chartRuns}
-                        {dark}
-                        colors={$runColors}
-                        plugin={lineChart}
-                        readonly
-                        onedit={() => {}}
-                        onremove={() => {}}
-                        onduplicate={() => {}}
-                        onmove={() => {}}
-                      />{/key}
-                  </div>{/if}
-              </section>{/if}
+            <!-- The report's panels not embedded in the notes. -->
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+            <section
+              class="studies-section studies-panels"
+              aria-labelledby="studies-panels-title"
+              onclick={followReference}
+            >
+              <div class="studies-section-head">
+                <h3 id="studies-panels-title">{$t('studies.panels.title')}</h3>
+                {@render action(Add, $t('studies.panels.add'), false, () => editPanel(null))}
+              </div>
+              {#if usingDefaults && !lineChart}<p class="lineage-muted">
+                  {$t('studies.chart.unavailable')}
+                </p>{:else if !reportPanels.length}<p class="lineage-muted">
+                  {$t('studies.panels.empty')}
+                </p>{:else}{@render panelSet('grid', gridIds)}{/if}
+            </section>
 
             {#if evidence.length}<section class="studies-section studies-evidence">
                 <Accordion size="sm">
@@ -1390,42 +1922,23 @@
                     }}>{$t('common.action.cancel')}</Button
                   >
                 </div>
-              {:else if study.notes}<!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. -->
-                <div class="studies-markdown">{@html markdown.render(study.notes)}</div>
+              {:else if study.notes}<!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. Links to
+                     runs, claims and studies open in place; each link is its own keyboard target. -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="studies-markdown" onclick={followReference}>
+                  {#each notesChunks as chunk, index (index)}{#if chunk.kind === 'markdown'}{@html markdown.render(
+                        chunk.text,
+                        notesEnv,
+                      )}{:else}{@render panelSet('row', chunk.ids)}{/if}{/each}
+                </div>
               {:else}<p class="lineage-muted">{$t('studies.notes.empty')}</p>{/if}
             </section>
 
-            <footer class="studies-section studies-claims" aria-labelledby="studies-claims-title">
-              <div class="studies-section-head">
-                <h3 id="studies-claims-title">{$t('studies.claims.title')}</h3>
-                <Button kind="ghost" size="small" icon={Add} on:click={distill}
-                  >{$t('studies.distill.action')}</Button
-                >
-              </div>
-              {#if detail.claims.length}<ul class="studies-claim-list">
-                  {#each detail.claims as claim (claim.id)}<li>
-                      <button
-                        type="button"
-                        class="lineage-link"
-                        onclick={() => onPage('knowledge', { claim: claim.id })}
-                        >{claim.title}</button
-                      >{#if claim.status === 'ruled_out'}<Tag size="sm" type="red"
-                          >{$t('studies.claim.ruledOut')}</Tag
-                        >{/if}{#if claim.validity !== 'current'}<Tag size="sm" type="outline"
-                          >{$t(
-                            claim.validity === 'superseded'
-                              ? 'studies.claim.superseded'
-                              : 'studies.claim.historical',
-                          )}</Tag
-                        >{/if}
-                    </li>{/each}
-                </ul>{:else}<p class="lineage-muted">{$t('studies.claims.empty')}</p>{/if}
-              <p class="lineage-muted studies-version">
-                {$t('studies.meta', {
-                  version: study.version,
-                  date: $date(study.updated),
-                })}{study.by ? ' · ' + study.by : ''}
-              </p>
+            <footer class="lineage-muted studies-version">
+              {$t('studies.meta', {
+                version: study.version,
+                date: $date(study.updated),
+              })}{study.by ? ' · ' + study.by : ''}
             </footer>
           </article>
         {/if}
@@ -1437,22 +1950,74 @@
     anchor={metricsAnchor}
     title={$t('studies.metrics.open')}
     onClose={() => (metricsAnchor = null)}
-    width={320}
+    width={400}
     ><div class="form-stack">
       <p class="lineage-muted">
         {detail.study.metrics.length
           ? $t('studies.metrics.pinned', { count: detail.study.metrics.length })
           : $t('studies.metrics.default')}
       </p>
-      <div class="studies-metric-tags">
-        {#each metrics as metric (metric)}<Tag
-            filter
-            size="sm"
-            title={$t('studies.metrics.unpin', { metric })}
-            disabled={saving || metrics.length <= 1}
-            on:close={() => pinMetric(metric, false)}>{metric}</Tag
-          >{/each}
-      </div>
+      {#key attempt}<ul class="studies-metric-options">
+          {#each metrics as metric (metric)}{@const option = optionOf(metric)}
+            <li>
+              <div class="studies-metric-name">
+                <span title={metric}>{metric}</span>
+                <Button
+                  kind="ghost"
+                  size="small"
+                  icon={Close}
+                  iconDescription={$t('studies.metrics.unpin', { metric })}
+                  tooltipPosition="left"
+                  disabled={saving || metrics.length <= 1}
+                  on:click={() => pinMetric(metric, false)}
+                />
+              </div>
+              <div class="studies-metric-format">
+                <Select
+                  size="sm"
+                  labelText={$t('studies.metrics.format')}
+                  disabled={saving}
+                  selected={formatOf(option)}
+                  on:change={(event) =>
+                    setFormat(metric, (event.target as HTMLSelectElement).value as FormatChoice)}
+                  ><SelectItem
+                    value="number"
+                    text={$t('studies.metrics.formatNumber')}
+                  /><SelectItem
+                    value="percent"
+                    text={$t('studies.metrics.formatPercent')}
+                  /><SelectItem value="scale" text={$t('studies.metrics.formatScale')} /></Select
+                >
+                {#if formatOf(option) === 'scale'}<TextInput
+                    size="sm"
+                    type="number"
+                    labelText={$t('studies.metrics.scale')}
+                    disabled={saving}
+                    value={String(option?.scale ?? '')}
+                    on:change={(event) => {
+                      const scale = Number(event.detail);
+                      if (Number.isFinite(scale) && scale > 0 && scale !== option?.scale)
+                        setMetricOption(metric, { scale });
+                    }}
+                  />{/if}
+                <Select
+                  size="sm"
+                  labelText={$t('studies.metrics.goal')}
+                  disabled={saving}
+                  selected={option?.goal ?? ''}
+                  on:change={(event) =>
+                    setMetricOption(metric, {
+                      goal: ((event.target as HTMLSelectElement).value || undefined) as
+                        MetricOption['goal'] | undefined,
+                    })}
+                  ><SelectItem value="" text={$t('studies.metrics.goalNone')} /><SelectItem
+                    value="max"
+                    text={$t('studies.metrics.goalMax')}
+                  /><SelectItem value="min" text={$t('studies.metrics.goalMin')} /></Select
+                >
+              </div>
+            </li>{/each}
+        </ul>{/key}
       <Choice
         labelText={$t('studies.metrics.add')}
         placeholder={$t('studies.metrics.addPlaceholder')}
@@ -1472,6 +2037,61 @@
       />
     </div></ContextPopover
   >{/if}
+
+{#if changesOf && changesArm}{@const vs = changesArm.parent_changes
+    ? changesOf.vs
+    : 'baseline'}{@const set = changeSet(changesArm, vs)}<ContextPopover
+    anchor={changesOf.anchor}
+    title={$t('studies.changes.title', { name: changesArm.display_name })}
+    onClose={() => (changesOf = null)}
+    width={460}
+    ><div class="form-stack">
+      {#if changesArm.parent_changes && changesArm.parent}<ContentSwitcher
+          size="sm"
+          selectedIndex={vs === 'parent' ? 0 : 1}
+          on:change={(event) => {
+            if (changesOf) changesOf.vs = event.detail === 0 ? 'parent' : 'baseline';
+          }}
+          ><Switch
+            text={$t('studies.changes.vsParent', { name: changesArm.parent.display_name })}
+          /><Switch
+            text={$t('studies.changes.vsBaseline', { name: baseline?.display_name ?? '' })}
+          /></ContentSwitcher
+        >{:else}<p class="lineage-muted">
+          {$t('studies.changes.vsBaseline', { name: baseline?.display_name ?? '' })}
+        </p>{/if}
+      {#if set.items.length}<ul class="studies-change-list">
+          {#each set.items as item (item.key)}<li>
+              <code class="studies-change-key" title={item.key}>{item.key}</code>
+              <span class="studies-change-values"
+                ><span title={configValue(item.from)}>{configValue(item.from)}</span><span
+                  aria-hidden="true">→</span
+                ><span title={configValue(item.to)}>{configValue(item.to)}</span></span
+              >
+            </li>{/each}
+        </ul>{:else}<p class="lineage-muted">{$t('studies.arms.noChanges')}</p>{/if}
+      {#if set.count > set.items.length}<p class="lineage-muted">
+          {$t('studies.changes.more', { count: set.count - set.items.length })}
+        </p>{/if}
+    </div></ContextPopover
+  >{/if}
+
+{#if detail}<ReportPanelEditor
+    bind:open={panelEditorOpen}
+    panel={editingPanel}
+    taken={reportPanels.map((panel) => panel.id)}
+    candidates={candidateRuns}
+    defaultRuns={chartRuns}
+    allRuns={runById}
+    {plugins}
+    {dark}
+    colors={$runColors}
+    {settings}
+    onsave={async (panel) => {
+      await savePanel(panel);
+      panelEditorOpen = false;
+    }}
+  />{/if}
 
 {#if attach}<Modal
     open
@@ -1598,6 +2218,12 @@
         >
       </div>
       <TextArea labelText={$t('studies.field.hypothesis')} rows={3} bind:value={draft.hypothesis} />
+      <TextArea
+        labelText={$t('studies.field.summary')}
+        helperText={$t('studies.summary.help')}
+        rows={3}
+        bind:value={draft.summary}
+      />
       <Choice
         labelText={$t('studies.edit.baseline')}
         placeholder={$t('studies.edit.baselinePlaceholder')}
@@ -1825,6 +2451,7 @@
     min-height: 0;
     overflow: auto;
     background: var(--cds-ui-01);
+    container-type: inline-size;
   }
   .studies-study {
     padding: 0 24px 24px;
@@ -1834,40 +2461,136 @@
     top: 0;
     z-index: 2;
     margin: 0 -24px;
-    padding: 12px 16px 8px 24px;
+    padding: 8px 16px 6px 24px;
     border-bottom: 1px solid var(--cds-ui-03);
     background: var(--cds-ui-01);
   }
+  /* Row one: back, title, pills, menu; the pills wrap under the title in a narrow dossier. */
   .studies-heading {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .studies-heading h2 {
-    flex: 1;
-    min-width: 0;
-    font-size: 20px;
-    line-height: 28px;
-    font-weight: 400;
-    overflow-wrap: anywhere;
+    display: grid;
+    grid-template-areas: 'back title pills menu';
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 4px 8px;
   }
   .studies-heading :global(.studies-back) {
     display: none;
+    grid-area: back;
   }
-  .studies-fields,
+  .studies-heading h2 {
+    display: -webkit-box;
+    grid-area: title;
+    overflow: hidden;
+    font-size: 18px;
+    font-weight: 400;
+    line-height: 24px;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .studies-pills {
+    display: flex;
+    grid-area: pills;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
+  }
+  .studies-heading :global(.studies-menu) {
+    grid-area: menu;
+  }
+  @container (max-width: 640px) {
+    .studies-heading {
+      grid-template-areas: 'back title menu' 'pills pills pills';
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+    .studies-pills {
+      justify-content: flex-start;
+    }
+  }
   .studies-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 16px;
-    margin-top: 4px;
-  }
-  .studies-fields :global(.bx--form-item) {
-    flex: 0 1 auto;
-  }
-  .studies-actions {
     gap: 4px;
-    margin-top: 8px;
+    margin-top: 6px;
+  }
+  /* Pills: a Carbon tag look on an overflow-menu trigger. */
+  :global(.bx--overflow-menu.studies-pill-menu) {
+    width: auto;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    background: none;
+  }
+  :global(.bx--overflow-menu.studies-pill-menu:hover),
+  :global(.bx--overflow-menu.studies-pill-menu.bx--overflow-menu--open) {
+    background: none;
+    box-shadow: none;
+  }
+  :global(.bx--overflow-menu.studies-pill-menu.bx--overflow-menu--open .studies-pill) {
+    box-shadow: inset 0 0 0 1px var(--cds-focus);
+  }
+  .studies-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 14rem;
+    height: 22px;
+    padding: 0 6px 0 8px;
+    border-radius: 11px;
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+    color: var(--cds-text-01);
+    background: var(--cds-ui-03);
+  }
+  .studies-pill-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .studies-pill :global(svg) {
+    flex: none;
+    fill: currentColor;
+  }
+  .studies-pill:hover {
+    filter: brightness(0.95);
+  }
+  .studies-pill.tone-outline {
+    color: var(--cds-text-02);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--cds-ui-04);
+  }
+  .studies-pill.tone-blue {
+    color: var(--cds-tag-color-blue);
+    background: var(--cds-tag-background-blue);
+  }
+  .studies-pill.tone-green {
+    color: var(--cds-tag-color-green);
+    background: var(--cds-tag-background-green);
+  }
+  .studies-pill.tone-red {
+    color: var(--cds-tag-color-red);
+    background: var(--cds-tag-background-red);
+  }
+  .studies-pill.tone-magenta {
+    color: var(--cds-tag-color-magenta);
+    background: var(--cds-tag-background-magenta);
+  }
+  .studies-pill.tone-gray {
+    color: var(--cds-tag-color-gray);
+    background: var(--cds-tag-background-gray);
+  }
+  .studies-pill.tone-cool-gray {
+    color: var(--cds-tag-color-cool-gray);
+    background: var(--cds-tag-background-cool-gray);
+  }
+  .studies-pill.tone-warm-gray {
+    color: var(--cds-tag-color-warm-gray);
+    background: var(--cds-tag-background-warm-gray);
   }
   .studies-study > :global(.bx--inline-notification) {
     max-width: none;
@@ -1893,11 +2616,16 @@
     gap: 8px;
     margin-top: 8px;
   }
+  .studies-callout {
+    margin-top: 16px;
+    padding: 12px 16px;
+    border-left: 3px solid var(--cds-interactive-04);
+    background: var(--cds-ui-background);
+  }
   .studies-summary {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 8px 16px;
-    margin-top: 16px;
     font-size: 14px;
     line-height: 20px;
   }
@@ -1912,8 +2640,52 @@
     overflow-wrap: anywhere;
     white-space: pre-line;
   }
-  .studies-summary dd.studies-markdown {
+  .studies-summary dd.studies-markdown,
+  .studies-summary dd.studies-summary-state {
     white-space: normal;
+  }
+  .studies-summary-state {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .studies-summary-state > .studies-markdown,
+  .studies-summary-edit {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .studies-summary-state > .studies-markdown :global(:last-child) {
+    margin-bottom: 0;
+  }
+  .studies-summary .studies-markdown :global(p) {
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .studies-summary-state :global(.studies-summary-button) {
+    flex: none;
+    margin: -6px -8px -6px auto;
+  }
+  .studies-summary-empty {
+    padding: 0;
+    border: 0;
+    font: inherit;
+    text-align: left;
+    color: var(--cds-text-02);
+    background: none;
+    cursor: pointer;
+  }
+  .studies-summary-empty:hover {
+    color: var(--cds-link-01);
+    text-decoration: underline;
+  }
+  @container (max-width: 520px) {
+    .studies-summary {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .studies-summary > div + div dt {
+      margin-top: 6px;
+    }
   }
   .studies-markdown {
     font-size: 14px;
@@ -1936,6 +2708,23 @@
     font-family: 'IBM Plex Mono', monospace;
     font-size: 13px;
   }
+  .studies-markdown :global(table) {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .studies-markdown :global(:is(th, td)) {
+    padding: 4px 12px;
+    border: 1px solid var(--cds-ui-03);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .studies-markdown :global(th) {
+    font-weight: 600;
+    background: var(--cds-ui-01);
+  }
   .studies-markdown :global(h1),
   .studies-markdown :global(h2),
   .studies-markdown :global(h3),
@@ -1943,6 +2732,11 @@
     margin: 12px 0 4px;
     font-size: 14px;
     font-weight: 600;
+  }
+  .studies-waits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
   }
   .studies-waits li {
     display: flex;
@@ -1973,18 +2767,6 @@
     font-weight: 600;
     line-height: 22px;
   }
-  .studies-section-head :global(.studies-metric-switch) {
-    width: auto;
-    max-width: 100%;
-  }
-  .studies-section-head :global(.studies-metric-switch .bx--content-switcher-btn) {
-    flex: 0 1 auto;
-    width: auto;
-    max-width: 14rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .studies-table-scroll {
     max-width: 100%;
     overflow-x: auto;
@@ -2011,12 +2793,34 @@
   .studies-arms tr.baseline td {
     background: var(--cds-ui-background);
   }
+  .studies-arms tbody tr:hover td,
+  .studies-arms tbody tr.focused td {
+    background: var(--cds-hover-ui);
+  }
+  .studies-arms tr.focused td:first-child {
+    box-shadow: inset 3px 0 0 var(--cds-interactive-04);
+  }
+  .studies-arms tr.hidden-arm td:not(.studies-check) {
+    opacity: 0.5;
+  }
+  .studies-arms .studies-check {
+    width: 28px;
+    padding-right: 4px;
+  }
+  .studies-check input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    vertical-align: middle;
+    accent-color: var(--cds-interactive-04);
+    cursor: pointer;
+  }
   .studies-arms tr.planned td {
     color: var(--cds-text-02);
   }
   .studies-arms th.studies-num,
   .studies-arms td.studies-num {
-    max-width: 9rem;
+    max-width: 11rem;
     overflow: hidden;
     text-align: right;
     text-overflow: ellipsis;
@@ -2028,6 +2832,19 @@
     min-width: 10rem;
     max-width: 18rem;
   }
+  .studies-arm-sub,
+  .studies-arm-result {
+    max-width: 18rem;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--cds-text-02);
+  }
+  .studies-arm-result {
+    font-style: italic;
+  }
   .studies-arm-name :global(.bx--tag) {
     margin: 0;
   }
@@ -2035,14 +2852,57 @@
     display: block;
   }
   .studies-changes {
-    max-width: 14rem;
+    min-width: 13rem;
+    max-width: 22rem;
+  }
+  .studies-arms th.studies-num {
+    min-width: 6rem;
+    white-space: normal;
+    vertical-align: bottom;
+  }
+  .studies-metric-part {
+    display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .studies-metric-part + .studies-metric-part {
+    font-weight: 400;
+  }
+  .studies-change-text {
+    display: -webkit-box;
+    overflow: hidden;
+    line-height: 18px;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .studies-keys {
+    margin-top: 2px;
+    padding: 0 6px;
+    border: 1px solid var(--cds-ui-04);
+    border-radius: 8px;
+    font: inherit;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+    color: var(--cds-text-02);
+    background: none;
+    cursor: pointer;
+  }
+  .studies-keys:hover,
+  .studies-keys[aria-expanded='true'] {
+    color: var(--cds-text-01);
+    border-color: var(--cds-interactive-04);
+  }
+  .studies-keys:focus-visible {
+    outline: 2px solid var(--cds-focus);
+  }
   .studies-delta {
     display: block;
     font-size: 12px;
+    white-space: nowrap;
     color: var(--cds-text-02);
   }
   .studies-delta.better {
@@ -2051,19 +2911,102 @@
   .studies-delta.worse {
     color: var(--cds-text-error, var(--cds-support-01));
   }
-  .studies-arms :global(.bx--select--inline .bx--select-input) {
-    max-width: 9rem;
+  .studies-delta-at {
+    font-size: 11px;
+    color: var(--cds-text-02);
+  }
+  .studies-segmented {
+    display: inline-flex;
+    border: 1px solid var(--cds-ui-04);
+    border-radius: 2px;
+  }
+  .studies-segmented button {
+    padding: 0 8px;
+    border: 0;
+    font: inherit;
+    font-size: 12px;
+    line-height: 22px;
+    color: var(--cds-text-02);
+    background: none;
+    cursor: pointer;
+  }
+  .studies-segmented button + button {
+    border-left: 1px solid var(--cds-ui-04);
+  }
+  .studies-segmented button[aria-pressed='true'] {
+    color: var(--cds-text-01);
+    background: var(--cds-selected-ui);
+  }
+  .studies-segmented button:disabled {
+    color: var(--cds-disabled-02);
+    cursor: default;
+  }
+  .studies-segmented button:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+  .studies-change-list {
+    max-height: min(60vh, 28rem);
+    overflow: auto;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .studies-change-list li {
+    padding: 4px 0;
+    border-bottom: 1px solid var(--cds-ui-03);
+  }
+  .studies-change-key {
+    display: block;
+    overflow: hidden;
+    font-family: 'IBM Plex Mono', monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .studies-change-values {
+    display: flex;
+    gap: 6px;
+    padding-left: 12px;
+    color: var(--cds-text-02);
+  }
+  .studies-change-values > span:not([aria-hidden]) {
+    min-width: 0;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .studies-change-values > span:last-child {
+    color: var(--cds-text-01);
   }
   .studies-row-menu {
     width: 32px;
   }
-  .studies-chart-panel {
-    border: 1px solid var(--cds-ui-03);
+  .studies-metric-options li {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--cds-ui-03);
   }
-  .studies-metric-tags {
+  .studies-metric-name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .studies-metric-name > span {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-family: 'IBM Plex Mono', monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .studies-metric-format {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 4px 8px;
+  }
+  .studies-metric-format > :global(*) {
+    flex: 1 1 6rem;
+    min-width: 0;
   }
   .studies-evidence :global(.bx--accordion__content) {
     padding-right: 0;
@@ -2082,18 +3025,59 @@
     color: var(--cds-text-02);
   }
   .studies-claims {
-    padding-top: 16px;
-    border-top: 1px solid var(--cds-ui-03);
-  }
-  .studies-claim-list li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 8px;
-    padding: 2px 0;
+    gap: 4px 6px;
+    margin-top: 8px;
+    font-size: 12px;
+  }
+  .studies-claims-label {
+    margin-right: 4px;
+    color: var(--cds-text-02);
+  }
+  .studies-claim-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(24rem, 100%);
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--cds-ui-04);
+    border-radius: 12px;
+    font: inherit;
+    color: var(--cds-link-01);
+    background: var(--cds-ui-01);
+    cursor: pointer;
+  }
+  .studies-claim-chip:hover {
+    background: var(--cds-hover-ui);
+  }
+  .studies-claim-chip:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+  .studies-claim-chip.stale {
+    color: var(--cds-text-02);
+  }
+  .studies-claim-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .studies-claim-mark {
+    flex: none;
+    color: var(--cds-text-02);
+  }
+  .studies-claim-mark.ruled-out {
+    color: var(--cds-text-error, var(--cds-support-01));
   }
   .studies-version {
-    margin-top: 16px;
+    margin-top: 24px;
+    padding-top: 12px;
+    border-top: 1px solid var(--cds-ui-03);
+    font-size: 12px;
   }
   .studies-form-row {
     display: flex;
@@ -2132,13 +3116,15 @@
     .studies-heading :global(.studies-back) {
       display: inline-flex;
     }
+    .studies-heading {
+      column-gap: 4px;
+    }
     .studies-study {
       padding: 0 16px 24px;
     }
     .studies-header {
-      position: static;
       margin: 0 -16px;
-      padding: 8px;
+      padding: 6px 8px;
     }
   }
 </style>

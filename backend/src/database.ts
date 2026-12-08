@@ -23,6 +23,7 @@ import { Artifacts } from './artifact-store.js';
 import { Ledger, byTime, seconds, claimTimeout, type GpuRequest, type Plan, type PlanEvent } from './ledger.js';
 import { choose, moveWithin, queueOrder, statusFromRun } from './plan-queue.js';
 import { ensureTables } from './schema.js';
+import { ProgressMatch } from './progress-match.js';
 import { Hosts } from './hosts.js';
 import { occupancy, pauseGap, type OccupancyPlan, type OccupancyRun } from './occupancy.js';
 import {
@@ -2703,6 +2704,12 @@ export class Store {
   claimDelete(a: Row) {
     return this.ledger.claimDelete(a.project, a.id);
   }
+  claimPanelSave(a: Row) {
+    return this.ledger.claimPanelSave(a);
+  }
+  claimPanelRemove(a: Row) {
+    return this.ledger.claimPanelRemove(a);
+  }
   knowledgeList(a: Row) {
     return { claims: this.ledger.claims(a.project, a) };
   }
@@ -2721,6 +2728,20 @@ export class Store {
   }
   studyAttach(a: Row) {
     return this.ledger.studyAttach(a);
+  }
+  /** A study's or claim's stored report panels; none when it does not exist yet. */
+  reportPanels(kind: 'study' | 'claim', project: string, id: string): Row[] {
+    if (kind === 'study') return this.ledger.studyRecord(project, id)?.panels ?? [];
+    const row = this.db
+      .prepare('SELECT panels FROM claims WHERE project=? AND id=? AND deleted IS NULL')
+      .get(project, id) as Row | undefined;
+    return row ? JSON.parse(row.panels) : [];
+  }
+  studyPanelSave(a: Row) {
+    return this.ledger.studyPanelSave(a);
+  }
+  studyPanelRemove(a: Row) {
+    return this.ledger.studyPanelRemove(a);
   }
   studyDelete(a: Row) {
     return this.ledger.studyDelete(a.project, a.id);
@@ -2773,6 +2794,7 @@ export class Store {
         verdict: verdictOf(JSON.parse(row.tags || '[]'), lineage),
         study: typeof lineage?.study === 'string' && lineage.study ? (lineage.study as string) : null,
         plans: plansOf(row.id, lineage?.plan),
+        lineage,
       };
     };
     const runs = (
@@ -2938,10 +2960,11 @@ export class Store {
   }
   /**
    * One study with its versions, its arms measured against its baseline (recent means over the
-   * lineage window, their differences, and the config keys each changes), its plans without a
-   * run yet, what it waits on and the claims made from it (study_get).
+   * lineage window, their differences matched by progress, and the config keys each changes),
+   * its plans without a run yet, what it waits on and the claims made from it (study_get). A
+   * job: it yields between runs, so logging keeps flowing while it reads their histories.
    */
-  studyGet(a: Row) {
+  *studyGet(a: Row): Generator<void, Row> {
     const study = this.ledger.studyRecord(a.project, a.id);
     if (!study) throw managementError('LEDGER_NOT_FOUND', `Study not found: ${a.id}`, { id: a.id }, 404);
     const index = this.studyIndex(a.project),
@@ -2952,21 +2975,29 @@ export class Store {
       metrics: string[] = summary.metrics_effective,
       ignore = [...settings.ignoreKeys, ...settings.parentKeys, ...settings.identityKeys],
       read = this.db.prepare(
-        `SELECT config,json_extract(summary,?) progress${settings.budgetKey ? ',json_extract(config,?) budget' : ''} FROM runs WHERE id=?`,
+        `SELECT config,revision,json_extract(summary,?) progress${settings.budgetKey ? ',json_extract(config,?) budget' : ''} FROM runs WHERE id=?`,
       ),
-      finite = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-    const measured = members.map((member) => {
-      const row = read.get(
+      finite = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null),
+      text = (value: unknown) => (typeof value === 'string' && value ? value : null),
+      object = (value: unknown) =>
+        value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : null;
+    yield;
+    const measured = [],
+      revisions = new Map<string, number>();
+    for (const member of members) {
+      // A run purged since the members were read reads as having no config.
+      const row = (read.get(
           '$."' + settings.progressKey.replace(/"/g, '""') + '"',
           ...(settings.budgetKey ? [configPath(settings.budgetKey)] : []),
           member.run.id,
-        ) as Row,
+        ) ?? {}) as Row,
         values: Record<string, number | null> = {};
+      if (typeof row.revision === 'number') revisions.set(member.run.id, row.revision);
       for (const metric of metrics) {
         const recent = this.history.lastValues(member.run.id, metric, settings.window);
         values[metric] = recent.length ? recent.reduce((sum, value) => sum + value, 0) / recent.length : null;
       }
-      return {
+      measured.push({
         member,
         values,
         config: flattenConfig(configValues(JSON.parse(row.config || '{}'))),
@@ -2974,35 +3005,79 @@ export class Store {
           finite(row.progress) ??
           (settings.progressKey ? (this.history.lastPoint(member.run.id, settings.progressKey)?.value ?? null) : null),
         budget: finite(row.budget),
-      };
-    });
-    const base = measured.find((item) => item.member.role === 'baseline');
-    const arms = measured.map(({ member, values, config, progress, budget }) => {
-      const changes = base && member.role !== 'baseline' ? diffConfigs(base.config, config, ignore) : [];
-      return {
+      });
+      yield;
+    }
+    const base = measured.find((item) => item.member.role === 'baseline'),
+      configs = new Map(measured.map((item) => [item.member.run.id, item.config])),
+      plans = new Map(index.plans.map((plan) => [plan.id, plan])),
+      // Whether a run's progress ever went back needs its whole progress series, so the answer
+      // is kept until its history changes.
+      matched = new ProgressMatch(this.history, settings.progressKey, settings.window, (run) => {
+        const decreases = () => this.history.decreases(run, settings.progressKey),
+          revision = revisions.get(run);
+        return revision === undefined
+          ? decreases()
+          : this.remembered(
+              JSON.stringify(['decreases', run, revision, settings.progressKey]),
+              decreases,
+              (found) => 64 + found.length * 32,
+            );
+      }),
+      changeList = (changes: ReturnType<typeof diffConfigs>) => ({
+        count: changes.length,
+        items: changes.slice(0, 200),
+      });
+    const arms = [];
+    for (const { member, values, config, progress, budget } of measured) {
+      const deltas: Record<string, ReturnType<ProgressMatch['delta']> | null> = {};
+      for (const metric of metrics) {
+        deltas[metric] =
+          base && member.role !== 'baseline'
+            ? matched.delta(member.run.id, base.member.run.id, metric, values[metric], base.values[metric])
+            : null;
+        // A resumed run reads the metric's whole series, so other work goes between metrics.
+        yield;
+      }
+      const lineage = member.run.lineage as Row | null,
+        plan = member.plan ?? member.run.plans[0]?.id ?? null,
+        logged = object(lineage?.parent),
+        reference = text(logged?.run_id) ?? text(logged?.run_name),
+        found = reference
+          ? (index.run(reference) ??
+            index.run(a.project + '/' + reference) ??
+            index.runs.find((run) => run.display_name === reference))
+          : undefined,
+        // A run naming itself resumes in place, so it has no parent.
+        parent =
+          reference && found?.id !== member.run.id
+            ? { id: found?.id ?? null, display_name: found?.display_name ?? reference, update: finite(logged!.update) }
+            : null,
+        parentConfig =
+          parent?.id && parent.id !== base?.member.run.id ? configs.get(parent.id) : undefined;
+      arms.push({
         id: member.run.id,
         display_name: member.run.display_name,
         state: member.run.state,
         job_type: member.run.job_type,
         role: member.role,
         via: member.via,
-        plan: member.plan ?? member.run.plans[0]?.id ?? null,
+        plan,
         verdict: member.run.verdict,
+        verdict_reason: text(object(lineage?.verdict)?.reason),
+        change: text(plan ? plans.get(plan)?.change : null) ?? text(lineage?.change),
+        result: text(lineage?.result),
+        parent,
         progress,
         budget,
         values,
-        deltas: Object.fromEntries(
-          metrics.map((metric) => [
-            metric,
-            base && values[metric] !== null && base.values[metric] !== null
-              ? values[metric]! - base.values[metric]!
-              : null,
-          ]),
-        ),
-        changes: { count: changes.length, keys: changes.slice(0, 6).map((change) => change.key) },
+        deltas,
+        changes: changeList(base && member.role !== 'baseline' ? diffConfigs(base.config, config, ignore) : []),
+        parent_changes: parentConfig ? changeList(diffConfigs(parentConfig, config, ignore)) : null,
         note: member.note,
-      };
-    });
+      });
+      yield;
+    }
     const position = new Map(this.waiting(index.plans).map((plan, place) => [plan.id, place + 1]));
     return {
       study: summary,

@@ -204,3 +204,48 @@ test('late inserts split oversized point and stream blocks without overlapping t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+test('bounded reads find points before and after a step and the step of a value, in blocks and the tail', () => {
+  mkdirSync('tmp/storage-tests', { recursive: true });
+  const dir = mkdtempSync('tmp/storage-tests/bounded-'),
+    s = new Store(dir),
+    id = s.upsert({ entity: 'synthetic', project: 'bounded', name: 'run' }).id,
+    h = s.history,
+    k = h.runKey(id),
+    m = h.ensureMetricId('progress');
+  try {
+    // Steps 0..2999 by 1 hold 10 * step: two sealed blocks, then a tail.
+    h.transaction(() => {
+      for (let i = 0; i < 2048; i++) h.pointPut(k, m, i, i * 10);
+      h.finishWrites(k);
+      h.sealRun(k, { until: Infinity, points: Infinity, lines: Infinity }, true);
+    });
+    h.transaction(() => {
+      for (let i = 2048; i < 3000; i++) h.pointPut(k, m, i, i * 10);
+      h.finishWrites(k);
+    });
+    assert.ok(s.db.prepare('SELECT count(*) n FROM point_blocks').get().n >= 2);
+    assert.ok(s.db.prepare('SELECT count(*) n FROM point_tail').get().n > 0);
+    const steps = (points) => points.map((point) => point.step);
+    assert.deepEqual(steps(h.lastPoints(id, 'progress', 3)), [2997, 2998, 2999]);
+    // Across the tail and a block, and inside a block.
+    assert.deepEqual(steps(h.lastPoints(id, 'progress', 3, 2049)), [2046, 2047, 2048]);
+    assert.deepEqual(steps(h.lastPoints(id, 'progress', 2, 1025)), [1023, 1024]);
+    assert.deepEqual(h.lastPoints(id, 'progress', 2, 0), []);
+    assert.deepEqual(steps(h.firstPoints(id, 'progress', 3)), [0, 1, 2]);
+    assert.deepEqual(steps(h.firstPoints(id, 'progress', 3, 2046)), [2047, 2048, 2049]);
+    assert.deepEqual(h.firstPoints(id, 'progress', 3, 2999), []);
+    assert.deepEqual(h.lastPoints(id, 'progress', 1, 1500)[0], { step: 1499, value: 14990 });
+    // The last step at or below a value and the first at or above it.
+    assert.equal(h.stepAtValue(id, 'progress', 15005, 'below'), 1500);
+    assert.equal(h.stepAtValue(id, 'progress', 15005, 'above'), 1501);
+    assert.equal(h.stepAtValue(id, 'progress', 25000, 'below'), 2500);
+    assert.equal(h.stepAtValue(id, 'progress', 25000, 'above'), 2500);
+    assert.equal(h.stepAtValue(id, 'progress', 20475, 'above'), 2048);
+    assert.equal(h.stepAtValue(id, 'progress', -1, 'below'), null);
+    assert.equal(h.stepAtValue(id, 'progress', 40000, 'above'), null);
+    assert.equal(h.stepAtValue(id, 'missing', 1, 'below'), null);
+  } finally {
+    s.db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -800,6 +800,111 @@ export class HistoryStore {
       }
     return values.reverse();
   }
+  /**
+   * A series' last `count` points before step `before` (all of them by default), oldest first,
+   * decoding only the blocks they are in.
+   */
+  lastPoints(run: Key, metric: Key, count: number, before = Infinity): Point[] {
+    const r = this.run(run),
+      m = this.metric(metric),
+      points = this.sql(
+        'SELECT step,value FROM point_tail WHERE run=? AND metric=? AND step<? ORDER BY step DESC LIMIT ?',
+      ).all(r, m, before, count) as Point[];
+    // The tail may hold points older than a sealed block, so both are read and merged.
+    let found = 0;
+    for (const block of this.sql(
+      'SELECT * FROM point_blocks WHERE run=? AND metric=? AND first<? ORDER BY first DESC',
+    ).iterate(r, m, before) as Iterable<PointBlock>) {
+      const { steps, values } = decodePoints(block);
+      for (let index = steps.length - 1; index >= 0 && found < count; index--)
+        if (steps[index] < before) {
+          points.push({ step: steps[index], value: values[index] });
+          found++;
+        }
+      if (found >= count) break;
+    }
+    return points
+      .sort((a, b) => b.step - a.step)
+      .slice(0, count)
+      .reverse();
+  }
+  /** A series' first `count` points after step `after` (all of them by default), oldest first. */
+  firstPoints(run: Key, metric: Key, count: number, after = -Infinity): Point[] {
+    const r = this.run(run),
+      m = this.metric(metric),
+      points = this.sql(
+        'SELECT step,value FROM point_tail WHERE run=? AND metric=? AND step>? ORDER BY step LIMIT ?',
+      ).all(r, m, after, count) as Point[];
+    let found = 0;
+    for (const block of this.sql(
+      'SELECT * FROM point_blocks WHERE run=? AND metric=? AND last>? ORDER BY first',
+    ).iterate(r, m, after) as Iterable<PointBlock>) {
+      const { steps, values } = decodePoints(block);
+      for (let index = 0; index < steps.length && found < count; index++)
+        if (steps[index] > after) {
+          points.push({ step: steps[index], value: values[index] });
+          found++;
+        }
+      if (found >= count) break;
+    }
+    return points.sort((a, b) => a.step - b.step).slice(0, count);
+  }
+  /**
+   * The step of a series' last point whose value is at most `value` (`below`), or of its first
+   * point whose value is at least `value` (`above`); null when there is none. Blocks are
+   * chosen by their value range, so only one is decoded.
+   */
+  stepAtValue(run: Key, metric: Key, value: number, side: 'below' | 'above'): number | null {
+    const r = this.run(run),
+      m = this.metric(metric),
+      below = side === 'below',
+      tail = (
+        this.sql(
+          below
+            ? 'SELECT max(step) step FROM point_tail WHERE run=? AND metric=? AND value<=?'
+            : 'SELECT min(step) step FROM point_tail WHERE run=? AND metric=? AND value>=?',
+        ).get(r, m, value) as Row
+      ).step as number | null;
+    const block = this.sql(
+      below
+        ? 'SELECT * FROM point_blocks WHERE run=? AND metric=? AND min_value<=? ORDER BY first DESC LIMIT 1'
+        : 'SELECT * FROM point_blocks WHERE run=? AND metric=? AND max_value>=? ORDER BY first LIMIT 1',
+    ).get(r, m, value) as PointBlock | undefined;
+    let step: number | null = null;
+    if (block) {
+      const decoded = decodePoints(block);
+      if (below) {
+        for (let index = decoded.steps.length - 1; index >= 0 && step === null; index--)
+          if (decoded.values[index] <= value) step = decoded.steps[index];
+      } else {
+        const index = decoded.values.findIndex((item) => item >= value);
+        if (index >= 0) step = decoded.steps[index];
+      }
+    }
+    if (step === null) return tail;
+    if (tail === null) return step;
+    return below ? Math.max(step, tail) : Math.min(step, tail);
+  }
+  /**
+   * The points at which a series falls below the finite value before it, oldest first: where a
+   * run's progress went back, as on a resume from an earlier checkpoint. Reads the whole series.
+   */
+  decreases(run: Key, metric: Key): Point[] {
+    const { steps, values } = this.series(run, metric),
+      found: Point[] = [],
+      order = Array.from(steps.keys());
+    // A late point in the tail may be older than a sealed block.
+    if (steps.some((step, index) => index > 0 && step < steps[index - 1]))
+      order.sort((a, b) => steps[a] - steps[b]);
+    let previous = -Infinity;
+    for (const index of order) {
+      const value = values[index];
+      if (!Number.isFinite(value)) continue;
+      if (value < previous) found.push({ step: steps[index], value });
+      previous = value;
+    }
+    return found;
+  }
   lastPoint(run: Key, metric: Key): Point | null {
     const r = this.run(run),
       m = this.metric(metric);
