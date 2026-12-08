@@ -554,9 +554,16 @@ try {
     'inconclusive',
   );
   elsewhere = true;
+  // The Knowledge page takes the parameters off its URL once it has read them, so the URL is
+  // caught as the page navigates to it.
+  let distillURL = '';
+  const distilled = page.waitForEvent('framenavigated', {
+    predicate: (frame) =>
+      frame === page.mainFrame() && /\/knowledge\?/.test((distillURL = frame.url())),
+  });
   await prompt.getByRole('button', { name: 'Distill claim' }).click();
-  await expect(page).toHaveURL(/\/knowledge\?/);
-  const distill = new URL(page.url()).searchParams;
+  await distilled;
+  const distill = new URL(distillURL).searchParams;
   assert.equal(distill.get('new'), '1');
   assert.equal(distill.get('study'), 'wider-heads');
   assert.equal(distill.get('area'), 'Model');
@@ -621,9 +628,11 @@ try {
   await expect(checkNotes.locator('a[data-ref-kind="claim"]')).toHaveCount(0);
   checks.push('A repeated embed shows once per line; reference links resolve across embeds');
 
-  // Changing a default chart stores the defaults with the changed one in its place; the study's
-  // reload links a claim made since.
+  // Changing a default chart stores the defaults with the changed one in its place, and an open
+  // edit of the current state follows both writes; the study's reload links a claim made since.
   await call('claim_save', { project, id: 'late-claim', title: 'Late', status: 'established' });
+  await dossier.getByRole('button', { name: 'Edit current state' }).click();
+  await dossier.getByLabel('Current state (Markdown)').fill('Saved after the chart writes.');
   const firstRate = checkNotes.locator('[data-report-panel="audit-rate"]').first();
   await firstRate.hover();
   await firstRate.getByRole('button', { name: 'Panel settings', exact: true }).click();
@@ -636,7 +645,11 @@ try {
     (await call('study_get', { project, id: 'report-checks' })).study.panels.map((item) => item.id);
   assert.deepEqual(await checkOrder(), ['audit-rate', 'loss']);
   await expect(checkNotes.locator('a[data-ref-kind="claim"]')).toHaveText('late-claim');
-  checks.push('An edited default chart keeps its place; a reload links a claim made since');
+  await dossier.getByRole('button', { name: 'Save current state' }).click();
+  await expect(dossier.locator('.studies-summary')).toContainText('Saved after the chart writes.');
+  checks.push(
+    'An edited default chart keeps its place, an open edit follows the writes, and a reload links a claim made since',
+  );
 
   // A panel action of this page keeps an open notes draft saving; a change made elsewhere
   // still makes it conflict.
@@ -664,7 +677,18 @@ try {
   await checkNotes.getByRole('button', { name: 'Save notes' }).click();
   await expect(dossier.getByText('This study changed')).toBeVisible();
   await checkNotes.getByRole('button', { name: 'Cancel' }).click();
-  checks.push('Own panel writes keep a notes draft saving; a change elsewhere still conflicts');
+  // The conclude form saves against the version shown when it is submitted.
+  await dossier.getByRole('button', { name: 'Status: Active' }).click();
+  await page.getByRole('menuitem', { name: 'Concluded' }).click();
+  const concludeForm = dossier.locator('.studies-conclude');
+  await concludeForm.getByText('Adopted', { exact: true }).click();
+  await duplicateLoss();
+  await expect.poll(checkOrder).toContain('loss-4');
+  await concludeForm.getByRole('button', { name: 'Conclude study' }).click();
+  await expect(dossier.getByRole('button', { name: 'Outcome: Adopted' })).toBeVisible();
+  checks.push(
+    'Own panel writes keep notes and conclude saving; a change elsewhere still conflicts',
+  );
 
   // Deleting one of several default charts stores the others; a lone default chart offers no
   // Delete.
@@ -700,6 +724,16 @@ try {
   await expect(page.getByRole('menuitem', { name: 'Delete panel', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   checks.push('Deleting a default chart stores the others; a lone default chart has no Delete');
+
+  // A link to a study opens its status tab, though opening it reloads the list too.
+  await page.goto(`${origin}/${project}/studies?study=cosine-lr`);
+  await expect(dossier.locator('#studies-title')).toHaveText('Cosine learning rate');
+  await expect(controls.getByRole('tab', { name: /^Backlog/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(rows.filter({ hasText: 'Cosine learning rate' })).toBeVisible();
+  checks.push('A link to a study opens on its status tab');
 
   // Phone width: filters move into a popover; the dossier takes the page with a Back button.
   await page.setViewportSize({ width: 390, height: 844 });

@@ -104,9 +104,12 @@ export class ProgressMatch {
    */
   private line(run: string, metric: string): Paired[] | null {
     const { steps, values } = this.history.series(run, metric),
+      // A late point in the tail may be older than a sealed block.
       points = this.paired(
         run,
-        Array.from(steps, (step, index) => ({ step, value: values[index] })),
+        Array.from(steps, (step, index) => ({ step, value: values[index] })).sort(
+          (a, b) => a.step - b.step,
+        ),
       ),
       resets = this.resets(run),
       kept: Paired[] = [];

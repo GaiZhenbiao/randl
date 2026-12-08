@@ -260,7 +260,8 @@
     pending: ReturnType<typeof setTimeout> | undefined;
   async function refresh() {
     lastRefresh = Date.now();
-    await (open ? loadDetail(open) : loadList());
+    // loadDetail reloads the list once the first load has given one.
+    await Promise.all([open ? loadDetail(open) : null, !open || !studies ? loadList() : null]);
   }
   // A run changed (new history, a new state): refresh, at most every fifteen seconds.
   const refreshInterval = 15_000;
@@ -376,7 +377,8 @@
     loadedFor = id;
     const request = ++detailRequest;
     void loadClaimIds();
-    const listed = loadList();
+    // The page's first list load is its own, which opens a linked study's status tab.
+    const listed = studies ? loadList() : null;
     try {
       const result: StudyDetail = await tool('study_get', { project, id });
       if (request === detailRequest) {

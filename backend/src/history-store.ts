@@ -891,9 +891,13 @@ export class HistoryStore {
    */
   decreases(run: Key, metric: Key): Point[] {
     const { steps, values } = this.series(run, metric),
-      found: Point[] = [];
+      found: Point[] = [],
+      order = Array.from(steps.keys());
+    // A late point in the tail may be older than a sealed block.
+    if (steps.some((step, index) => index > 0 && step < steps[index - 1]))
+      order.sort((a, b) => steps[a] - steps[b]);
     let previous = -Infinity;
-    for (let index = 0; index < steps.length; index++) {
+    for (const index of order) {
       const value = values[index];
       if (!Number.isFinite(value)) continue;
       if (value < previous) found.push({ step: steps[index], value });
