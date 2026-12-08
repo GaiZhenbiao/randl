@@ -6,8 +6,10 @@ import { expect as baseExpect } from '@playwright/test';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
 // The Studies page with a synthetic project: status tabs with counts, the area filter and
-// search, a study's dossier (its baseline first, then arms with deltas and a queued plan, one
-// chart, verdicts, attached diagnostics, notes edited in place with a conflict, concluding and
+// search, a study's dossier (header pills, the current state edited in place, its baseline
+// first, then arms with their change, parent, result and deltas at matched updates and a
+// queued plan, config changes in a popover, arm visibility, one chart, verdict pills, metric
+// formats, attached diagnostics, notes edited in place with a conflict, concluding and
 // distilling a claim), and the bridges from Lineage and the run page.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-studies-browser-'));
@@ -53,11 +55,23 @@ try {
   };
   const base = await seed('v1_base', { lineage: { parent: null }, values: [0.4, 0.5, 0.6] });
   const wide = await seed('v2_wide', {
-    lineage: { parent: { run_id: 'v1_base', update: 300 }, study: 'wider-heads', width: 2 },
+    lineage: {
+      parent: { run_id: 'v1_base', update: 300 },
+      study: 'wider-heads',
+      width: 2,
+      change: 'Wider heads, width 2',
+      result: 'Holds more boxes',
+    },
     values: [0.5, 0.6, 0.8],
   });
+  // v3 grows from v2, so its changes are shown against v2 first; its lineage block rejects it.
   const slow = await seed('v3_slow', {
-    lineage: { parent: { run_id: 'v1_base', update: 300 }, study: 'wider-heads', width: 3 },
+    lineage: {
+      parent: { run_id: 'v2_wide', update: 300 },
+      study: 'wider-heads',
+      width: 3,
+      verdict: { status: 'rejected', reason: 'Slower to converge' },
+    },
     values: [0.3, 0.4, 0.5],
     state: 'running',
   });
@@ -220,11 +234,18 @@ try {
   await expect(armRows.nth(3)).toContainText(/Queued|Planned/);
   const wideArm = dossier.locator(`tr[data-arm="${wide}"]`),
     slowArm = dossier.locator(`tr[data-arm="${slow}"]`);
-  await expect(wideArm.locator('.studies-delta')).toHaveText('+0.15');
+  // Deltas are matched by progress: the arm's last points against the baseline at the same update.
+  await expect(wideArm.locator('.studies-delta')).toHaveText('+0.15 @ u300');
   await expect(wideArm.locator('.studies-delta')).toHaveClass(/better/);
-  await expect(slowArm.locator('.studies-delta')).toHaveText('−0.1');
+  await expect(wideArm.locator('.studies-delta')).toHaveAttribute('title', /matched update 300/);
+  await expect(slowArm.locator('.studies-delta')).toHaveText('−0.1 @ u300');
   await expect(slowArm.locator('.studies-delta')).toHaveClass(/worse/);
-  await expect(wideArm).toContainText('width');
+  // The change, the parent cue and the result stand in for raw config keys.
+  await expect(wideArm.locator('.studies-change-text')).toHaveText('Wider heads, width 2');
+  await expect(wideArm.locator('.studies-arm-sub')).toHaveText('from v1_base @ u300');
+  await expect(wideArm.locator('.studies-arm-result')).toHaveText('Holds more boxes');
+  await expect(slowArm.locator('.studies-arm-sub')).toHaveText('from v2_wide @ u300');
+  await expect(slowArm.locator('.studies-arm-sub a')).toHaveAttribute('href', /runs\/v2_wide/);
   // A running arm that logs more history updates in place, chart included.
   const live = await server.app.inject({
     method: 'POST',
@@ -246,12 +267,86 @@ try {
     },
   });
   assert.equal(live.statusCode, 200);
-  await expect(slowArm.locator('.studies-delta')).toHaveText('+0.35', { timeout: 20000 });
-  await expect(slowArm.locator('.studies-delta')).toHaveClass(/better/);
+  // The recent mean follows the new points; the delta stays at the last update the baseline
+  // reached, so it does not move.
+  await expect(slowArm.locator('td.studies-num > span').first()).toHaveText('0.9', {
+    timeout: 20000,
+  });
+  await expect(slowArm.locator('.studies-delta')).toHaveText('−0.1 @ u300');
   await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
   await expect(dossier.locator('.studies-waits')).toHaveCount(0);
   checks.push(
-    'The dossier lists the baseline first, arms with signed deltas, then the queued plan; a running arm updates live',
+    'The dossier lists the baseline first, arms with change, parent, result and deltas at a matched update, then the queued plan; a running arm updates live',
+  );
+
+  // Config changes open in a popover: against the parent arm first, then the baseline.
+  await expect(wideArm.locator('.studies-keys')).toHaveText(/^\d+ keys?$/);
+  await slowArm.locator('.studies-keys').click();
+  const changes = page.getByRole('dialog', { name: 'Config changes of v3_slow' });
+  await expect(slowArm.locator('.studies-keys')).toHaveText(/^\d+ keys? vs parent$/);
+  const widthChange = changes.locator('li', { hasText: /^width/ });
+  await expect(widthChange.locator('.studies-change-values')).toHaveText('2→3');
+  await changes.getByRole('tab', { name: 'vs baseline v1_base' }).click();
+  await expect(widthChange.locator('.studies-change-values')).toHaveText('1→3');
+  await page.keyboard.press('Escape');
+  await expect(changes).toBeHidden();
+  checks.push(
+    'An arm’s config changes open against its parent arm, with the baseline a switch away',
+  );
+
+  // Header pills change status, area and priority from small menus.
+  await expect(dossier.getByRole('button', { name: 'Status: Active' })).toBeVisible();
+  await dossier.getByRole('button', { name: 'Area: Model' }).click();
+  await page.getByRole('menuitem', { name: 'Optimizer' }).click();
+  await expect(dossier.getByRole('button', { name: 'Area: Optimizer' })).toBeVisible();
+  await dossier.getByRole('button', { name: 'Priority: Medium priority' }).click();
+  await page.getByRole('menuitem', { name: 'High priority' }).click();
+  await expect(dossier.getByRole('button', { name: 'Priority: High priority' })).toBeVisible();
+  let stored = (await call('study_get', { project, id: 'wider-heads' })).study;
+  assert.equal(stored.area, 'Optimizer');
+  assert.equal(stored.priority, 'high');
+  await dossier.getByRole('button', { name: 'Area: Optimizer' }).click();
+  await page.getByRole('menuitem', { name: 'Model' }).click();
+  await expect(dossier.getByRole('button', { name: 'Area: Model' })).toBeVisible();
+  checks.push('Header pills change the area and priority from their menus');
+
+  // The current state sits at the top and is edited in place.
+  const callout = dossier.locator('.studies-callout');
+  await expect(callout).toContainText('No current state yet');
+  await callout.getByRole('button', { name: 'Edit current state' }).first().click();
+  await callout.getByRole('textbox').fill('Width 2 holds **more** boxes so far.');
+  await callout.getByRole('button', { name: 'Save current state' }).click();
+  await expect(callout.locator('strong')).toHaveText('more');
+  stored = (await call('study_get', { project, id: 'wider-heads' })).study;
+  assert.equal(stored.summary, 'Width 2 holds **more** boxes so far.');
+  checks.push('The current state renders as Markdown at the top and saves in place');
+
+  // Visibility: Hide rejected unticks the rejected arm, kept per study in this browser.
+  const hiddenKey = `randl:study-hidden:${project}:wider-heads`;
+  const slowShown = slowArm.getByRole('checkbox', { name: 'Show v3_slow in the chart' });
+  await expect(slowShown).toBeChecked();
+  await dossier.getByRole('button', { name: 'Hide rejected' }).click();
+  await expect(slowShown).not.toBeChecked();
+  await expect(slowArm).toHaveClass(/hidden-arm/);
+  await expect(dossier.getByRole('button', { name: 'Hide rejected' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  assert.deepEqual(JSON.parse(await page.evaluate((key) => localStorage.getItem(key), hiddenKey)), [
+    slow,
+  ]);
+  await page.reload();
+  await expect(slowShown).not.toBeChecked();
+  await dossier.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(slowShown).toBeChecked();
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), hiddenKey), null);
+  await wideArm.getByRole('checkbox', { name: 'Show v2_wide in the chart' }).uncheck();
+  assert.deepEqual(JSON.parse(await page.evaluate((key) => localStorage.getItem(key), hiddenKey)), [
+    wide,
+  ]);
+  await wideArm.getByRole('checkbox', { name: 'Show v2_wide in the chart' }).check();
+  checks.push(
+    'Arm checkboxes and Hide rejected or All choose the charted arms, kept in localStorage',
   );
 
   // One chart of the baseline and the arms; a second pinned metric adds a switcher.
@@ -271,18 +366,43 @@ try {
   await expect(dossier.locator('.studies-chart .chart-title')).toHaveText('loss');
   checks.push('One chart plots the baseline and arms; pinning a metric adds it to the switcher');
 
-  // A verdict is the run's verdict:* tag.
-  await wideArm.getByRole('combobox', { name: 'Verdict of v2_wide' }).selectOption('adopted');
+  // A verdict is the run's verdict:* tag, set from the verdict pill's menu; a lineage verdict's
+  // reason is the pill's title.
+  await expect(slowArm.getByRole('button', { name: /^Verdict of v3_slow/ })).toHaveText('Rejected');
+  await expect(slowArm.getByRole('button', { name: /^Verdict of v3_slow/ })).toHaveAttribute(
+    'title',
+    'Slower to converge',
+  );
+  await wideArm.getByRole('button', { name: 'Verdict of v2_wide: No verdict' }).click();
+  await page.getByRole('menuitem', { name: 'Adopted' }).click();
   await expect
     .poll(async () => {
       const { nodes } = await call('project_lineage', { id: project });
       return nodes.find((node) => node.id === wide).verdict;
     })
     .toBe('adopted');
-  await expect(wideArm.getByRole('combobox', { name: 'Verdict of v2_wide' })).toHaveValue(
-    'adopted',
+  await expect(wideArm.getByRole('button', { name: /^Verdict of v2_wide/ })).toHaveText('Adopted');
+  checks.push('The verdict pill sets the run’s verdict tag and shows a lineage verdict’s reason');
+
+  // Metric formats: a percent format shows the values and deltas as percentages.
+  await dossier.getByRole('button', { name: 'Pinned metrics' }).click();
+  const formats = page.getByRole('dialog', { name: 'Pinned metrics' });
+  await formats
+    .locator('li', { hasText: metric })
+    .getByRole('combobox', { name: 'Format' })
+    .selectOption('percent');
+  await expect(wideArm.locator('.studies-delta').first()).toHaveText('+15% @ u300');
+  await formats
+    .locator('li', { hasText: metric })
+    .getByRole('combobox', { name: 'Goal' })
+    .selectOption('min');
+  await expect(wideArm.locator('.studies-delta').first()).toHaveClass(/worse/);
+  assert.deepEqual(
+    (await call('study_get', { project, id: 'wider-heads' })).study.metric_options[metric],
+    { format: 'percent', goal: 'min' },
   );
-  checks.push('The verdict selector sets the run’s verdict tag');
+  await page.keyboard.press('Escape');
+  checks.push('Metric options set a percent format and a goal that colors the deltas');
 
   // Attached diagnostics fold away; they detach from their menu and attach from a picker.
   const evidence = dossier.locator('.studies-evidence');
@@ -333,13 +453,14 @@ try {
   checks.push('Queue plan opens the Plans editor on a new plan for the study');
 
   // Concluding asks for the outcome and decision, then offers to distill a claim.
-  await dossier.getByRole('combobox', { name: 'Status' }).selectOption('concluded');
+  await dossier.getByRole('button', { name: 'Status: Active' }).click();
+  await page.getByRole('menuitem', { name: 'Concluded' }).click();
   const conclude = dossier.locator('.studies-conclude');
   await expect(conclude.getByRole('button', { name: 'Conclude study' })).toBeDisabled();
   await conclude.getByText('Adopted', { exact: true }).click();
   await conclude.getByLabel('Decision').fill('Adopt width 2.');
   await conclude.getByRole('button', { name: 'Conclude study' }).click();
-  await expect(dossier.locator('.studies-fields .bx--tag')).toHaveText('Adopted');
+  await expect(dossier.getByRole('button', { name: 'Outcome: Adopted' })).toBeVisible();
   const prompt = dossier.locator('.studies-distill-prompt');
   await expect(prompt).toBeVisible();
   const concluded = (await call('study_get', { project, id: 'wider-heads' })).study;
