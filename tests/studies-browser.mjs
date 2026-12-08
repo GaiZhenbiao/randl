@@ -273,7 +273,7 @@ try {
     timeout: 20000,
   });
   await expect(slowArm.locator('.studies-delta')).toHaveText('−0.1 @ u300');
-  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
+  await expect(dossier.locator('.studies-panels canvas').first()).toBeVisible();
   await expect(dossier.locator('.studies-waits')).toHaveCount(0);
   checks.push(
     'The dossier lists the baseline first, arms with change, parent, result and deltas at a matched update, then the queued plan; a running arm updates live',
@@ -314,12 +314,37 @@ try {
   const callout = dossier.locator('.studies-callout');
   await expect(callout).toContainText('No current state yet');
   await callout.getByRole('button', { name: 'Edit current state' }).first().click();
-  await callout.getByRole('textbox').fill('Width 2 holds **more** boxes so far.');
+  await callout.getByRole('textbox').fill('v2_wide holds **more** boxes so far.');
   await callout.getByRole('button', { name: 'Save current state' }).click();
   await expect(callout.locator('strong')).toHaveText('more');
+  await expect(callout.locator('a[data-ref-kind="run"]')).toHaveText('v2_wide');
   stored = (await call('study_get', { project, id: 'wider-heads' })).study;
-  assert.equal(stored.summary, 'Width 2 holds **more** boxes so far.');
-  checks.push('The current state renders as Markdown at the top and saves in place');
+  assert.equal(stored.summary, 'v2_wide holds **more** boxes so far.');
+  checks.push('The current state renders as linked Markdown at the top and saves in place');
+
+  // The report's panels: one line chart per pinned metric, drawing the baseline and the arms
+  // shown in the table.
+  const panels = dossier.locator('.studies-panels');
+  const ratePanel = panels.locator('[data-report-panel="audit-rate"]');
+  await expect(panels.locator('[data-report-panel]')).toHaveCount(1);
+  await expect(ratePanel.locator('canvas').first()).toBeVisible();
+  const seriesNames = () =>
+    ratePanel.locator('[_echarts_instance_]').evaluate(async (host) => {
+      const url = performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .find((name) => /\/assets\/engine-[^/]+\.js/.test(name));
+      const module = await import(url);
+      const instance = Object.values(module)
+        .find((value) => value?.getInstanceByDom)
+        .getInstanceByDom(host);
+      return instance
+        .getOption()
+        .series.map((item) => String(item.name))
+        .filter((name) => /^v\d_/.test(name))
+        .sort();
+    });
+  await expect.poll(seriesNames).toEqual(['v1_base', 'v2_wide', 'v3_slow']);
 
   // Visibility: Hide rejected unticks the rejected arm, kept per study in this browser.
   const hiddenKey = `randl:study-hidden:${project}:wider-heads`;
@@ -328,6 +353,7 @@ try {
   await dossier.getByRole('button', { name: 'Hide rejected' }).click();
   await expect(slowShown).not.toBeChecked();
   await expect(slowArm).toHaveClass(/hidden-arm/);
+  await expect.poll(seriesNames).toEqual(['v1_base', 'v2_wide']);
   await expect(dossier.getByRole('button', { name: 'Hide rejected' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -345,26 +371,65 @@ try {
     wide,
   ]);
   await wideArm.getByRole('checkbox', { name: 'Show v2_wide in the chart' }).check();
+  await expect.poll(seriesNames).toEqual(['v1_base', 'v2_wide', 'v3_slow']);
   checks.push(
-    'Arm checkboxes and Hide rejected or All choose the charted arms, kept in localStorage',
+    'Arm checkboxes and Hide rejected or All choose the arms the panels draw, kept in localStorage',
   );
 
-  // One chart of the baseline and the arms; a second pinned metric adds a switcher.
-  await expect(dossier.locator('.studies-chart .chart')).toHaveCount(1);
-  await expect(dossier.locator('.studies-chart canvas').first()).toBeVisible();
+  // Hover coupling: a run hovered in a panel highlights its row; leaving clears it. A row the
+  // pointer is on publishes its own run, so it is not marked as focused from elsewhere.
+  const focusedRows = dossier.locator('.studies-arms tr.focused');
+  await expect(focusedRows).toHaveCount(0);
+  const box = await ratePanel.locator('canvas').first().boundingBox();
+  let hovered = null;
+  for (const y of [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]) {
+    for (const x of [0.85, 0.6, 0.4]) {
+      await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+      await page.waitForTimeout(60);
+      if ((await focusedRows.count()) === 1) {
+        hovered = await focusedRows.getAttribute('data-arm');
+        break;
+      }
+    }
+    if (hovered) break;
+  }
+  assert.ok([base, wide, slow].includes(hovered), `a panel hover focuses a row: ${hovered}`);
+  await page.mouse.move(2, 2);
+  await expect(focusedRows).toHaveCount(0);
+  await wideArm.hover();
+  await page.waitForTimeout(100);
+  await expect(focusedRows).toHaveCount(0);
+  await page.mouse.move(2, 2);
+  checks.push('Hovering a run in a panel highlights its arm row');
+
+  // Pinning a second metric adds its default chart.
   await dossier.getByRole('button', { name: 'Pinned metrics' }).click();
   const pins = page.getByRole('dialog', { name: 'Pinned metrics' });
   await pins.getByRole('combobox', { name: 'Pin a metric' }).fill('loss');
   await page.getByRole('option', { name: 'loss' }).click();
-  await expect(dossier.locator('.studies-chart').getByRole('tab', { name: 'loss' })).toBeVisible();
+  await expect(panels.locator('[data-report-panel="loss"]')).toHaveCount(1);
   assert.deepEqual((await call('study_get', { project, id: 'wider-heads' })).study.metrics, [
     metric,
     'loss',
   ]);
   await page.keyboard.press('Escape');
-  await dossier.locator('.studies-chart').getByRole('tab', { name: 'loss' }).click();
-  await expect(dossier.locator('.studies-chart .chart-title')).toHaveText('loss');
-  checks.push('One chart plots the baseline and arms; pinning a metric adds it to the switcher');
+  await expect(panels.locator('[data-report-panel="loss"] .chart-title')).toHaveText('loss');
+  checks.push('Pinning a metric adds its default chart to the panels');
+
+  // Add panel stores the default charts first, so they stay beside the new one.
+  await panels.getByRole('button', { name: 'Add panel', exact: true }).click();
+  const added = page.getByRole('dialog', { name: 'Add panel', exact: true });
+  await expect(added.locator('.metric-picker')).toHaveAttribute('aria-busy', 'false');
+  await added.getByRole('combobox', { name: 'Y metrics', exact: true }).fill('update');
+  await page.getByRole('option', { name: 'update', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await added.getByRole('button', { name: 'Save panel', exact: true }).click();
+  await expect(panels.locator('[data-report-panel]')).toHaveCount(3);
+  assert.deepEqual(
+    (await call('study_get', { project, id: 'wider-heads' })).study.panels.map((item) => item.id),
+    ['audit-rate', 'loss', 'update'],
+  );
+  checks.push('Add panel stores the default charts first and adds the new panel after them');
 
   // A verdict is the run's verdict:* tag, set from the verdict pill's menu; a lineage verdict's
   // reason is the pill's title.
@@ -442,6 +507,21 @@ try {
     'Changed elsewhere.',
   );
   checks.push('Notes edit in place; a conflicting save keeps the draft and saves after Reload');
+
+  // A `::panel[ID]` line embeds that panel in the notes, not again in the grid; run names link.
+  await call('study_save', {
+    project,
+    id: 'wider-heads',
+    notes: 'Before the chart, v3_slow lags.\n\n::panel[update]\n\nAfter the chart.',
+  });
+  await page.reload();
+  await expect(notes.locator('[data-report-panel="update"] [data-panel-id]')).toHaveCount(1);
+  await expect(panels.locator('[data-report-panel="update"]')).toHaveCount(0);
+  await expect(panels.locator('[data-report-panel]')).toHaveCount(2);
+  await notes.locator('a[data-ref-kind="run"]', { hasText: 'v3_slow' }).click();
+  await expect(page).toHaveURL(new RegExp(`/${project}/runs/v3_slow`));
+  await page.goto(`${origin}/${project}/studies?study=wider-heads`);
+  checks.push('Notes embed panels by ID and link run names to their runs');
 
   // Queue plan opens the Plans page's editor for this study.
   elsewhere = true;
