@@ -19,6 +19,27 @@ export type Source = {
   section?: string;
 };
 export type ClaimStatus = 'established' | 'ruled_out';
+/**
+ * A chart kept in a study's or claim's report: a workspace panel without its section, with the
+ * runs it shows (none means the report's default runs), its width and a caption. tools.ts checks
+ * it as panel_add does.
+ */
+export type ReportPanel = {
+  id: string;
+  plugin: string;
+  metric: string;
+  metrics?: string[];
+  title?: string;
+  settings?: Row;
+  expressions?: { name: string; expression: string }[];
+  runs?: string[];
+  width?: 'half' | 'full';
+  caption?: string;
+};
+/** How a study shows one metric: which way is better, a scale and a format. */
+export type MetricOption = { goal?: 'max' | 'min'; scale?: number | null; format?: 'number' | 'percent' };
+/** A study or claim holds at most this many report panels. */
+export const reportPanelLimit = 50;
 /** current: holds now; superseded: replaced by another claim; historical: true of an earlier setup. */
 export type ClaimValidity = 'current' | 'superseded' | 'historical';
 /** A piece of the project's knowledge: what was established or ruled out, citing its runs. */
@@ -41,6 +62,8 @@ export type Claim = {
   recipe_run: string | null;
   citations: Citation[];
   source: Source | null;
+  /** Charts shown with the claim. */
+  panels: ReportPanel[];
   /** The topic a claim had as a finding, kept as it was; never set by a save. */
   legacy_topic: string;
   /** Who first wrote it; later edits change `by`, never this. */
@@ -81,6 +104,12 @@ export type Study = {
   /** Plan fields kept for its next plan, such as those of an idea it was migrated from. */
   draft: Row | null;
   source: Source | null;
+  /** The current takeaway (Markdown), shown above the notes. */
+  summary: string;
+  /** Charts shown in its report. */
+  panels: ReportPanel[];
+  /** How each metric is shown, by metric key. */
+  metric_options: Record<string, MetricOption>;
   version: number;
   created: number;
   updated: number;
@@ -102,6 +131,9 @@ const studyFields = [
   'runs',
   'draft',
   'source',
+  'summary',
+  'panels',
+  'metric_options',
 ] as const;
 const studyDefaults = (id: string): Row => ({
   title: id,
@@ -118,9 +150,18 @@ const studyDefaults = (id: string): Row => ({
   runs: [],
   draft: null,
   source: null,
+  summary: '',
+  panels: [],
+  metric_options: {},
 });
-/** A study's stored record: its fields in their stored order. */
-const studyRecordOf = (study: Row) => Object.fromEntries(studyFields.map((key) => [key, study[key]]));
+/**
+ * A study's stored record: its fields in their stored order. A record stored before a field
+ * existed takes that field's default.
+ */
+const studyRecordOf = (study: Row) => {
+  const defaults = studyDefaults(study.id);
+  return Object.fromEntries(studyFields.map((key) => [key, study[key] !== undefined ? study[key] : defaults[key]]));
+};
 /** The server setting holding a project's areas. */
 export const areasSetting = (project: string) => 'areas:' + project;
 /** Thrown inside a transaction to roll back a dry run once its result is known. */
@@ -305,7 +346,7 @@ export class Ledger {
       const added = ensureTables(
         db,
         `
-        CREATE TABLE IF NOT EXISTS claims(project TEXT NOT NULL,id TEXT NOT NULL,area TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,validity TEXT NOT NULL DEFAULT 'current',superseded_by TEXT,study_id TEXT,recipe_run TEXT,citations TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',legacy_topic TEXT NOT NULL DEFAULT '',created_by TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,deleted REAL,PRIMARY KEY(project,id));
+        CREATE TABLE IF NOT EXISTS claims(project TEXT NOT NULL,id TEXT NOT NULL,area TEXT NOT NULL DEFAULT '',title TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,validity TEXT NOT NULL DEFAULT 'current',superseded_by TEXT,study_id TEXT,recipe_run TEXT,citations TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'null',panels TEXT NOT NULL DEFAULT '[]',legacy_topic TEXT NOT NULL DEFAULT '',created_by TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,deleted REAL,PRIMARY KEY(project,id));
         CREATE TABLE IF NOT EXISTS claim_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
         CREATE TABLE IF NOT EXISTS studies(project TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,version INTEGER NOT NULL,created REAL NOT NULL,updated REAL NOT NULL,by TEXT NOT NULL,PRIMARY KEY(project,id));
         CREATE TABLE IF NOT EXISTS study_versions(project TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,record TEXT NOT NULL,by TEXT NOT NULL,time REAL NOT NULL,PRIMARY KEY(project,id,version));
@@ -508,10 +549,13 @@ export class Ledger {
 
   // Studies: one current record per id, every version kept (also past a delete).
   private study(row: Row): Study {
+    const record = JSON.parse(row.record);
     return {
       project: row.project,
       id: row.id,
-      ...JSON.parse(row.record),
+      // A record stored before a field existed reads as having its default.
+      ...studyDefaults(row.id),
+      ...record,
       version: row.version,
       created: row.created,
       updated: row.updated,
@@ -626,6 +670,7 @@ export class Ledger {
       if (record.baseline && record.baseline !== base.baseline) this.refuseMissingRuns([record.baseline]);
       const had = new Set((base.runs as Row[]).map((item) => item.run));
       this.refuseMissingRuns((record.runs as Row[]).map((item) => item.run).filter((run) => !had.has(run)));
+      if (args.panels !== undefined) this.checkPanels(record.panels, base.panels);
       if (previous && JSON.stringify(record) === JSON.stringify(base))
         return { status: 'unchanged', study: previous };
       if (args.dryRun) return { status: previous ? 'updated' : 'created', dryRun: true };
@@ -665,6 +710,62 @@ export class Ledger {
       };
     })();
   }
+  /**
+   * Refuses a report whose panel ids repeat, that holds more than reportPanelLimit panels, or
+   * whose panels newly show a run that does not exist (one the stored panel of that id did
+   * not show), so a report keeps a run that later disappeared.
+   */
+  private checkPanels(panels: ReportPanel[], stored: ReportPanel[]) {
+    const ids = new Set<string>();
+    for (const panel of panels) {
+      if (ids.has(panel.id))
+        throw Object.assign(Error(`Two panels have the id ${panel.id}.`), { statusCode: 400 });
+      ids.add(panel.id);
+    }
+    if (panels.length > reportPanelLimit)
+      throw Object.assign(Error(`A report holds at most ${reportPanelLimit} panels.`), { statusCode: 400 });
+    const shown = new Map(stored.map((panel) => [panel.id, new Set(panel.runs ?? [])]));
+    this.refuseMissingRuns(
+      panels.flatMap((panel) => (panel.runs ?? []).filter((run) => !shown.get(panel.id)?.has(run))),
+    );
+  }
+  /**
+   * A report's panels with `panel` put in by its id: at `position` (0-based) when given, else
+   * in the place of the panel it replaces, else last.
+   */
+  private static placePanel(panels: ReportPanel[], panel: ReportPanel, position?: number) {
+    const at = panels.findIndex((item) => item.id === panel.id),
+      rest = panels.filter((item) => item.id !== panel.id);
+    rest.splice(Math.min(position ?? (at >= 0 ? at : rest.length), rest.length), 0, panel);
+    return rest;
+  }
+  /** Inserts or replaces one panel of a study's report by its id, without a version check. */
+  studyPanelSave(args: Row) {
+    return this.studyPanels(args, (panels) => Ledger.placePanel(panels, args.panel, args.position));
+  }
+  /** Removes one panel, by its id, from a study's report. */
+  studyPanelRemove(args: Row) {
+    return this.studyPanels(args, (panels) => panels.filter((panel) => panel.id !== args.panel));
+  }
+  private studyPanels(args: Row, change: (panels: ReportPanel[]) => ReportPanel[]) {
+    return this.db.transaction(() => {
+      const study = this.studyRecord(args.project, args.id);
+      if (!study) throw notFound('Study', args.id);
+      const panels = change(study.panels);
+      if (JSON.stringify(panels) === JSON.stringify(study.panels)) return { status: 'unchanged', study };
+      this.checkPanels(panels, study.panels);
+      if (args.dryRun) return { status: 'updated', dryRun: true };
+      return {
+        status: 'updated',
+        study: this.studyWrite(
+          args.project,
+          args.id,
+          { ...studyRecordOf(study), panels },
+          { by: args.by ?? '', previous: study },
+        ),
+      };
+    })();
+  }
   /** Deletes a study; its versions stay, and plans keep naming it. */
   studyDelete(project: string, id: string) {
     const changes = this.db
@@ -691,18 +792,19 @@ export class Ledger {
     return map;
   }
   private claim(row: Row, supersedes = this.supersededBy(row.project)): Claim {
-    const { deleted: _, citations, source, ...rest } = row;
+    const { deleted: _, citations, source, panels, ...rest } = row;
     return {
       ...rest,
       supersedes: supersedes.get(row.id) ?? [],
       citations: JSON.parse(citations),
       source: JSON.parse(source),
+      panels: JSON.parse(panels),
     } as Claim;
   }
-  /** A claim's settable fields as stored (citations and source as JSON text). */
+  /** A claim's settable fields as stored (citations, source and panels as JSON text). */
   private claimFields(row: Row) {
-    const { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source } = row;
-    return { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source };
+    const { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source, panels } = row;
+    return { area, title, body, status, validity, superseded_by, study_id, recipe_run, citations, source, panels };
   }
   /**
    * Stores a claim's fields as its next version: past both the stored row's version (a deleted
@@ -721,7 +823,7 @@ export class Ledger {
     // A deleted claim with the same id is replaced, keeping its versions.
     this.db
       .prepare(
-        'INSERT OR REPLACE INTO claims(project,id,area,title,body,status,validity,superseded_by,study_id,recipe_run,citations,source,legacy_topic,created_by,version,created,updated,by,deleted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)',
+        'INSERT OR REPLACE INTO claims(project,id,area,title,body,status,validity,superseded_by,study_id,recipe_run,citations,source,panels,legacy_topic,created_by,version,created,updated,by,deleted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)',
       )
       .run(
         project,
@@ -736,6 +838,7 @@ export class Ledger {
         next.recipe_run,
         next.citations,
         next.source,
+        next.panels,
         old?.legacy_topic ?? '',
         old?.created_by ?? by,
         version,
@@ -816,7 +919,10 @@ export class Ledger {
               : (this.recipe(args.project).current?.run ?? null),
         citations: JSON.stringify(args.citations ?? (old ? JSON.parse(old.citations) : [])),
         source: JSON.stringify(args.source !== undefined ? args.source : old ? JSON.parse(old.source) : null),
+        panels: JSON.stringify(args.panels ?? (old ? JSON.parse(old.panels) : (inherited.panels ?? []))),
       };
+      if (args.panels !== undefined)
+        this.checkPanels(args.panels, old ? JSON.parse(old.panels) : (inherited.panels ?? []));
       if (
         old &&
         (Object.keys(next) as (keyof typeof next)[]).every((key) => next[key] === old[key])
@@ -866,6 +972,7 @@ export class Ledger {
           area: old.area,
           status: old.status,
           study_id: old.study_id,
+          panels: JSON.parse(old.panels),
         }),
         replaced = this.claimSave({
           project: args.project,
@@ -878,6 +985,36 @@ export class Ledger {
         status: made.status === 'unchanged' && replaced.status === 'unchanged' ? 'unchanged' : 'superseded',
         claim: this.claimGet(args.project, args.new_id).claim,
         superseded: this.claimGet(args.project, args.id).claim,
+      };
+    })();
+  }
+  /** Inserts or replaces one panel of a claim by its id, without a version check. */
+  claimPanelSave(args: Row) {
+    return this.claimPanels(args, (panels) => Ledger.placePanel(panels, args.panel, args.position));
+  }
+  /** Removes one panel, by its id, from a claim. */
+  claimPanelRemove(args: Row) {
+    return this.claimPanels(args, (panels) => panels.filter((panel) => panel.id !== args.panel));
+  }
+  private claimPanels(args: Row, change: (panels: ReportPanel[]) => ReportPanel[]) {
+    return this.db.transaction(() => {
+      const row = this.claimRow(args.project, args.id);
+      if (!row) throw notFound('Claim', args.id);
+      const stored: ReportPanel[] = JSON.parse(row.panels),
+        panels = change(stored);
+      if (JSON.stringify(panels) === row.panels) return { status: 'unchanged', claim: this.claim(row) };
+      this.checkPanels(panels, stored);
+      if (args.dryRun) return { status: 'updated', dryRun: true };
+      return {
+        status: 'updated',
+        claim: this.claimWrite(
+          args.project,
+          args.id,
+          { ...this.claimFields(row), panels: JSON.stringify(panels) },
+          row,
+          args.by ?? '',
+          Date.now() / 1000,
+        ),
       };
     })();
   }
