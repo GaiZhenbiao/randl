@@ -57,15 +57,7 @@
   import { runFocus, setHoveredRuns } from './hover';
   import { api, ApiError, apiMessage, tool } from './api';
   import { t, number, date, dateMinute, type Message, type MessageKey } from './i18n';
-  import {
-    filterChoice,
-    interceptLink,
-    resultCount,
-    revealSelected,
-    runChoices,
-    runURL,
-    slug,
-  } from './ui';
+  import { filterChoice, interceptLink, resultCount, runChoices, runURL, slug } from './ui';
   import {
     formatMetric,
     shortKey,
@@ -362,10 +354,7 @@
     else return;
     event.preventDefault();
   }
-  let filtersAnchor = $state<HTMLElement | null>(null),
-    // Wide windows show the status tabs in the header; narrower ones above the study list.
-    windowWidth = $state(innerWidth);
-  const wideRail = $derived(windowWidth >= 1200);
+  let filtersAnchor = $state<HTMLElement | null>(null);
 
   // The open study's dossier.
   let detail = $state<StudyDetail | null>(null),
@@ -1083,20 +1072,20 @@
   const runItems = $derived(runChoices(runs));
 </script>
 
-<!-- The status tabs: in the header where it has room, otherwise above the study list. -->
-{#snippet statusSwitcher()}
-  <ContentSwitcher
-    size="sm"
-    selectedIndex={statuses.indexOf(tab)}
-    on:change={(event) => (tab = statuses[event.detail])}
-    >{#each statuses as status (status)}<Switch
-        text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
-      />{/each}</ContentSwitcher
-  >
-{/snippet}
-
+<!-- The status and area filters: in the header, or in the filter popover on phones. -->
 {#snippet filterSelects(inline: boolean)}
   <Select
+    size="sm"
+    {inline}
+    hideLabel={inline}
+    labelText={$t('studies.filter.status')}
+    selected={tab}
+    on:change={(event) => (tab = (event.target as HTMLSelectElement).value as StudyStatus)}
+    >{#each statuses as status (status)}<SelectItem
+        value={status}
+        text={$t('studies.tab', { status: $t(statusLabels[status]), count: counts[status] })}
+      />{/each}</Select
+  ><Select
     size="sm"
     {inline}
     hideLabel={inline}
@@ -1116,8 +1105,6 @@
   >
 {/snippet}
 
-<svelte:window bind:innerWidth={windowWidth} />
-
 <PageRail
   target={rail}
   label={$t('studies.controls')}
@@ -1134,8 +1121,7 @@
       aria-expanded={!!filtersAnchor}
       on:click={(event) =>
         (filtersAnchor = filtersAnchor ? null : (event.currentTarget as HTMLElement))}
-    />{:else}{#if wideRail}<div class="studies-tabs">{@render statusSwitcher()}</div>{/if}
-    {@render filterSelects(true)}{/if}
+    />{:else}{@render filterSelects(true)}{/if}
   <span class="page-rail-end"
     >{#if narrow}<Button
         size="small"
@@ -1251,12 +1237,9 @@
       style:--studies-list-width={listWidth ? listWidth + 'px' : undefined}
     >
       <section class="studies-list" aria-label={$t('studies.list')}>
-        {#if !wideRail}<div class="studies-tabs studies-list-tabs" use:revealSelected={tab}>
-            {@render statusSwitcher()}
-          </div>{/if}
         <div class="studies-list-bar lineage-muted">
           <span
-            >{shown.length === inTab
+            >{narrow ? $t(statusLabels[tab]) + ' · ' : ''}{shown.length === inTab
               ? $t('studies.count', { count: inTab })
               : $t('studies.countFiltered', { shown: shown.length, total: inTab })}</span
           ><ListSortControl
@@ -1669,7 +1652,7 @@
                         <th scope="col" class="studies-check"
                           ><span class="bx--assistive-text">{$t('studies.arms.shown')}</span></th
                         >
-                        <th scope="col">{$t('studies.arms.run')}</th>
+                        <th scope="col" class="studies-run-cell">{$t('studies.arms.run')}</th>
                         <th scope="col">{$t('studies.arms.state')}</th>
                         <th scope="col">{$t('studies.arms.change')}</th>
                         {#each metrics as metric (metric)}<th
@@ -2341,37 +2324,6 @@
     padding: 16px;
     color: var(--cds-text-02);
   }
-  .studies-tabs {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-  .studies-tabs :global(.bx--content-switcher) {
-    width: auto;
-  }
-  .studies-tabs :global(.bx--content-switcher-btn) {
-    flex: 0 0 auto;
-    width: auto;
-    white-space: nowrap;
-  }
-  /*
-   * Above the list the tabs scroll sideways when their labels outgrow the column, with a thin
-   * scrollbar where a pointer can hover to show that more follow.
-   */
-  .studies-list-tabs {
-    flex: none;
-    padding: 8px 16px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    border-bottom: 1px solid var(--cds-ui-03);
-  }
-  .studies-list-tabs :global(.bx--content-switcher) {
-    width: max-content;
-  }
-  @media (hover: none) {
-    .studies-list-tabs {
-      scrollbar-width: none;
-    }
-  }
   .studies-layout {
     position: relative;
     display: grid;
@@ -2488,6 +2440,7 @@
     container-type: inline-size;
   }
   .studies-study {
+    --page-gutter: 24px;
     padding: 0 24px 24px;
   }
   .studies-header {
@@ -2801,9 +2754,37 @@
     font-weight: 600;
     line-height: 22px;
   }
+  /*
+   * A table wider than the dossier scrolls sideways under its pinned checkbox and run columns.
+   */
   .studies-table-scroll {
     max-width: 100%;
     overflow-x: auto;
+    /* The pinned cells stack among themselves, below the sticky page header. */
+    isolation: isolate;
+  }
+  .studies-arms .studies-check,
+  .studies-arms .studies-run-cell {
+    position: sticky;
+    z-index: 1;
+    background: var(--cds-ui-01);
+  }
+  .studies-arms .studies-check {
+    left: 0;
+    box-sizing: border-box;
+    min-width: 28px;
+    max-width: 28px;
+  }
+  .studies-arms .studies-run-cell {
+    left: 28px;
+  }
+  /* A focused run link shows its full name below the cell, over the next row's pinned cell. */
+  .studies-arms td.studies-run-cell:focus-within {
+    z-index: 2;
+  }
+  /* A pinned cell fades its content, not its background, so scrolled columns stay hidden. */
+  .studies-arms tr.hidden-arm td.studies-run-cell > * {
+    opacity: 0.5;
   }
   .studies-arms {
     width: 100%;
@@ -2834,7 +2815,7 @@
   .studies-arms tr.focused td:first-child {
     box-shadow: inset 3px 0 0 var(--cds-interactive-04);
   }
-  .studies-arms tr.hidden-arm td:not(.studies-check) {
+  .studies-arms tr.hidden-arm td:not(.studies-check, .studies-run-cell) {
     opacity: 0.5;
   }
   .studies-arms .studies-check {
@@ -2880,7 +2861,17 @@
     font-style: italic;
   }
   .studies-arm-name :global(.bx--tag) {
+    flex: none;
     margin: 0;
+  }
+  /* In a narrow dossier the run column leaves room to see the state beside it. */
+  @container (max-width: 600px) {
+    .studies-arm-name,
+    .studies-arm-sub,
+    .studies-arm-result {
+      min-width: 0;
+      max-width: 11rem;
+    }
   }
   .studies-progress {
     display: block;
@@ -3154,7 +3145,11 @@
       column-gap: 4px;
     }
     .studies-study {
+      --page-gutter: 16px;
       padding: 0 16px 24px;
+    }
+    .studies-callout {
+      margin-inline: -16px;
     }
     .studies-header {
       margin: 0 -16px;

@@ -93,6 +93,9 @@ export function base(ctx: PanelContext): any {
       right: showLegend && settings.legendPosition === 'right' ? 150 : compact ? 12 : 24,
       top: showLegend && (settings.legendPosition || 'top') === 'top' ? 54 : compact ? 12 : 24,
       bottom: showLegend && settings.legendPosition === 'bottom' ? 68 : compact ? 24 : 48,
+      // Long axis labels, such as 7,000,000,000, push the plot inward rather than run past the
+      // canvas. ECharts estimates their width, so the bound keeps a few pixels to spare.
+      outerBounds: { left: 6, right: 6, top: 0, bottom: 0 },
     },
     tooltip: {
       trigger: 'axis',

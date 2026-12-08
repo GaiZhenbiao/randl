@@ -140,6 +140,7 @@
 {#if shown.length}<div
     class="report-panels {layout}"
     class:locked={!editable}
+    class:single={columns === 1}
     bind:clientWidth={width}
     style:grid-template-columns={'repeat(' + columns + ', minmax(0, 1fr))'}
   >
@@ -199,10 +200,6 @@
   }
   .report-panel.full {
     grid-column: 1 / -1;
-  }
-  /* Moving is by the panel menu; the pointer drag of the workspace does not apply here. */
-  .report-panels :global(.panel-drag-handle) {
-    display: none;
   }
   /* Read-only reports keep full screen, but not the settings or the panel menu. */
   .report-panels.locked :global(.chart-settings),

@@ -1856,6 +1856,7 @@
   "studies.filter.allAreas": "모든 영역",
   "studies.filter.area": "영역",
   "studies.filter.open": "연구 필터",
+  "studies.filter.status": "상태",
   "studies.fromSelection.one": "선택한 실행으로 새 연구",
   "studies.fromSelection.other": "선택한 실행 {count}개로 새 연구",
   "studies.ledger.claims": "주장",

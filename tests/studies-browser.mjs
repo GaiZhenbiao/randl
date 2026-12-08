@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect as baseExpect } from '@playwright/test';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
-// The Studies page with a synthetic project: status tabs with counts, the area filter and
+// The Studies page with a synthetic project: a status filter with counts, the area filter and
 // search, a study's dossier (header pills, the current state edited in place, its baseline
 // first, then arms with their change, parent, result and deltas at matched updates and a
 // queued plan, config changes in a popover, arm visibility, one chart, verdict pills, metric
@@ -135,18 +135,23 @@ try {
     await page.goto(url);
   };
 
-  // Tabs with counts, the area filter and search.
+  // The status filter with counts, the area filter and search.
   await page.goto(`${origin}/${project}/studies`);
   const controls = page.getByRole('group', { name: 'Search and filter studies' });
-  for (const name of ['Active (2)', 'Backlog (1)', 'Parked (1)', 'Concluded (1)'])
-    await expect(controls.getByRole('tab', { name })).toBeVisible();
+  const status = controls.getByRole('combobox', { name: 'Status' });
+  await expect(status.locator('option')).toHaveText([
+    'Active (2)',
+    'Backlog (1)',
+    'Parked (1)',
+    'Concluded (1)',
+  ]);
   const rows = page.locator('.studies-row');
   await expect(rows).toHaveCount(2);
   const wideRow = rows.filter({ hasText: 'Wider heads hold more boxes' });
   await expect(wideRow).toContainText('1 running');
   await expect(wideRow).toContainText('1 queued');
   await expect(wideRow).toContainText('vs v1_base');
-  await controls.getByRole('tab', { name: 'Backlog (1)' }).click();
+  await status.selectOption({ label: 'Backlog (1)' });
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('High priority');
   await expect(rows.first()).toContainText('Ready');
@@ -156,7 +161,7 @@ try {
   await controls.getByRole('combobox', { name: 'Area' }).selectOption({ label: 'Optimizer' });
   await expect(rows).toHaveCount(1);
   await controls.getByRole('combobox', { name: 'Area' }).selectOption({ label: 'All areas' });
-  await controls.getByRole('tab', { name: 'Active (2)' }).click();
+  await status.selectOption({ label: 'Active (2)' });
   await page.locator('.page-rail-search .bx--search-magnifier').click();
   await controls.getByRole('searchbox', { name: 'Search studies' }).fill('trunk');
   await expect(rows).toHaveCount(1);
@@ -222,10 +227,7 @@ try {
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
   const dossier = page.locator('.studies-study');
   await expect(dossier.locator('#studies-title')).toHaveText('Wider heads hold more boxes');
-  await expect(controls.getByRole('tab', { name: 'Active (2)' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(status).toHaveValue('active');
   const armRows = dossier.locator('.studies-arms tbody tr');
   await expect(armRows).toHaveCount(4);
   await expect(armRows.nth(0)).toContainText('v1_base');
@@ -725,39 +727,30 @@ try {
   await page.keyboard.press('Escape');
   checks.push('Deleting a default chart stores the others; a lone default chart has no Delete');
 
-  // A link to a study opens its status tab, though opening it reloads the list too.
+  // A link to a study selects its status in the filter, though opening it reloads the list too.
   await page.goto(`${origin}/${project}/studies?study=cosine-lr`);
   await expect(dossier.locator('#studies-title')).toHaveText('Cosine learning rate');
-  await expect(controls.getByRole('tab', { name: /^Backlog/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(status).toHaveValue('backlog');
   await expect(rows.filter({ hasText: 'Cosine learning rate' })).toBeVisible();
-  checks.push('A link to a study opens on its status tab');
+  checks.push('A link to a study selects its status in the filter');
 
-  // Phone width: the status tabs stay tabs above the list, the area filter moves into a
-  // popover, and the dossier takes the page with a Back button.
+  // Phone width: filters move into a popover; the dossier takes the page with a Back button.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/${project}/studies?study=wider-heads`);
   await expect(dossier.locator('#studies-title')).toBeVisible();
   await expect(page.locator('.studies-list')).toBeHidden();
   await dossier.getByRole('button', { name: 'Back to studies' }).click();
   await expect(page.locator('.studies-list')).toBeVisible();
-  // The linked study's status tab is the selected one.
-  await expect(page.locator('.studies-list [role="tab"]')).toHaveCount(4);
-  await expect(page.locator('.studies-list [role="tab"][aria-selected="true"]')).toHaveCount(1);
   await page.getByRole('button', { name: 'Filter studies' }).click();
-  const filters = page.getByRole('dialog', { name: 'Filter studies' });
-  await expect(filters.getByRole('combobox', { name: 'Area' })).toBeVisible();
-  await expect(filters.getByRole('combobox')).toHaveCount(1);
+  await expect(
+    page.getByRole('dialog', { name: 'Filter studies' }).getByRole('combobox', { name: 'Status' }),
+  ).toBeVisible();
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     true,
     'no page-level horizontal scrolling at 390 px',
   );
-  checks.push(
-    'At phone width the status tabs stay above the list, the area filter folds into a popover and the dossier has a Back button',
-  );
+  checks.push('At phone width the filters fold into a popover and the dossier has a Back button');
 
   // The two refused notes saves are the only failed requests.
   assert.deepEqual(errors, [

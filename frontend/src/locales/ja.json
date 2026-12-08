@@ -1856,6 +1856,7 @@
   "studies.filter.allAreas": "すべての領域",
   "studies.filter.area": "領域",
   "studies.filter.open": "研究を絞り込む",
+  "studies.filter.status": "状態",
   "studies.fromSelection.one": "選択した実行から新しい研究",
   "studies.fromSelection.other": "選択した {count} 件の実行から新しい研究",
   "studies.ledger.claims": "主張",

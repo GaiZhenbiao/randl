@@ -1856,6 +1856,7 @@
   "studies.filter.allAreas": "All areas",
   "studies.filter.area": "Area",
   "studies.filter.open": "Filter studies",
+  "studies.filter.status": "Status",
   "studies.fromSelection.one": "New study from the selected run",
   "studies.fromSelection.other": "New study from {count} selected runs",
   "studies.ledger.claims": "Claims",

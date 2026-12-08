@@ -1856,6 +1856,7 @@
   "studies.filter.allAreas": "所有領域",
   "studies.filter.area": "領域",
   "studies.filter.open": "篩選研究",
+  "studies.filter.status": "狀態",
   "studies.fromSelection.one": "用所選執行新增研究",
   "studies.fromSelection.other": "用所選的 {count} 個執行新增研究",
   "studies.ledger.claims": "論斷",
