@@ -287,6 +287,8 @@ export const viewBodySchema = schema(
     hidePattern: string,
     panels: { type: 'array', items: panelSchema, maxItems: 500 },
     pinned: {...strings,maxItems:20,uniqueItems:true},
+    // Config paths every run's Config tab shows first.
+    configPins: { type: 'array', items: string, maxItems: 200, uniqueItems: true },
     visible: selectedRuns,
     // Runs created after this time (run creation seconds) are shown in addition to `visible`.
     visibleThrough: { type: 'number', minimum: 0 },

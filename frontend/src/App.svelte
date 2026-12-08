@@ -3210,6 +3210,13 @@
           onClaim={(id) => void openPage('knowledge', { claim: id })}
           onStudy={(id) => void openPage('studies', { study: id })}
           metricsActions={runPanelTools}
+          configPins={sidebarView?.body.configPins || []}
+          onConfigPins={sidebarView
+            ? (pins) => {
+                sidebarView!.body.configPins = pins;
+                save(true, sidebarView);
+              }
+            : undefined}
           ><Workspace
             bind:search={runPanelSearch}
             colors={resolvedColors}

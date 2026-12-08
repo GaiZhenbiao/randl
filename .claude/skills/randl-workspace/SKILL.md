@@ -69,7 +69,7 @@ Read, change, save with the version you read:
 
 ```sh
 randl views get --id "$VIEW" > view.json
-# edit .body (pinned, runColors, plotSettings, sections, filters…)
+# edit .body (pinned, configPins, runColors, plotSettings, sections, filters…)
 randl tool view_save --json "$(jq '{id, name, project, version, body}' view.json)"
 ```
 

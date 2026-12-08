@@ -17,11 +17,13 @@
   } from 'carbon-components-svelte';
   import Copy from 'carbon-icons-svelte/lib/Copy.svelte';
   import Download from 'carbon-icons-svelte/lib/Download.svelte';
+  import Pin from 'carbon-icons-svelte/lib/Pin.svelte';
+  import PinFilled from 'carbon-icons-svelte/lib/PinFilled.svelte';
   import { api, apiMessage } from './api';
   import { t, locale, number, date, duration, type Message, type MessageKey } from './i18n';
   import { statusLabel, artifactURL, interceptLink } from './ui';
   import {loggedCommand} from './run-format';
-  import { fieldRows } from './field-search';
+  import { fieldRows, pinnedFieldRows, type PinnedRow } from './field-search';
   import JsonValue from './JsonValue.svelte';
   import RunLedger from './RunLedger.svelte';
   import type { Run } from './types';
@@ -34,6 +36,8 @@
     activeTab = 'metrics',
     onTab,
     metricsActions,
+    configPins = [],
+    onConfigPins,
   }: {
     run: Run;
     children: Snippet;
@@ -45,6 +49,10 @@
     onStudy: (id: string) => void;
     activeTab?: string;
     onTab: (tab: string) => void;
+    /** The workspace view's pinned config paths, shown first on every run's Config tab. */
+    configPins?: string[];
+    /** Saves the workspace's pinned config paths; without it the Config tab offers no pins. */
+    onConfigPins?: (pins: string[]) => void;
   } = $props();
   const tabLabels: Record<string, MessageKey> = {
     metrics: 'runPage.tabs.metrics',
@@ -144,12 +152,19 @@
       error = apiMessage(e);
     }
   }
-  function rows(key: string) {
-    return fieldRows(JSON.parse(record?.[key] || '{}'), search[key], {
-      system: systemFields,
-      wrapped: key === 'config',
-      locale: $locale,
-    });
+  function rows(key: string): PinnedRow[] {
+    const fields = JSON.parse(record?.[key] || '{}'),
+      options = { system: systemFields, wrapped: key === 'config', locale: $locale };
+    return key === 'config'
+      ? pinnedFieldRows(fields, search[key], configPins, options)
+      : fieldRows(fields, search[key], options).map((row) => ({ ...row, pinned: false, missing: false }));
+  }
+  // The view schema keeps at most this many pins.
+  const pinLimit = 200;
+  function togglePin(path: string) {
+    onConfigPins?.(
+      configPins.includes(path) ? configPins.filter((pin) => pin !== path) : [...configPins, path],
+    );
   }
   async function update() {
     try {
@@ -358,12 +373,31 @@
                 ]}
                 sortable
                 size="compact"
-                ><svelte:fragment slot="cell" let:cell
-                  >{#if cell.key === 'value'}<JsonValue
-                      value={cell.value}
-                      runId={run.id}
-                    />{:else}<span class="metadata-key" title={String(cell.value)}
-                      >{cell.value}</span
+                ><svelte:fragment slot="cell" let:cell let:row
+                  >{#if cell.key === 'value'}{#if row.missing}<span class="metadata-missing"
+                        >{$t('runPage.fields.notLogged')}</span
+                      >{:else}<JsonValue value={cell.value} runId={run.id} />{/if}{:else}<span
+                      class="metadata-name"
+                      >{#if key === 'config' && onConfigPins}<button
+                          type="button"
+                          class="metadata-pin"
+                          class:pinned={row.pinned}
+                          aria-label={$t(row.pinned ? 'runPage.fields.unpinKey' : 'runPage.fields.pinKey', {
+                            key: String(cell.value),
+                          })}
+                          title={$t(
+                            row.pinned
+                              ? 'runPage.fields.unpin'
+                              : configPins.length >= pinLimit
+                                ? 'runPage.fields.pinLimit'
+                                : 'runPage.fields.pin',
+                            { count: pinLimit },
+                          )}
+                          aria-pressed={row.pinned}
+                          disabled={!row.pinned && configPins.length >= pinLimit}
+                          onclick={() => togglePin(String(cell.value))}
+                          >{#if row.pinned}<PinFilled size={16} />{:else}<Pin size={16} />{/if}</button
+                        >{/if}<span class="metadata-key" title={String(cell.value)}>{cell.value}</span></span
                     >{/if}</svelte:fragment
                 ></DataTable
               >
