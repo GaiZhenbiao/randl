@@ -1485,6 +1485,7 @@
   "runPage.fields.onlySystem": "仅记录了系统字段",
   "runPage.fields.pin": "为所有运行置顶",
   "runPage.fields.pinKey": "为所有运行置顶 {key}",
+  "runPage.fields.pinLimit": "最多可置顶 {count} 个键。取消置顶一个键后才能置顶其他键。",
   "runPage.fields.searchConfig": "搜索配置",
   "runPage.fields.searchSummary": "搜索摘要",
   "runPage.fields.showSystem": "显示系统字段",

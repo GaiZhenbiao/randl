@@ -3561,6 +3561,10 @@ aside {
 .metadata-pin.pinned {
   color: var(--cds-interactive-04);
 }
+.metadata-pin:disabled {
+  color: var(--cds-icon-disabled, var(--cds-disabled-02));
+  cursor: not-allowed;
+}
 .metadata-section tr:hover .metadata-pin,
 .metadata-pin:focus-visible,
 .metadata-pin.pinned {

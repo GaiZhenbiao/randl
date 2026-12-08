@@ -1485,6 +1485,7 @@
   "runPage.fields.onlySystem": "記録されているのはシステムフィールドのみです",
   "runPage.fields.pin": "すべての実行でピン留め",
   "runPage.fields.pinKey": "{key} をすべての実行でピン留め",
+  "runPage.fields.pinLimit": "ピン留めできるキーは {count} 個までです。別のキーをピン留めするには、いずれかのピン留めを解除してください。",
   "runPage.fields.searchConfig": "構成を検索",
   "runPage.fields.searchSummary": "サマリーを検索",
   "runPage.fields.showSystem": "システムフィールドを表示",

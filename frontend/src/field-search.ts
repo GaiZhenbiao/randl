@@ -27,10 +27,13 @@ export function fieldRows(
   }: { system?: boolean; wrapped?: boolean; locale?: string } = {},
 ): FieldRow[] {
   const needle = query.trim().toLocaleLowerCase(locale);
-  const rows: FieldRow[] = [];
+  const rows: FieldRow[] = [],
+    seen = new Set<string>();
   const visit = (path: string, value: unknown) => {
     if (path.toLocaleLowerCase(locale).includes(needle)) {
-      rows.push({ id: path, name: path, value });
+      // A top-level key with a dot can spell a nested path too; the first one found is listed.
+      if (!seen.has(path)) rows.push({ id: path, name: path, value });
+      seen.add(path);
       return;
     }
     if (value && typeof value === 'object' && !Array.isArray(value) && !('_type' in value))
@@ -84,7 +87,11 @@ export function pinnedFieldRows(
 ): PinnedRow[] {
   const needle = query.trim().toLocaleLowerCase(options.locale);
   const pinned = pins
-    .filter((path) => path.toLocaleLowerCase(options.locale).includes(needle))
+    .filter(
+      (path) =>
+        (options.system || !path.startsWith('_')) &&
+        path.toLocaleLowerCase(options.locale).includes(needle),
+    )
     .map((path) => {
       const { found, value } = fieldAt(fields, path, options);
       return {

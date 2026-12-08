@@ -126,3 +126,27 @@ test('pinned paths come first in pin order, missing ones marked, and a query nar
     'data',
   ]);
 });
+
+test('a dotted top-level key that spells a nested path is listed once', () => {
+  const fields = { 'a.b': 1, a: { b: 2 } };
+  assert.deepEqual(
+    fieldRows(fields, 'b').map(({ name, value }) => [name, value]),
+    [['a.b', 1]],
+  );
+});
+
+test('pinned system fields follow the system toggle', () => {
+  const pins = ['_wandb.cli_version', 'seed'];
+  assert.deepEqual(names(pinnedFieldRows(config, '', pins, { wrapped: true })), [
+    'seed',
+    'rl',
+    'data',
+  ]);
+  assert.deepEqual(names(pinnedFieldRows(config, '', pins, { wrapped: true, system: true })), [
+    '_wandb.cli_version',
+    'seed',
+    '_wandb',
+    'rl',
+    'data',
+  ]);
+});

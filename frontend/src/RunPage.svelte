@@ -159,9 +159,9 @@
       ? pinnedFieldRows(fields, search[key], configPins, options)
       : fieldRows(fields, search[key], options).map((row) => ({ ...row, pinned: false, missing: false }));
   }
+  // The view schema keeps at most this many pins.
+  const pinLimit = 200;
   function togglePin(path: string) {
-    // The view schema keeps at most 200 pins.
-    if (!configPins.includes(path) && configPins.length >= 200) return;
     onConfigPins?.(
       configPins.includes(path) ? configPins.filter((pin) => pin !== path) : [...configPins, path],
     );
@@ -385,8 +385,16 @@
                           aria-label={$t(row.pinned ? 'runPage.fields.unpinKey' : 'runPage.fields.pinKey', {
                             key: String(cell.value),
                           })}
-                          title={$t(row.pinned ? 'runPage.fields.unpin' : 'runPage.fields.pin')}
+                          title={$t(
+                            row.pinned
+                              ? 'runPage.fields.unpin'
+                              : configPins.length >= pinLimit
+                                ? 'runPage.fields.pinLimit'
+                                : 'runPage.fields.pin',
+                            { count: pinLimit },
+                          )}
                           aria-pressed={row.pinned}
+                          disabled={!row.pinned && configPins.length >= pinLimit}
                           onclick={() => togglePin(String(cell.value))}
                           >{#if row.pinned}<PinFilled size={16} />{:else}<Pin size={16} />{/if}</button
                         >{/if}<span class="metadata-key" title={String(cell.value)}>{cell.value}</span></span

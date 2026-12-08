@@ -1485,6 +1485,7 @@
   "runPage.fields.onlySystem": "Solo se registraron campos del sistema",
   "runPage.fields.pin": "Fijar para todas las ejecuciones",
   "runPage.fields.pinKey": "Fijar {key} para todas las ejecuciones",
+  "runPage.fields.pinLimit": "Puedes fijar hasta {count} claves. Desfija una para fijar otra.",
   "runPage.fields.searchConfig": "Buscar en la configuración",
   "runPage.fields.searchSummary": "Buscar en el resumen",
   "runPage.fields.showSystem": "Mostrar campos del sistema",

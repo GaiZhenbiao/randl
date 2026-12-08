@@ -1485,6 +1485,7 @@
   "runPage.fields.onlySystem": "Seuls des champs système ont été enregistrés",
   "runPage.fields.pin": "Épingler pour toutes les exécutions",
   "runPage.fields.pinKey": "Épingler {key} pour toutes les exécutions",
+  "runPage.fields.pinLimit": "Vous pouvez épingler jusqu’à {count} clés. Désépinglez-en une pour en épingler une autre.",
   "runPage.fields.searchConfig": "Rechercher dans la configuration",
   "runPage.fields.searchSummary": "Rechercher dans le résumé",
   "runPage.fields.showSystem": "Afficher les champs système",

@@ -1485,6 +1485,7 @@
   "runPage.fields.onlySystem": "Only system fields were logged",
   "runPage.fields.pin": "Pin for every run",
   "runPage.fields.pinKey": "Pin {key} for every run",
+  "runPage.fields.pinLimit": "You can pin up to {count} keys. Unpin a key to pin another.",
   "runPage.fields.searchConfig": "Search configuration",
   "runPage.fields.searchSummary": "Search summary",
   "runPage.fields.showSystem": "Show system fields",
