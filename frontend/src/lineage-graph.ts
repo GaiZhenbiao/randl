@@ -1,6 +1,7 @@
 // The Lineage page's graph model: which runs to show, the path to a run, and node positions.
 // The server derives nodes and edges (`project_lineage`); this module only arranges them.
 import type { Message, MessageKey } from './i18n';
+import type { ReportPanel } from './report-panels';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Verdict = 'adopted' | 'rejected' | 'running';
@@ -744,6 +745,8 @@ export type Study = {
   summary: string;
   /** How each metric is shown; a metric without one uses the Lineage settings if it is theirs. */
   metric_options: Record<string, MetricOption>;
+  /** The report's charts; none shows one line chart per pinned metric. */
+  panels: ReportPanel[];
   waits_on: StudyLink[];
   /** Runs and diagnostics attached by hand (full run IDs). */
   runs: { run: string; note?: string }[];

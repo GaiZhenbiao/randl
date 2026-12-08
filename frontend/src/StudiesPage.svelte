@@ -2,8 +2,8 @@
   // A project's studies (docs/guides/ledger.md): multi-arm investigations, each comparing its
   // arms with one baseline run. The list sits beside the open study's dossier, read top down:
   // the hypothesis and current state with the claims distilled from it, the live arms and
-  // queued plans with their changes, pinned metrics and verdicts, one chart of the shown arms,
-  // and its notes. `?study=<id>` opens a study, `?status=` picks the status tab, and
+  // queued plans with their changes, pinned metrics and verdicts, the report's panels over the
+  // shown arms, and its notes, which embed panels and link runs, claims and studies. `?study=<id>` opens a study, `?status=` picks the status tab, and
   // `?new=1&runs=` opens the new-study form with those runs attached.
   import { onMount, tick, untrack } from 'svelte';
   import {
@@ -47,7 +47,11 @@
   import { readSort, syncSortParam, timeComparator } from './list-sort';
   import RunName from './RunName.svelte';
   import RunStateTag from './RunStateTag.svelte';
-  import PanelCard from './Panel.svelte';
+  import ReportPanelEditor from './ReportPanelEditor.svelte';
+  import ReportPanels from './ReportPanels.svelte';
+  import { buildRefIndex, embeddedIds, linkify, splitEmbeds } from './report-markdown';
+  import { defaultStudyPanels, storable, type ReportPanel } from './report-panels';
+  import { pageURL } from './routes';
   import { loadWidth } from './sidebar-width';
   import { runColors } from './run-name';
   import { runFocus, setHoveredRuns } from './hover';
@@ -174,6 +178,24 @@
   let layout = $state<HTMLElement>(),
     listWidth = $state(loadWidth('studies-list'));
 
+  // Names of runs, claims and studies in the summary, decision and notes link to them
+  // (report-markdown.ts); followReference opens them in place.
+  linkify(markdown, () => refs, {
+    href: (kind, id) =>
+      pageURL(project, kind === 'claim' ? 'knowledge' : 'studies') +
+      (kind === 'claim' ? '?claim=' : '?study=') +
+      encodeURIComponent(id),
+  });
+  let claimIds = $state<string[]>([]);
+  const refs = $derived(
+    buildRefIndex(
+      runs,
+      claimIds,
+      (studies ?? []).map((study) => study.id),
+      (run) => runURL(run),
+    ),
+  );
+
   // Only the latest request's answer is shown, so an older reload never replaces a newer one.
   let listRequest = 0;
   async function loadList() {
@@ -191,6 +213,10 @@
     tool('project_areas_get', { id: project }).then(
       (result) => (areas = result.areas ?? []),
       () => (areas = []),
+    );
+    tool('knowledge_list', { project }).then(
+      (result) => (claimIds = (result.claims ?? []).map((claim: Claim) => claim.id)),
+      () => (claimIds = []),
     );
     tool('project_lineage_settings_get', { id: project }).then(
       (result) => (settings = result),
@@ -358,7 +384,7 @@
       notesDraft = null;
       summaryDraft = null;
       changesOf = null;
-      chartMetric = '';
+      panelEditorOpen = false;
       hidden = loadHidden(id);
       if (id) void loadDetail(id);
       else loadedFor = '';
@@ -635,9 +661,9 @@
     }
   }
 
-  // The chart: one metric at a time over the baseline and the arms; up to four pinned.
-  let chartMetric = $state('');
-  const shownMetric = $derived(metrics.includes(chartMetric) ? chartMetric : (metrics[0] ?? ''));
+  // The report's panels (docs/guides/ledger.md): the study's own, else one line chart per pinned
+  // metric. A panel without runs of its own draws the baseline and the shown arms; the notes
+  // embed some with `::panel[ID]` lines and the rest sit above them.
   const lineChart = $derived(plugins.find((plugin) => plugin.id === 'line' && plugin.enabled));
   const chartRuns = $derived(
     compared
@@ -645,6 +671,63 @@
       .map((arm) => runById.get(arm.id))
       .filter((run): run is Run => !!run),
   );
+  const candidateRuns = $derived(
+    (detail?.arms ?? []).map((arm) => runById.get(arm.id)).filter((run): run is Run => !!run),
+  );
+  const usingDefaults = $derived(!detail?.study.panels.length);
+  const defaultPanels = $derived(lineChart ? defaultStudyPanels(metrics, settings) : []);
+  const reportPanels = $derived(usingDefaults ? defaultPanels : detail!.study.panels);
+  const notesChunks = $derived(detail ? splitEmbeds(detail.study.notes) : []);
+  const gridIds = $derived.by(() => {
+    const embedded = detail ? embeddedIds(detail.study.notes) : new Set<string>();
+    return reportPanels.filter((panel) => !embedded.has(panel.id)).map((panel) => panel.id);
+  });
+  let panelEditorOpen = $state(false),
+    editingPanel = $state<ReportPanel | null>(null);
+  function editPanel(panel: ReportPanel | null) {
+    editingPanel = panel;
+    panelEditorOpen = true;
+  }
+  /** Saves one panel; a study showing the default charts stores them first, so they stay. */
+  async function savePanel(panel: ReportPanel, position?: number) {
+    if (!detail) return;
+    const id = detail.study.id;
+    if (usingDefaults)
+      for (const fallback of defaultPanels)
+        if (fallback.id !== panel.id)
+          await tool('study_panel_save', { project, id, panel: storable(fallback) });
+    await tool('study_panel_save', {
+      project,
+      id,
+      panel: storable(panel),
+      ...(position === undefined ? {} : { position }),
+    });
+    await loadDetail(id);
+  }
+  /** Removes one panel; removing a default chart stores the others. */
+  async function removePanel(panelId: string) {
+    if (!detail) return;
+    const id = detail.study.id;
+    if (usingDefaults)
+      for (const fallback of defaultPanels)
+        if (fallback.id !== panelId)
+          await tool('study_panel_save', { project, id, panel: storable(fallback) });
+    if (!usingDefaults) await tool('study_panel_remove', { project, id, panel: panelId });
+    await loadDetail(id);
+  }
+  /** Opens references in the study's text in place: runs, claims and studies. */
+  function followReference(event: MouseEvent) {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-ref-kind]');
+    if (!link) return;
+    const id = link.dataset.refId ?? '',
+      run = runById.get(id);
+    if (link.dataset.refKind === 'run' && !run) return;
+    interceptLink(event, () => {
+      if (run) onRun(run);
+      else if (link.dataset.refKind === 'claim') onPage('knowledge', { claim: id });
+      else if (link.dataset.refKind === 'study') select(id);
+    });
+  }
   let metricsAnchor = $state<HTMLElement | null>(null),
     metricNames = $state<string[]>([]);
   async function openMetrics(event: MouseEvent) {
@@ -1052,6 +1135,24 @@
   >
 {/snippet}
 
+<!-- The report's panels as a grid, or one row embedded in the notes. -->
+{#snippet panelSet(layout: 'grid' | 'row', ids: string[])}<ReportPanels
+    panels={reportPanels}
+    {ids}
+    {layout}
+    defaultRuns={chartRuns}
+    allRuns={runById}
+    {plugins}
+    {dark}
+    colors={$runColors}
+    {settings}
+    editable
+    onsave={savePanel}
+    onremove={removePanel}
+    onedit={editPanel}
+    refs={() => refs}
+  />{/snippet}
+
 <!-- A labelled button that shows as an icon at phone width. -->
 {#snippet action(icon: typeof Edit, label: string, disabled: boolean, run: () => void)}
   {#if narrow}<Button
@@ -1317,7 +1418,12 @@
               </form>{/if}
 
             <!-- The hypothesis and where the study stands, with what it waits on and decided. -->
-            <section class="studies-callout" aria-label={$t('studies.summary.region')}>
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+            <section
+              class="studies-callout"
+              aria-label={$t('studies.summary.region')}
+              onclick={followReference}
+            >
               <dl class="studies-summary">
                 <div>
                   <dt>{$t('studies.field.hypothesis')}</dt>
@@ -1681,54 +1787,23 @@
                 </div>{/if}
             </section>
 
-            <!-- Panels: phase 2 replaces this one chart with the study's report panels. -->
-            {#if compared.length && metrics.length}<section
-                class="studies-section studies-chart"
-                aria-labelledby="studies-chart-title"
-              >
-                <div class="studies-section-head">
-                  <h3 id="studies-chart-title">{$t('studies.chart.title')}</h3>
-                  {#if metrics.length > 1}<ContentSwitcher
-                      size="sm"
-                      class="studies-metric-switch"
-                      selectedIndex={Math.max(0, metrics.indexOf(shownMetric))}
-                      on:change={(event) => (chartMetric = metrics[event.detail])}
-                      >{#each metrics as metric (metric)}<Switch
-                          text={metricLabel.get(metric)}
-                          title={metric}
-                        />{/each}</ContentSwitcher
-                    >{/if}
-                </div>
-                {#if !lineChart}<p class="lineage-muted">{$t('studies.chart.unavailable')}</p>
-                {:else if !chartRuns.length}<p class="lineage-muted">
-                    {$t('studies.chart.noRuns')}
-                  </p>
-                {:else}<div class="studies-chart-panel">
-                    {#key shownMetric}<PanelCard
-                        height={280}
-                        panel={{
-                          id: 'study-' + study.id,
-                          plugin: 'line',
-                          metric: shownMetric,
-                          metrics: [shownMetric],
-                          title: shownMetric,
-                          settings: {
-                            ...(settings?.progressKey ? { xAxis: settings.progressKey } : {}),
-                            legendPosition: 'bottom',
-                          },
-                        }}
-                        runs={chartRuns}
-                        {dark}
-                        colors={$runColors}
-                        plugin={lineChart}
-                        readonly
-                        onedit={() => {}}
-                        onremove={() => {}}
-                        onduplicate={() => {}}
-                        onmove={() => {}}
-                      />{/key}
-                  </div>{/if}
-              </section>{/if}
+            <!-- The report's panels not embedded in the notes. -->
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+            <section
+              class="studies-section studies-panels"
+              aria-labelledby="studies-panels-title"
+              onclick={followReference}
+            >
+              <div class="studies-section-head">
+                <h3 id="studies-panels-title">{$t('studies.panels.title')}</h3>
+                {@render action(Add, $t('studies.panels.add'), false, () => editPanel(null))}
+              </div>
+              {#if usingDefaults && !lineChart}<p class="lineage-muted">
+                  {$t('studies.chart.unavailable')}
+                </p>{:else if !reportPanels.length}<p class="lineage-muted">
+                  {$t('studies.panels.empty')}
+                </p>{:else}{@render panelSet('grid', gridIds)}{/if}
+            </section>
 
             {#if evidence.length}<section class="studies-section studies-evidence">
                 <Accordion size="sm">
@@ -1761,7 +1836,6 @@
                 </Accordion>
               </section>{/if}
 
-            <!-- Notes: phase 2 renders `::panel[id]` embeds and links known runs, claims and studies. -->
             <section class="studies-section studies-notes" aria-labelledby="studies-notes-title">
               <div class="studies-section-head">
                 <h3 id="studies-notes-title">{$t('studies.notes.title')}</h3>
@@ -1794,8 +1868,14 @@
                     }}>{$t('common.action.cancel')}</Button
                   >
                 </div>
-              {:else if study.notes}<!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. -->
-                <div class="studies-markdown">{@html markdown.render(study.notes)}</div>
+              {:else if study.notes}<!-- markdown-it escapes raw HTML (html: false), so its output is safe to insert. Links to
+                     runs, claims and studies open in place; each link is its own keyboard target. -->
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="studies-markdown" onclick={followReference}>
+                  {#each notesChunks as chunk, index (index)}{#if chunk.kind === 'markdown'}{@html markdown.render(
+                        chunk.text,
+                      )}{:else}{@render panelSet('row', chunk.ids)}{/if}{/each}
+                </div>
               {:else}<p class="lineage-muted">{$t('studies.notes.empty')}</p>{/if}
             </section>
 
@@ -1940,6 +2020,23 @@
         </p>{/if}
     </div></ContextPopover
   >{/if}
+
+{#if detail}<ReportPanelEditor
+    bind:open={panelEditorOpen}
+    panel={editingPanel}
+    taken={reportPanels.map((panel) => panel.id)}
+    candidates={candidateRuns}
+    defaultRuns={chartRuns}
+    allRuns={runById}
+    {plugins}
+    {dark}
+    colors={$runColors}
+    {settings}
+    onsave={async (panel) => {
+      await savePanel(panel);
+      panelEditorOpen = false;
+    }}
+  />{/if}
 
 {#if attach}<Modal
     open
@@ -2598,18 +2695,6 @@
     font-weight: 600;
     line-height: 22px;
   }
-  .studies-section-head :global(.studies-metric-switch) {
-    width: auto;
-    max-width: 100%;
-  }
-  .studies-section-head :global(.studies-metric-switch .bx--content-switcher-btn) {
-    flex: 0 1 auto;
-    width: auto;
-    max-width: 14rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .studies-table-scroll {
     max-width: 100%;
     overflow-x: auto;
@@ -2823,9 +2908,6 @@
   }
   .studies-row-menu {
     width: 32px;
-  }
-  .studies-chart-panel {
-    border: 1px solid var(--cds-ui-03);
   }
   .studies-metric-options li {
     padding: 6px 0;
