@@ -7,6 +7,7 @@ import { ensureTables } from './schema.js';
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { managementError } from './management-errors.js';
+import { ensureAvailability } from './gpu-availability.js';
 
 type Row = Record<string, any>;
 export type Citation = { run: string; update?: number; note?: string };
@@ -341,6 +342,7 @@ export class Ledger {
           row.id,
         );
       this.migrateIdeas(tables.has('ideas'));
+      ensureAvailability(db);
     })();
   }
   /**
@@ -1226,6 +1228,8 @@ export class Ledger {
       'recipe_events',
       'planned_runs',
       'gpu_inventory',
+      // After the inventory, whose deletions its triggers record.
+      'gpu_availability',
     ])
       this.db.prepare(`DELETE FROM ${table} WHERE project=?`).run(project);
     this.db.prepare('DELETE FROM server_settings WHERE key=?').run(areasSetting(project));

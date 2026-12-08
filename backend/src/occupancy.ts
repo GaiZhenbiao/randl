@@ -4,6 +4,11 @@
 import type { Compute, ComputeSegment } from './lineage.js';
 import type { GpuRequest, Plan } from './ledger.js';
 import { project, type Busy, type Gpu } from './plan-queue.js';
+import {
+  unavailableSpans,
+  type AvailabilityChange,
+  type UnavailableSpan,
+} from './gpu-availability.js';
 
 /** A run as the occupancy timeline reads it. Times are seconds since the epoch. */
 export type OccupancyRun = {
@@ -61,6 +66,8 @@ export type OccupancyHost = {
   rows: OccupancyRow[];
   /** GPUs listed in the inventory but kept out of allocation. */
   reserved?: number[];
+  /** When each GPU was listed but kept out of allocation (gpu-availability.ts), by GPU. */
+  unavailable?: UnavailableSpan[];
 };
 export type OccupancyBar = {
   /** Unique within the response: the run and segment, or `plan:` and the plan's id. */
@@ -189,12 +196,14 @@ function segmentTimes(run: OccupancyRun, now: number): Segment[] {
  * (two runs on one GPU, an evaluation beside training) share it in lanes.
  * Planned runs start once every GPU they need is free (after the running run's estimated end
  * and the plans ahead of them) and after the run or plan they are queued after.
+ * `availability` holds the inventory's recorded changes, for each host's unavailable spans.
  */
 export function occupancy(
   runs: OccupancyRun[],
   plans: OccupancyPlan[],
   now = Date.now() / 1000,
   inventory: Gpu[] = [],
+  availability: AvailabilityChange[] = [],
 ): Occupancy {
   const bars: OccupancyBar[] = [],
     unplaced: Occupancy['unplaced'] = [],
@@ -520,11 +529,13 @@ export function occupancy(
       const reserved = inventory
         .filter((gpu) => gpu.host === host && !gpu.allowed)
         .map((gpu) => gpu.gpu);
+      const unavailable = unavailableSpans(availability, host);
       return {
         host,
         model: models.get(host)?.model ?? '',
         rows: listed.map((gpu) => ({ key: host + '/' + gpu, gpu })),
         ...(reserved.length ? { reserved } : {}),
+        ...(unavailable.length ? { unavailable } : {}),
       };
     });
   const byHost = new Map(hosts.map((host) => [host.host, host]));

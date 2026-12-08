@@ -25,6 +25,7 @@ import { choose, moveWithin, queueOrder, statusFromRun } from './plan-queue.js';
 import { ensureTables } from './schema.js';
 import { Hosts } from './hosts.js';
 import { occupancy, pauseGap, type OccupancyPlan, type OccupancyRun } from './occupancy.js';
+import { availability } from './gpu-availability.js';
 import {
   RunMatcher,
   acyclic,
@@ -3952,7 +3953,13 @@ export class Store {
         position: order.size + 1,
       } as OccupancyPlan);
     return {
-      ...occupancy(runs, plans, Date.now() / 1000, this.ledger.gpus(project)),
+      ...occupancy(
+        runs,
+        plans,
+        Date.now() / 1000,
+        this.ledger.gpus(project),
+        availability(this.db, project),
+      ),
       // What a running run's `audit` is: the lineage metric, shown times its scale.
       metric: settings.metric,
       scale: settings.scale,

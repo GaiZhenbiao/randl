@@ -375,13 +375,13 @@ slider then spans that run's media.
 minute while the panel shows, instead of reading runs' metrics. `data` is its result plus
 empty `series` and `metrics`:
 
-| Field      | Meaning                                                                                                                                                                                                                                       |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `now`      | Server time, in seconds.                                                                                                                                                                                                                      |
-| `hosts`    | `{host, model, rows, reserved?}`. Each row is `{key, gpu}`; `gpu` is null for a row of runs that logged no GPU indices. `reserved` lists GPUs kept out of allocation.                                                                         |
-| `bars`     | `{id, run, plan, name, host, slot, gpus, count, start, end, kind, state, verdict, estimated, unknownLength, rows, …}`. `start` and `end` are seconds. `kind` is `past`, `running`, `remaining` or `planned`. `rows` are the row keys covered. |
-| `unplaced` | `{id, name}` of running runs that log no compute block.                                                                                                                                                                                       |
-| `unfit`    | `{id, name, reason}` of waiting plans no host can run.                                                                                                                                                                                        |
+| Field      | Meaning                                                                                                                                                                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `now`      | Server time, in seconds.                                                                                                                                                                                                                                                          |
+| `hosts`    | `{host, model, rows, reserved?, unavailable?}`. Each row is `{key, gpu}`; `gpu` is null for a row of runs that logged no GPU indices. `reserved` lists GPUs kept out of allocation now; `unavailable` lists `{gpu, from, to}` spans when they were, `to` null while one still is. |
+| `bars`     | `{id, run, plan, name, host, slot, gpus, count, start, end, kind, state, verdict, estimated, unknownLength, rows, …}`. `start` and `end` are seconds. `kind` is `past`, `running`, `remaining` or `planned`. `rows` are the row keys covered.                                     |
+| `unplaced` | `{id, name}` of running runs that log no compute block.                                                                                                                                                                                                                           |
+| `unfit`    | `{id, name, reason}` of waiting plans no host can run.                                                                                                                                                                                                                            |
 
 Bars may also carry `lane` and `lanes` (bars overlapping in time), `follows` (the runs or
 plans whose GPUs a projected plan takes next), `claimed`, `inferred`, `basis` (where an

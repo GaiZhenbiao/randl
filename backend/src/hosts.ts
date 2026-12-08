@@ -218,6 +218,7 @@ export class Hosts {
   private rewrite(from: string, to: string) {
     const db = this.db;
     db.prepare('UPDATE gpu_inventory SET host=? WHERE host=?').run(to, from);
+    db.prepare('UPDATE OR REPLACE gpu_availability SET host=? WHERE host=?').run(to, from);
     db.prepare('UPDATE connectors SET host=? WHERE host=?').run(to, from);
     const swap = (hosts: unknown) =>
       Array.isArray(hosts) ? hosts.map((host) => (host === from ? to : host)) : hosts;
