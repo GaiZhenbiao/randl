@@ -17,13 +17,12 @@
   } from 'carbon-components-svelte';
   import Copy from 'carbon-icons-svelte/lib/Copy.svelte';
   import Download from 'carbon-icons-svelte/lib/Download.svelte';
-  import Pin from 'carbon-icons-svelte/lib/Pin.svelte';
-  import PinFilled from 'carbon-icons-svelte/lib/PinFilled.svelte';
+  import PinButton from './PinButton.svelte';
   import { api, apiMessage } from './api';
   import { t, locale, number, date, duration, type Message, type MessageKey } from './i18n';
   import { statusLabel, artifactURL, interceptLink } from './ui';
   import {loggedCommand} from './run-format';
-  import { fieldRows, pinnedFieldRows, type PinnedRow } from './field-search';
+  import { fieldRows, pinnedFieldRows, type FieldPins, type PinnedRow } from './field-search';
   import JsonValue from './JsonValue.svelte';
   import RunLedger from './RunLedger.svelte';
   import type { Run } from './types';
@@ -159,13 +158,17 @@
       ? pinnedFieldRows(fields, search[key], configPins, options)
       : fieldRows(fields, search[key], options).map((row) => ({ ...row, pinned: false, missing: false }));
   }
-  // The view schema keeps at most this many pins.
-  const pinLimit = 200;
-  function togglePin(path: string) {
-    onConfigPins?.(
-      configPins.includes(path) ? configPins.filter((pin) => pin !== path) : [...configPins, path],
-    );
-  }
+  // The view schema keeps at most 200 pins. Without a save callback nothing is pinnable.
+  let pinning = $derived<FieldPins | undefined>(
+    onConfigPins && {
+      pins: configPins,
+      limit: 200,
+      toggle: (path) =>
+        onConfigPins(
+          configPins.includes(path) ? configPins.filter((pin) => pin !== path) : [...configPins, path],
+        ),
+    },
+  );
   async function update() {
     try {
       await api(
@@ -376,28 +379,14 @@
                 ><svelte:fragment slot="cell" let:cell let:row
                   >{#if cell.key === 'value'}{#if row.missing}<span class="metadata-missing"
                         >{$t('runPage.fields.notLogged')}</span
-                      >{:else}<JsonValue value={cell.value} runId={run.id} />{/if}{:else}<span
+                      >{:else}<JsonValue
+                          value={cell.value}
+                          runId={run.id}
+                          path={String(row.name)}
+                          pinning={key === 'config' ? pinning : undefined}
+                        />{/if}{:else}<span
                       class="metadata-name"
-                      >{#if key === 'config' && onConfigPins}<button
-                          type="button"
-                          class="metadata-pin"
-                          class:pinned={row.pinned}
-                          aria-label={$t(row.pinned ? 'runPage.fields.unpinKey' : 'runPage.fields.pinKey', {
-                            key: String(cell.value),
-                          })}
-                          title={$t(
-                            row.pinned
-                              ? 'runPage.fields.unpin'
-                              : configPins.length >= pinLimit
-                                ? 'runPage.fields.pinLimit'
-                                : 'runPage.fields.pin',
-                            { count: pinLimit },
-                          )}
-                          aria-pressed={row.pinned}
-                          disabled={!row.pinned && configPins.length >= pinLimit}
-                          onclick={() => togglePin(String(cell.value))}
-                          >{#if row.pinned}<PinFilled size={16} />{:else}<Pin size={16} />{/if}</button
-                        >{/if}<span class="metadata-key" title={String(cell.value)}>{cell.value}</span></span
+                      >{#if key === 'config' && pinning}<PinButton path={String(cell.value)} {pinning} />{/if}<span class="metadata-key" title={String(cell.value)}>{cell.value}</span></span
                     >{/if}</svelte:fragment
                 ></DataTable
               >

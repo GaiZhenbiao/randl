@@ -110,3 +110,6 @@ export function pinnedFieldRows(
       .map((row) => ({ ...row, pinned: false, missing: false })),
   ];
 }
+
+/** What a pin button needs: the pinned paths, how to toggle one, and the most allowed. */
+export type FieldPins = { pins: string[]; toggle: (path: string) => void; limit: number };
