@@ -3565,7 +3565,8 @@ aside {
   color: var(--cds-icon-disabled, var(--cds-disabled-02));
   cursor: not-allowed;
 }
-.metadata-section tr:hover .metadata-pin,
+.metadata-section tr:hover .metadata-name > .metadata-pin:not(.metadata-tree *),
+.metadata-tree dl > div:hover > dt .metadata-pin,
 .metadata-pin:focus-visible,
 .metadata-pin.pinned {
   opacity: 1;

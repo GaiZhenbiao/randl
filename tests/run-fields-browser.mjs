@@ -125,6 +125,46 @@ try {
   await page.getByRole('button', { name: 'Unpin rl.algorithm.learning_rate', exact: true }).click();
   await expect.poll(rowNames).toEqual(['rl.environment.total_envs', 'seed', 'rl']);
 
+  // A section inside the config tree is pinnable at any depth, from its own pin button.
+  const tree = (name) =>
+    page.locator('.metadata-section:visible tbody tr', {
+      has: page.locator('.metadata-key', { hasText: new RegExp(`^${name}$`) }),
+    });
+  await tree('rl').locator('summary').first().click();
+  await page.getByRole('button', { name: 'Pin rl.environment for every run', exact: true }).click();
+  await expect
+    .poll(rowNames)
+    .toEqual(['rl.environment.total_envs', 'rl.environment', 'seed', 'rl']);
+  await page.goto(`${origin}/test/fields/runs/nested/config`);
+  await expect
+    .poll(rowNames)
+    .toEqual(['rl.environment.total_envs', 'rl.environment', 'seed', 'rl']);
+  await tree('rl').locator('summary').first().click();
+  await tree('rl').locator('.metadata-tree .metadata-tree summary').first().click();
+  await page
+    .getByRole('button', { name: 'Pin rl.algorithm.actor_step_kl for every run', exact: true })
+    .click();
+  await expect
+    .poll(rowNames)
+    .toEqual([
+      'rl.environment.total_envs',
+      'rl.environment',
+      'rl.algorithm.actor_step_kl',
+      'seed',
+      'rl',
+    ]);
+  // The nested pin shows as pinned inside the tree too, and unpins from there.
+  await expect(
+    tree('rl').getByRole('button', { name: 'Unpin rl.environment', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await tree('rl').getByRole('button', { name: 'Unpin rl.environment', exact: true }).click();
+  await expect
+    .poll(rowNames)
+    .toEqual(['rl.environment.total_envs', 'rl.algorithm.actor_step_kl', 'seed', 'rl']);
+  // Pins are for config only.
+  await page.goto(`${origin}/test/fields/runs/nested/summary`);
+  await expect(page.locator('.metadata-section:visible .metadata-pin')).toHaveCount(0);
+
   assert.deepEqual(errors, []);
   console.log('run fields browser: nested search and workspace config pins pass');
 } finally {
