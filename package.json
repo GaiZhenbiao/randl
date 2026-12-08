@@ -28,7 +28,7 @@
     "test:agent": "node tests/agent-browser.mjs && node tests/agent-profile-browser.mjs",
     "test:auth": "node tests/auth-browser.mjs",
     "test:projects": "node tests/project-lifecycle-browser.mjs",
-    "test:shell": "node tests/shell-details-browser.mjs",
+    "test:shell": "node tests/shell-details-browser.mjs && node tests/run-fields-browser.mjs",
     "test:mobile-nav": "node tests/mobile-nav-browser.mjs",
     "test:plugins": "node tests/plugin-browser.mjs",
     "test:languages": "node tests/languages-browser.mjs",

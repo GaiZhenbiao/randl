@@ -21,6 +21,7 @@
   import { t, locale, number, date, duration, type Message, type MessageKey } from './i18n';
   import { statusLabel, artifactURL, interceptLink } from './ui';
   import {loggedCommand} from './run-format';
+  import { fieldRows } from './field-search';
   import JsonValue from './JsonValue.svelte';
   import RunLedger from './RunLedger.svelte';
   import type { Run } from './types';
@@ -144,23 +145,11 @@
     }
   }
   function rows(key: string) {
-    return Object.entries(JSON.parse(record?.[key] || '{}'))
-      .filter(
-        ([name]) =>
-          (systemFields || !name.startsWith('_')) &&
-          name.toLocaleLowerCase($locale).includes(search[key].toLocaleLowerCase($locale)),
-      )
-      .map(([name, original]) => {
-        const value =
-          key === 'config' &&
-          original &&
-          typeof original === 'object' &&
-          Object.hasOwn(original, 'value') &&
-          Object.keys(original).every((key) => ['value', 'desc'].includes(key))
-            ? (original as any).value
-            : original;
-        return { id: name, name, value };
-      });
+    return fieldRows(JSON.parse(record?.[key] || '{}'), search[key], {
+      system: systemFields,
+      wrapped: key === 'config',
+      locale: $locale,
+    });
   }
   async function update() {
     try {
