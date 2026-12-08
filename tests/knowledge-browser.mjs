@@ -453,6 +453,55 @@ try {
     checks.push(
       'The report editor adds a panel with its runs, width and caption; the default chart is kept',
     );
+
+    // Duplicating places the copy after its panel; the menu moves panels; editing keeps a
+    // panel's ID and place.
+    const order = async () =>
+      (await call('claim_get', { project, id: 'both-runs' })).claim.panels.map((item) => item.id);
+    const menu = async (id, item) => {
+      const card = grid.locator(`[data-report-panel="${id}"]`);
+      await card.hover();
+      await card.getByRole('button', { name: 'Panel actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: item, exact: true }).click();
+    };
+    await menu('eval-success', 'Duplicate');
+    await expect.poll(order).toEqual(['eval-success', 'eval-success-2', 'update']);
+    await menu('update', 'Move to first');
+    await expect.poll(order).toEqual(['update', 'eval-success', 'eval-success-2']);
+    await menu('update', 'Move later');
+    await expect.poll(order).toEqual(['eval-success', 'update', 'eval-success-2']);
+    await expect(grid.locator('[data-report-panel]')).toHaveCount(3);
+    assert.deepEqual(
+      await grid.locator('[data-report-panel]').evaluateAll((items) =>
+        items.map((item) => item.dataset.reportPanel),
+      ),
+      ['eval-success', 'update', 'eval-success-2'],
+    );
+    const copyCard = grid.locator('[data-report-panel="eval-success-2"]');
+    await copyCard.hover();
+    await copyCard.getByRole('button', { name: 'Panel settings', exact: true }).click();
+    const editing = page.getByRole('dialog', { name: 'Panel settings', exact: true });
+    await expect(editing.locator('.metric-picker')).toHaveAttribute('aria-busy', 'false');
+    // A live run's new history keeps the open editor's catalog in place.
+    await server.db.call('ingest', arm, {
+      files: {
+        'wandb-history.jsonl': {
+          offset: 4,
+          content: [JSON.stringify({ _step: 40, update: 500, [metric]: 0.83 })],
+        },
+      },
+    });
+    await page.waitForTimeout(1500);
+    await expect(editing.locator('.metric-picker')).toHaveAttribute('aria-busy', 'false');
+    await editing.getByLabel('Title', { exact: true }).fill('Success, again');
+    await editing.getByRole('button', { name: 'Save panel', exact: true }).click();
+    await expect(grid.locator('[data-report-panel="eval-success-2"] h3')).toHaveText(
+      'Success, again',
+    );
+    assert.deepEqual(await order(), ['eval-success', 'update', 'eval-success-2']);
+    checks.push(
+      'Report panels duplicate in place, move from the menu, and keep their ID and place when edited',
+    );
   } else checks.push('SKIPPED claim panel writes: claim_panel_save is not in this build');
   await call('claim_delete', { project, id: 'embedded-chart' });
 

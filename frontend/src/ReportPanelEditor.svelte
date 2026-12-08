@@ -9,6 +9,7 @@
     RadioButtonGroup,
     TextArea,
   } from 'carbon-components-svelte';
+  import { untrack } from 'svelte';
   import PanelEditor from './PanelEditor.svelte';
   import { api, apiMessage } from './api';
   import { t, type Message } from './i18n';
@@ -103,17 +104,25 @@
   let catalog = $state.raw<Catalog>({ metrics: [], kinds: {}, definitions: {} }),
     loading = $state(false),
     request = 0;
+  // Live runs are rebuilt on every update; only a change in what they logged refetches.
+  let signature = $derived(
+    JSON.stringify(
+      [...new Map([...drawn, ...candidates].map((run) => [run.id, run])).values()]
+        .slice(0, 1000)
+        .map((run) => [run.id, run.revision, run.metric_count, run.metric_revision]),
+    ),
+  );
   $effect(() => {
     if (!open) return;
-    const ids = [
-      ...new Set([...drawn, ...candidates].map((run) => run.id)),
-    ].slice(0, 1000);
-    const current = ++request;
-    loading = true;
+    const ids = (JSON.parse(signature) as [string][]).map(([id]) => id),
+      current = ++request;
+    // A shown catalog stays while a newer one loads, so open pickers keep their place.
+    if (!untrack(() => catalog.metrics.length)) loading = true;
     api('/api/metrics', { runs: ids }).then(
       (result: Catalog) => {
         if (current !== request) return;
-        catalog = { ...result, definitions: result.definitions || {} };
+        const next = { ...result, definitions: result.definitions || {} };
+        if (JSON.stringify(next) !== JSON.stringify(untrack(() => catalog))) catalog = next;
         loading = false;
       },
       (reason) => {
