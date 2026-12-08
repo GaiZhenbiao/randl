@@ -7,7 +7,7 @@ const source = await readFile(new URL('../frontend/src/field-search.ts', import.
 const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { fieldRows } = await import(
+const { fieldRows, fieldAt, pinnedFieldRows } = await import(
   'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 );
 
@@ -81,4 +81,48 @@ test('summary values are not unwrapped unless the layout is wrapped', () => {
   const summary = { score: { value: 1 } };
   assert.deepEqual(fieldRows(summary, '')[0].value, { value: 1 });
   assert.deepEqual(names(fieldRows(summary, 'value')), ['score.value']);
+});
+
+test('fieldAt reads a dotted path, including keys that contain dots', () => {
+  assert.deepEqual(fieldAt(config, 'rl.algorithm.learning_rate', { wrapped: true }), {
+    found: true,
+    value: 3e-4,
+  });
+  assert.deepEqual(fieldAt(config, 'seed', { wrapped: true }), { found: true, value: 7 });
+  assert.deepEqual(fieldAt(config, 'rl.algorithm.actor_step_kl.limit', { wrapped: true }), {
+    found: true,
+    value: null,
+  });
+  assert.equal(fieldAt(config, 'rl.algorithm.missing', { wrapped: true }).found, false);
+  assert.equal(fieldAt(config, 'data.entities.count.0', { wrapped: true }).found, false);
+  const dotted = { 'a.b': { c: 1 }, a: { b: 2 } };
+  assert.deepEqual(fieldAt(dotted, 'a.b.c'), { found: true, value: 1 });
+  assert.deepEqual(fieldAt(dotted, 'a.b'), { found: true, value: { c: 1 } });
+});
+
+test('pinned paths come first in pin order, missing ones marked, and a query narrows both', () => {
+  const pins = ['rl.environment.total_envs', 'rl.algorithm.learning_rate', 'eval.seed'];
+  const rows = pinnedFieldRows(config, '', pins, { wrapped: true });
+  assert.deepEqual(
+    rows.map(({ name, pinned, missing }) => [name, pinned, missing]),
+    [
+      ['rl.environment.total_envs', true, false],
+      ['rl.algorithm.learning_rate', true, false],
+      ['eval.seed', true, true],
+      ['seed', false, false],
+      ['rl', false, false],
+      ['data', false, false],
+    ],
+  );
+  assert.equal(rows[0].value, 4096);
+  assert.equal(rows[2].value, undefined);
+  assert.deepEqual(names(pinnedFieldRows(config, 'learning', pins, { wrapped: true })), [
+    'rl.algorithm.learning_rate',
+  ]);
+  // A pinned top-level field is not listed twice.
+  assert.deepEqual(names(pinnedFieldRows(config, '', ['seed'], { wrapped: true })), [
+    'seed',
+    'rl',
+    'data',
+  ]);
 });

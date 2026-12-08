@@ -114,6 +114,8 @@ export type View = {
     runQuery?: { sort?: string; group?: string; columns?: string[] };
     runColors?: Record<string, string>;
     pinned?: string[];
+    /** Config paths every run's Config tab shows first, such as `rl.algorithm.learning_rate`. */
+    configPins?: string[];
     visible: string[];
     /** Runs created after this time are visible in addition to `visible`. */
     visibleThrough?: number;

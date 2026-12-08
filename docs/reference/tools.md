@@ -4274,6 +4274,7 @@ Plot settings apply at three levels, the workspace (`plotSettings`), a section
 | `hidePattern`          | string                |          |                                                                                      |
 | `panels`               | object[]              | yes      | each see [Panel](#panel); at most 500 items                                          |
 | `pinned`               | string[]              |          | at most 20 items; unique                                                             |
+| `configPins`           | string[]              |          | at most 200 items; unique                                                            |
 | `visible`              | string[]              | yes      | at most 100,000 items; unique                                                        |
 | `visibleThrough`       | number                |          | ≥ 0                                                                                  |
 | `solo`                 | string[]              | yes      | at most 100,000 items; unique                                                        |

@@ -3539,6 +3539,42 @@ aside {
 .metadata-section .bx--data-table th:first-child {
   width: 32%;
 }
+.metadata-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+/* A config key's pin shows on its row's hover or focus, and always once pinned or on touch. */
+.metadata-pin {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cds-icon-02);
+  cursor: pointer;
+  opacity: 0;
+}
+.metadata-pin.pinned {
+  color: var(--cds-interactive-04);
+}
+.metadata-section tr:hover .metadata-pin,
+.metadata-pin:focus-visible,
+.metadata-pin.pinned {
+  opacity: 1;
+}
+@media (hover: none) {
+  .metadata-pin {
+    opacity: 1;
+  }
+}
+.metadata-missing {
+  color: var(--cds-text-02);
+  font-style: italic;
+}
 .metadata-tree dl {
   padding: 8px 0 0 16px;
 }

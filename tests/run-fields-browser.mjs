@@ -7,7 +7,8 @@ import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
 // The run page's Config and Summary search: a nested key is found by any part of its dotted
 // path and shown as its own row, a matching branch shows whole, and clearing the search
-// restores the top-level fields.
+// restores the top-level fields. A config key pinned on one run is saved on the workspace view
+// and shows first on every run's Config tab, marked when that run did not log it.
 const expect = baseExpect.configure({ timeout: 10000 });
 const directory = await mkdtemp(join(tmpdir(), 'randl-run-fields-browser-'));
 let server, browser;
@@ -39,6 +40,15 @@ try {
       },
     },
     complete: true,
+  });
+
+  await server.db.call('upsert', {
+    entity: 'test',
+    project: 'fields',
+    name: 'other',
+    displayName: 'v901_other',
+    state: 'finished',
+    config: { seed: { value: 8 }, rl: { value: { environment: { total_envs: 1024 } } } },
   });
 
   browser = await launchBrowser();
@@ -76,8 +86,47 @@ try {
   await expect(page.locator('.metadata-section:visible tbody tr')).toHaveCount(1);
   assert.deepEqual(await rowNames(), ['audit.navigation.success']);
 
+  // Pin two nested keys on this run; the second run shows both first, one of them unlogged.
+  await page.getByRole('tab', { name: 'Config', exact: true }).click();
+  for (const key of ['rl.algorithm.learning_rate', 'rl.environment.total_envs']) {
+    await search.fill(key);
+    await expect(page.locator('.metadata-section:visible tbody tr')).toHaveCount(1);
+    await page.getByRole('button', { name: `Pin ${key} for every run`, exact: true }).click();
+    await expect(page.getByRole('button', { name: `Unpin ${key}`, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  }
+  await search.fill('');
+  await expect
+    .poll(rowNames)
+    .toEqual(['rl.algorithm.learning_rate', 'rl.environment.total_envs', 'seed', 'rl']);
+  await expect
+    .poll(async () => {
+      const listed = (await (await fetch(`${origin}/api/views`)).json()).views;
+      const bodies = [];
+      for (const view of listed.filter((view) => !view.run))
+        bodies.push((await (await fetch(`${origin}/api/views/${view.id}`)).json()).body.configPins);
+      return bodies;
+    })
+    .toEqual([['rl.algorithm.learning_rate', 'rl.environment.total_envs']]);
+
+  await page.goto(`${origin}/test/fields/runs/other/config`);
+  await expect
+    .poll(rowNames)
+    .toEqual(['rl.algorithm.learning_rate', 'rl.environment.total_envs', 'seed', 'rl']);
+  const first = page.locator('.metadata-section:visible tbody tr').first();
+  await expect(first.locator('.metadata-missing')).toHaveText('Not logged in this run');
+  await expect(
+    page.locator('.metadata-section:visible tbody tr').nth(1).locator('.metadata-scalar'),
+  ).toHaveText('1024');
+
+  // Unpinning on the second run removes the pin from the workspace.
+  await page.getByRole('button', { name: 'Unpin rl.algorithm.learning_rate', exact: true }).click();
+  await expect.poll(rowNames).toEqual(['rl.environment.total_envs', 'seed', 'rl']);
+
   assert.deepEqual(errors, []);
-  console.log('run fields browser: nested config and summary search pass');
+  console.log('run fields browser: nested search and workspace config pins pass');
 } finally {
   await browser?.close();
   await server?.app.close();
