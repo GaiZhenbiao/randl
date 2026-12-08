@@ -17,6 +17,8 @@ import type { Plugins } from './plugins.js';
 import type { ConnectorSupervisor } from './connectors.js';
 import { bindPattern, destinationPattern, hostNamePattern } from './hosts.js';
 import { lineageDefaults, type LineageSettings } from './lineage.js';
+import { validateComputedMetrics } from './expressions.js';
+import { reportPanelLimit } from './ledger.js';
 type Args = Record<string, any>;
 const string = { type: 'string', maxLength: 4096 },
   strings = { type: 'array', items: string, maxItems: 1000 },
@@ -241,6 +243,29 @@ export const panelSchema = schema(
   },
   ['id', 'plugin', 'metric'],
 );
+/**
+ * A chart in a study's or claim's report: a workspace panel without its section, with the runs
+ * it shows (none means the report's default runs), its width and a caption.
+ */
+const { section: _section, ...reportPanelProperties } = panelSchema.properties;
+export const reportPanelSchema = schema(
+  {
+    ...reportPanelProperties,
+    id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$' },
+    runs: {
+      type: 'array',
+      items: { type: 'string', minLength: 1, maxLength: 4096 },
+      maxItems: 100,
+      uniqueItems: true,
+    },
+    width: { type: 'string', enum: ['half', 'full'] },
+    caption: { type: 'string', maxLength: 1000 },
+  },
+  ['id', 'plugin'],
+);
+const reportPanels = { type: 'array', items: reportPanelSchema, maxItems: reportPanelLimit };
+/** A report panel's place among the others, 0-based. */
+const panelPosition = { type: 'integer', minimum: 0, maximum: reportPanelLimit };
 export const viewBodySchema = schema(
   {
     sections: {
@@ -534,7 +559,7 @@ export const toolCatalog = [
   {
     name: 'studies_list',
     description:
-      "List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc. Returns {studies, primary_metric}.",
+      "List a project's studies: active, backlog, parked, then concluded; backlog by priority (high, medium, low); then the latest changed. Each is the study (title, area, status, outcome, decision, priority, hypothesis, notes, baseline, metrics, waits_on, runs, draft, source, summary, panels, metric_options, version) with activity {running, queued, arms, finished} (arms: its runs with role arm, so neither the baseline nor evidence; running and finished split them by state; queued: its plans without a run yet), ready (everything it waits on is met), needs_verdict (active, at least one arm, none running or queued), baseline_name and metrics_effective (metrics, else the lineage settings' metric). A run belongs to a study when it logs lineage.study equal to its id, is bound to a plan whose study it is (the plan it logs as lineage.plan, or any plan whose run it is, so a resumed run stays in the study of the plan it first carried out), is attached to it, or is its baseline. status and area narrow the list; run keeps the studies that run belongs to. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc. Returns {studies, primary_metric}.",
     agent: false,
     parameters: schema(
       { project: string, status: studyStatus, area, run: string, sort: listSort, order: listOrder },
@@ -544,14 +569,14 @@ export const toolCatalog = [
   {
     name: 'study_get',
     description:
-      "Read one study (as studies_list gives it) with its versions ({version, by, time}, newest first); its arms: the baseline first (role baseline), then by creation the runs that log the study or are bound to one of its plans (role arm) and the runs attached to it (role evidence for an evaluation, diagnostic or calibration attached only by hand, else arm), each {id, display_name, state, job_type, role, via (lineage, plan, attached), plan (the study's plan bound to the run, else the plan it logs), verdict, progress, budget, values, deltas, changes, note}, where values maps each of its metrics to the mean of the run's last values over the lineage window (as Lineage cards show), deltas to that value less the baseline's (null without a baseline or a value), and changes {count, keys (the first 6)} the config keys that differ from the baseline, leaving out the lineage settings' ignored, parent and identity keys; plans (its plans without a run yet, with their queue position); waits_on [{kind, id, label, state, met}] (a run is met once it exists and is not running, a plan once done, stopped or cancelled, a study once concluded, a claim once it exists; a missing one has state missing); claims made from it [{id, title, status, validity}]; and metrics.",
+      "Read one study (as studies_list gives it) with its versions ({version, by, time}, newest first); its arms: the baseline first (role baseline), then by creation the runs that log the study or are bound to one of its plans (role arm) and the runs attached to it (role evidence for an evaluation, diagnostic or calibration attached only by hand, else arm), each {id, display_name, state, job_type, role, via (lineage, plan, attached), plan (the study's plan bound to the run, else the plan it logs), verdict, verdict_reason (lineage.verdict.reason), change (its plan's change, else lineage.change), result (lineage.result), parent ({id, display_name, update}: lineage.parent.run_id resolved to a run, id null when none matches), progress, budget, values, deltas, changes, parent_changes, note}, where values maps each of its metrics to the mean of the run's last values over the lineage window (as Lineage cards show); deltas maps each to {value, at, baseline} matched by progress: the arm's last window points whose progress (progressKey, from the same history record) lies within the baseline's logged progress range, against the baseline interpolated linearly at each of those progress values, value being the difference of the means, baseline the baseline's mean and at the largest progress used; when either run does not log the progress key with the metric, the difference of the recent means with at null; null for the baseline, without data, or when no arm point lies within the baseline's range; changes {count, items [{key, from, to}] (at most 200)} the config keys that differ from the baseline, leaving out the lineage settings' ignored, parent and identity keys, and parent_changes the same against its parent when that is another arm of the study, else null; plans (its plans without a run yet, with their queue position); waits_on [{kind, id, label, state, met}] (a run is met once it exists and is not running, a plan once done, stopped or cancelled, a study once concluded, a claim once it exists; a missing one has state missing); claims made from it [{id, title, status, validity}]; and metrics.",
     agent: false,
     parameters: schema({ project: string, id: ledgerId }, ['project', 'id']),
   },
   {
     name: 'study_save',
     description:
-      "Create or update a study by its id: title, area ('' or one of the project's areas), status (backlog, active, parked, concluded), outcome (adopted, ruled_out, inconclusive; required when concluded, cleared when the status is anything else), decision (Markdown, the decision summary), priority (high, medium, low), hypothesis, notes (living Markdown), baseline (a full run id), metrics (up to 4 metric keys; none means the lineage settings' metric), waits_on (runs, plans, studies and claims), runs (attached runs: [{run, note}], full run ids; a run listed twice is kept once, as first listed), draft (plan fields kept for its next plan) and source. Omitted fields keep their value; saving the same content reports unchanged. Every change is kept as a version; version, when given, must be the current one (STUDY_CONFLICT otherwise). Runs log lineage.study equal to its id to join it.",
+      "Create or update a study by its id: title, area ('' or one of the project's areas), status (backlog, active, parked, concluded), outcome (adopted, ruled_out, inconclusive; required when concluded, cleared when the status is anything else), decision (Markdown, the decision summary), priority (high, medium, low), hypothesis, notes (living Markdown), baseline (a full run id), metrics (up to 4 metric keys; none means the lineage settings' metric), waits_on (runs, plans, studies and claims), runs (attached runs: [{run, note}], full run ids; a run listed twice is kept once, as first listed), draft (plan fields kept for its next plan), source, summary (Markdown, the current takeaway in 1 to 3 sentences), panels (the report's charts, replacing the whole list; see study_panel_save) and metric_options (by metric key, at most 20: {goal (max or min, which way is better), scale (a multiplier such as an episode count, shown as k/scale; null for none), format (number or percent, a value in [0, 1] shown as a percentage)}). Omitted fields keep their value; saving the same content reports unchanged. Every change is kept as a version; version, when given, must be the current one (STUDY_CONFLICT otherwise). Runs log lineage.study equal to its id to join it.",
     agent: false,
     parameters: schema(
       {
@@ -577,12 +602,44 @@ export const toolCatalog = [
           ),
         },
         draft: orNull({ type: 'object' }),
+        summary: { type: 'string', maxLength: 4000 },
+        panels: reportPanels,
+        metric_options: {
+          type: 'object',
+          maxProperties: 20,
+          propertyNames: { minLength: 1, maxLength: 512 },
+          additionalProperties: schema({
+            goal: { type: 'string', enum: ['max', 'min'] },
+            scale: orNull({ type: 'number', exclusiveMinimum: 0 }),
+            format: { type: 'string', enum: ['number', 'percent'] },
+          }),
+        },
         version: { type: 'integer', minimum: 0 },
         source,
         dryRun,
         by: author,
       },
       ['project', 'id'],
+    ),
+  },
+  {
+    name: 'study_panel_save',
+    description:
+      "Insert or replace one chart of a study's report by panel.id, with no version check; the change is kept as a new study version. A panel is a workspace panel without its section ({id, plugin, metric, metrics, title, settings, expressions}, checked as panel_add checks them) plus runs (full run ids, at most 100; none means the study's visible arms and its baseline), width (half, the default, or full) and caption (inline Markdown). id is 1 to 64 letters, digits, _, . or -, unique in the study, which holds at most 50 panels. A replaced panel keeps its place and a new one goes last, unless position (0-based) is given. A run that no panel of the study showed before must exist (RUN_NOT_FOUND). Saving the same panel reports unchanged.",
+    agent: false,
+    parameters: schema(
+      { project: string, id: ledgerId, panel: reportPanelSchema, position: panelPosition, dryRun, by: author },
+      ['project', 'id', 'panel'],
+    ),
+  },
+  {
+    name: 'study_panel_remove',
+    description:
+      "Remove one chart, by its panel id, from a study's report, kept as a new study version. A panel that is not there reports unchanged.",
+    agent: false,
+    parameters: schema(
+      { project: string, id: ledgerId, panel: { type: 'string', minLength: 1, maxLength: 64 }, dryRun, by: author },
+      ['project', 'id', 'panel'],
     ),
   },
   {
@@ -613,7 +670,7 @@ export const toolCatalog = [
   {
     name: 'knowledge_list',
     description:
-      "List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc.",
+      "List a project's claims by area, then status, newest first. Each is {id, area, title, body, status (established or ruled_out), validity (current, superseded or historical), superseded_by, supersedes (the claims it replaced), study_id, recipe_run (the recipe when it was made), citations, source, panels (charts shown with it), legacy_topic (its topic when it was a finding), created_by, version, created, updated, by}. validity, area, status, study and run (claims citing that run) narrow the list; without validity every validity is listed. sort (updated or created) lists them by their last change or creation instead, newest first unless order is asc.",
     agent: false,
     parameters: schema(
       {
@@ -638,7 +695,7 @@ export const toolCatalog = [
   {
     name: 'claim_save',
     description:
-      "Create or update a claim by its id: area ('' or one of the project's areas), title, body (Markdown), status (established or ruled_out), validity (current, superseded, historical), superseded_by (another existing claim whose own chain of superseded_by does not lead back to this one, CLAIM_SUPERSEDE_CYCLE otherwise; setting it makes this one superseded unless validity is given, and clearing it to null makes a superseded claim current again unless validity is given), study_id (an existing study), recipe_run (by default a new claim records the project's current recipe run) and citations (runs, optionally at an update, with a note). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one (CLAIM_CONFLICT otherwise). by names the author; the first author stays in created_by.",
+      "Create or update a claim by its id: area ('' or one of the project's areas), title, body (Markdown), status (established or ruled_out), validity (current, superseded, historical), superseded_by (another existing claim whose own chain of superseded_by does not lead back to this one, CLAIM_SUPERSEDE_CYCLE otherwise; setting it makes this one superseded unless validity is given, and clearing it to null makes a superseded claim current again unless validity is given), study_id (an existing study), recipe_run (by default a new claim records the project's current recipe run) and citations (runs, optionally at an update, with a note) and panels (charts shown with the claim, replacing the whole list; see claim_panel_save). Omitted fields keep their value. Every change is kept as a version; version, when given, must be the current one (CLAIM_CONFLICT otherwise). by names the author; the first author stays in created_by.",
     agent: false,
     parameters: schema(
       {
@@ -653,6 +710,7 @@ export const toolCatalog = [
         study_id: orNull(ledgerId),
         recipe_run: orNull({ type: 'string', maxLength: 4096 }),
         citations,
+        panels: reportPanels,
         version: { type: 'integer', minimum: 0 },
         source,
         dryRun,
@@ -662,9 +720,29 @@ export const toolCatalog = [
     ),
   },
   {
+    name: 'claim_panel_save',
+    description:
+      "Insert or replace one chart of a claim by panel.id, as study_panel_save does for a study: no version check, the change kept as a new claim version, a replaced panel keeping its place and a new one going last unless position (0-based) is given. A panel without runs shows the claim's cited runs.",
+    agent: false,
+    parameters: schema(
+      { project: string, id: ledgerId, panel: reportPanelSchema, position: panelPosition, dryRun, by: author },
+      ['project', 'id', 'panel'],
+    ),
+  },
+  {
+    name: 'claim_panel_remove',
+    description:
+      'Remove one chart, by its panel id, from a claim, kept as a new claim version. A panel that is not there reports unchanged.',
+    agent: false,
+    parameters: schema(
+      { project: string, id: ledgerId, panel: { type: 'string', minLength: 1, maxLength: 64 }, dryRun, by: author },
+      ['project', 'id', 'panel'],
+    ),
+  },
+  {
     name: 'claim_supersede',
     description:
-      "Replace a claim with another in one step: new_id is created from the fields given (title and body required; area, status and study_id default to the old claim's; recipe_run to the project's current recipe run), or updated with them when it exists; the old claim then names it in superseded_by and becomes superseded. version, when given, must be the old claim's current version (CLAIM_CONFLICT otherwise). A replacement whose chain of superseded_by leads back to the old claim is refused (CLAIM_SUPERSEDE_CYCLE). Both changes are kept as versions. Repeating it changes nothing. Returns {status, claim (the new one), superseded (the old one)}.",
+      "Replace a claim with another in one step: new_id is created from the fields given (title and body required; area, status, study_id and panels default to the old claim's; recipe_run to the project's current recipe run), or updated with them when it exists; the old claim then names it in superseded_by and becomes superseded. version, when given, must be the old claim's current version (CLAIM_CONFLICT otherwise). A replacement whose chain of superseded_by leads back to the old claim is refused (CLAIM_SUPERSEDE_CYCLE). Both changes are kept as versions. Repeating it changes nothing. Returns {status, claim (the new one), superseded (the old one)}.",
     agent: false,
     parameters: schema(
       {
@@ -1226,6 +1304,76 @@ export class Tools {
         failure,
       );
   }
+  /**
+   * Checks the report panels a study or claim write submits as panel_add checks a workspace
+   * panel, and returns them as they are stored. The plugin must be an enabled panel plugin;
+   * its option values must be valid unless unchanged from the stored panel of the same id;
+   * computed metrics need a plugin that offers them; metric defaults to the first of metrics,
+   * else the first computed metric, and title to metric. Ids must be unique. The ledger checks
+   * what depends on the stored record: the panel count after an insert, and the runs.
+   */
+  private async checkReportPanels(kind: 'study' | 'claim', a: Args, panels: Args[]) {
+    const plugins = await this.plugins.list(),
+      ids = new Set<string>();
+    const checked = panels.map((panel) => {
+      if (ids.has(panel.id)) throw Error(`Two panels have the id ${panel.id}.`);
+      ids.add(panel.id);
+      const meta = plugins.find((item) => item.id === panel.plugin);
+      if (meta?.kind === 'extension')
+        throw managementError(
+          'PLUGIN_NOT_PANEL',
+          `${meta.id} is a panel extension; turn it on in a panel's settings.extensions`,
+          { plugin: meta.id },
+        );
+      if (!meta?.enabled) throw Error(`Panel plugin is not enabled: ${panel.plugin}`);
+      const expressions = panel.expressions?.length ? panel.expressions : undefined;
+      if (expressions && !meta.settings.common.includes('expressions'))
+        throw Error('This panel type does not support computed metrics.');
+      const computed = new Set((expressions ?? []).map((item: Args) => item.name)),
+        metrics: string[] =
+          panel.metrics ?? (panel.metric && !computed.has(panel.metric) ? [panel.metric] : []),
+        metric = panel.metric || metrics[0] || expressions?.[0]?.name || '';
+      if (!metric) throw Error('Choose a metric or add a computed metric.');
+      if (expressions)
+        try {
+          validateComputedMetrics(expressions, metrics);
+        } catch (error) {
+          const failure = error as Error & { params?: Record<string, string | number> };
+          failure.params = { ...failure.params, panel: panel.title || panel.id };
+          throw failure;
+        }
+      // Stored in one key order, so saving the same panel again reports unchanged.
+      return {
+        id: panel.id,
+        plugin: panel.plugin,
+        metric,
+        metrics,
+        title: panel.title || metric,
+        settings: panel.settings ?? {},
+        ...(expressions ? { expressions } : {}),
+        ...(panel.runs?.length ? { runs: panel.runs } : {}),
+        width: panel.width ?? 'half',
+        ...(panel.caption ? { caption: panel.caption } : {}),
+      };
+    });
+    if (checked.some((panel) => panel.settings.options)) {
+      const stored: Args[] = await this.db.call('reportPanels', kind, a.project, a.id),
+        failure = invalidOption(
+          checked.map((panel) => ({
+            settings: panel.settings,
+            stored: stored.find((item) => item.id === panel.id)?.settings,
+          })),
+          plugins,
+        );
+      if (failure)
+        throw managementError(
+          'PLUGIN_OPTION_INVALID',
+          `${failure.plugin}: “${failure.key}” has an invalid value.`,
+          failure,
+        );
+    }
+    return checked;
+  }
   /** The stored connectors with their state now. */
   private async connectorList() {
     const { connectors } = await this.db.call('connectorList');
@@ -1421,20 +1569,36 @@ export class Tools {
       case 'gpus_delete':
       case 'study_save':
       case 'study_attach':
+      case 'study_panel_save':
+      case 'study_panel_remove':
       case 'study_delete':
       case 'claim_save':
       case 'claim_supersede':
+      case 'claim_panel_save':
+      case 'claim_panel_remove':
       case 'claim_delete':
         await this.db.call('projectGet', a.project);
+        if (name === 'study_save' || name === 'claim_save') {
+          if (a.panels !== undefined)
+            a = { ...a, panels: await this.checkReportPanels(name === 'study_save' ? 'study' : 'claim', a, a.panels) };
+        } else if (name === 'study_panel_save' || name === 'claim_panel_save')
+          a = {
+            ...a,
+            panel: (await this.checkReportPanels(name === 'study_panel_save' ? 'study' : 'claim', a, [a.panel]))[0],
+          };
         result = await this.db.call(
           {
             gpus_save: 'gpusSave',
             gpus_delete: 'gpusDelete',
             study_save: 'studySave',
             study_attach: 'studyAttach',
+            study_panel_save: 'studyPanelSave',
+            study_panel_remove: 'studyPanelRemove',
             study_delete: 'studyDelete',
             claim_save: 'claimSave',
             claim_supersede: 'claimSupersede',
+            claim_panel_save: 'claimPanelSave',
+            claim_panel_remove: 'claimPanelRemove',
             claim_delete: 'claimDelete',
           }[name]!,
           a,

@@ -283,6 +283,41 @@ export const examples = [
     },
     errors: ['LEDGER_NOT_FOUND', 'RUN_NOT_FOUND'],
   },
+  {
+    tool: 'study_panel_save',
+    request: {
+      project,
+      id: 'width',
+      panel: {
+        id: 'return',
+        plugin: 'line',
+        metric: 'eval/return',
+        title: 'Return by update',
+        settings: { xAxis: 'update' },
+        width: 'full',
+        caption: 'v2 pulls ahead after update 2000.',
+      },
+      by: 'me',
+    },
+    errors: ['LEDGER_NOT_FOUND', 'RUN_NOT_FOUND', 'PLUGIN_NOT_PANEL', 'PLUGIN_OPTION_INVALID'],
+    note: 'Without `runs` the panel shows the study\'s visible arms and its baseline. Embed it in the summary, notes or decision with `::panel[return]` on a line of its own.',
+  },
+  {
+    tool: 'study_panel_save',
+    label: 'a second chart, placed first',
+    request: {
+      project,
+      id: 'width',
+      panel: { id: 'loss', plugin: 'line', metric: 'train/loss', runs: [run('wide02')] },
+      position: 0,
+      by: 'me',
+    },
+  },
+  {
+    tool: 'study_panel_remove',
+    request: { project, id: 'width', panel: 'loss', by: 'me' },
+    errors: ['LEDGER_NOT_FOUND'],
+  },
   { tool: 'studies_list', request: { project } },
   { tool: 'study_get', request: { project, id: 'width' }, errors: ['LEDGER_NOT_FOUND'] },
   {
@@ -316,6 +351,22 @@ export const examples = [
       by: 'me',
     },
     errors: ['CLAIM_CONFLICT', 'CLAIM_SUPERSEDE_SELF', 'CLAIM_SUPERSEDE_CYCLE', 'LEDGER_NOT_FOUND'],
+  },
+  {
+    tool: 'claim_panel_save',
+    request: {
+      project,
+      id: 'width-helps-early',
+      panel: { id: 'return', plugin: 'line', metric: 'eval/return', runs: [run('base01'), run('wide02')] },
+      by: 'me',
+    },
+    errors: ['LEDGER_NOT_FOUND', 'RUN_NOT_FOUND', 'PLUGIN_NOT_PANEL', 'PLUGIN_OPTION_INVALID'],
+    note: 'Without `runs` the panel shows the runs the claim cites.',
+  },
+  {
+    tool: 'claim_panel_remove',
+    request: { project, id: 'width-helps-early', panel: 'return', by: 'me' },
+    errors: ['LEDGER_NOT_FOUND'],
   },
   { tool: 'knowledge_list', request: { project, validity: 'current' } },
   {

@@ -491,14 +491,22 @@ test('a study gathers its runs and compares its arms with its baseline', async (
     ],
   );
   const arm = (id) => got.arms.find((item) => item.id === id);
-  // Recent means over the lineage window (2) and their differences from the baseline.
+  // Recent means over the lineage window (2); the differences pair the arm's last two points
+  // (updates 0 and 100) with the baseline's at the same updates (1 and 2).
   assert.deepEqual(arm('e/p/base').values, { 'eval/return': 2.5 });
   assert.deepEqual(arm('e/p/by-lineage').values, { 'eval/return': 5 });
-  assert.deepEqual(arm('e/p/by-lineage').deltas, { 'eval/return': 2.5 });
+  assert.deepEqual(arm('e/p/by-lineage').deltas, {
+    'eval/return': { value: 3.5, at: 100, baseline: 1.5 },
+  });
+  assert.deepEqual(arm('e/p/base').deltas, { 'eval/return': null });
   assert.deepEqual(arm('e/p/by-plan').deltas, { 'eval/return': null });
   // The checkpoint folder is an ignored key, so only the rate counts as a change.
-  assert.deepEqual(arm('e/p/by-lineage').changes, { count: 1, keys: ['rl.lr'] });
-  assert.deepEqual(arm('e/p/by-plan').changes, { count: 0, keys: [] });
+  assert.deepEqual(arm('e/p/by-lineage').changes, {
+    count: 1,
+    items: [{ key: 'rl.lr', from: 1, to: 2 }],
+  });
+  assert.deepEqual(arm('e/p/by-plan').changes, { count: 0, items: [] });
+  assert.deepEqual(arm('e/p/base').changes, { count: 0, items: [] });
   assert.equal(arm('e/p/by-lineage').progress, 100);
   assert.deepEqual(got.metrics, ['eval/return']);
   assert.deepEqual(
@@ -1242,11 +1250,11 @@ test('randl areas, studies and knowledge from the command line', async (t) => {
   };
   assert.equal(
     await fails('studies', 'show', '--project', 'e/p'),
-    'Unknown studies action: show; use one of list, get, save, attach, detach, delete',
+    'Unknown studies action: show; use one of list, get, save, attach, detach, panel, delete',
   );
   assert.equal(
     await fails('knowledge', '--project', 'e/p'),
-    'randl knowledge needs an action; use one of list, get, save, supersede, delete',
+    'randl knowledge needs an action; use one of list, get, save, supersede, panel, delete',
   );
   assert.match(await fails('areas', 'rename', '--project', 'e/p'), /use one of get, set$/);
   const supersede = ['knowledge', 'supersede', '--project', 'e/p', '--id', 'c2', '--new-id', 'c3'];
@@ -1277,4 +1285,642 @@ test('randl areas, studies and knowledge from the command line', async (t) => {
     (await cli('knowledge', 'list', '--project', 'e/p')).claims.map((claim) => claim.id),
     ['c3', 'c2', 'c1'],
   );
+  // A summary, and report charts saved and removed one at a time.
+  assert.equal(
+    (await cli('studies', 'save', '--project', 'e/p', '--id', 's2', '--summary', 'Wider helps.'))
+      .study.summary,
+    'Wider helps.',
+  );
+  const panelOf = (result) => result.study.panels.map((panel) => [panel.id, panel.metric]);
+  await cli(
+    'studies',
+    'panel',
+    'save',
+    '--project',
+    'e/p',
+    '--id',
+    's2',
+    '--panel-json',
+    JSON.stringify({ id: 'ret', plugin: 'line', metric: 'eval/return' }),
+  );
+  assert.deepEqual(
+    panelOf(
+      await cli(
+        'studies',
+        'panel',
+        'save',
+        '--project',
+        'e/p',
+        '--id',
+        's2',
+        '--panel-id',
+        'loss',
+        '--position',
+        '0',
+        '--panel-json',
+        JSON.stringify({ plugin: 'line', metric: 'train/loss' }),
+      ),
+    ),
+    [
+      ['loss', 'train/loss'],
+      ['ret', 'eval/return'],
+    ],
+  );
+  assert.deepEqual(
+    panelOf(
+      await cli(
+        'studies',
+        'panel',
+        'remove',
+        '--project',
+        'e/p',
+        '--id',
+        's2',
+        '--panel-id',
+        'loss',
+      ),
+    ),
+    [['ret', 'eval/return']],
+  );
+  await cli(
+    'knowledge',
+    'panel',
+    'save',
+    '--project',
+    'e/p',
+    '--id',
+    'c3',
+    '--panel-json',
+    JSON.stringify({ id: 'ret', plugin: 'line', metric: 'eval/return', width: 'full' }),
+  );
+  assert.deepEqual(
+    (await cli('knowledge', 'get', '--project', 'e/p', '--id', 'c3')).claim.panels.map((panel) => [
+      panel.id,
+      panel.width,
+    ]),
+    [['ret', 'full']],
+  );
+  assert.deepEqual(
+    (
+      await cli(
+        'knowledge',
+        'panel',
+        'remove',
+        '--project',
+        'e/p',
+        '--id',
+        'c3',
+        '--panel-id',
+        'ret',
+      )
+    ).claim.panels,
+    [],
+  );
+  assert.equal(
+    await fails('studies', 'panel', 'move', '--project', 'e/p', '--id', 's2'),
+    'Unknown studies panel action: move; use one of save, remove',
+  );
+  assert.equal(
+    await fails('knowledge', 'panel', 'save', '--project', 'e/p', '--id', 'c3'),
+    '--panel-json or --panel-file is required',
+  );
+});
+
+test('a study keeps a summary, report panels and metric options; an old record reads with their defaults', async (t) => {
+  const { directory, server, call } = await fixture(t);
+  await call('study_save', { project: 'e/p', id: 's', title: 'S' });
+  // A record stored before these fields existed.
+  const raw = new Database(join(directory, 'randl.sqlite3'));
+  raw.exec(
+    "UPDATE studies SET record=json_remove(record,'$.summary','$.panels','$.metric_options')",
+  );
+  raw.close();
+  let got = await call('study_get', { project: 'e/p', id: 's' });
+  assert.deepEqual([got.study.summary, got.study.panels, got.study.metric_options], ['', [], {}]);
+  const listed = (await call('studies_list', { project: 'e/p' })).studies[0];
+  assert.deepEqual([listed.summary, listed.panels, listed.metric_options], ['', [], {}]);
+  assert.equal(
+    (await call('study_save', { project: 'e/p', id: 's', title: 'S' })).status,
+    'unchanged',
+  );
+
+  const report = {
+    project: 'e/p',
+    id: 's',
+    summary: 'Wider **helps** early.',
+    metric_options: {
+      'eval/return': { goal: 'max', scale: 16, format: 'number' },
+      'eval/success': { format: 'percent' },
+    },
+    panels: [
+      {
+        id: 'return',
+        plugin: 'line',
+        metric: 'eval/return',
+        runs: ['e/p/seed'],
+        width: 'full',
+        caption: 'Return by update',
+      },
+      {
+        id: 'rate',
+        plugin: 'line',
+        metrics: ['eval/success'],
+        expressions: [{ name: 'Fails', expression: '1 - ${eval/success}' }],
+      },
+    ],
+  };
+  const saved = await call('study_save', report);
+  assert.equal(saved.status, 'updated');
+  assert.deepEqual(saved.study.summary, report.summary);
+  assert.deepEqual(saved.study.metric_options, report.metric_options);
+  // Panels are stored as panel_add stores them: metric and title filled, default width.
+  assert.deepEqual(saved.study.panels, [
+    {
+      id: 'return',
+      plugin: 'line',
+      metric: 'eval/return',
+      metrics: ['eval/return'],
+      title: 'eval/return',
+      settings: {},
+      runs: ['e/p/seed'],
+      width: 'full',
+      caption: 'Return by update',
+    },
+    {
+      id: 'rate',
+      plugin: 'line',
+      metric: 'eval/success',
+      metrics: ['eval/success'],
+      title: 'eval/success',
+      settings: {},
+      expressions: [{ name: 'Fails', expression: '1 - ${eval/success}' }],
+      width: 'half',
+    },
+  ]);
+  assert.equal((await call('study_save', report)).status, 'unchanged');
+  got = await call('study_get', { project: 'e/p', id: 's' });
+  assert.deepEqual(got.study.panels, saved.study.panels);
+  assert.equal(got.versions[0].version, saved.study.version);
+
+  // Each panel is checked as panel_add checks a workspace panel.
+  const refused = async (panels, status = 400) =>
+    call('study_save', { project: 'e/p', id: 's', panels }, status);
+  assert.match(
+    (await refused([{ id: 'x', plugin: 'nope', metric: 'm' }])).error,
+    /not enabled: nope/,
+  );
+  assert.match(
+    (
+      await refused([
+        { id: 'x', plugin: 'bar', metric: 'm', expressions: [{ name: 'E', expression: '${m}' }] },
+      ])
+    ).error,
+    /does not support computed metrics/,
+  );
+  assert.match((await refused([{ id: 'x', plugin: 'line' }])).error, /Choose a metric/);
+  assert.match(
+    (
+      await refused([
+        { id: 'x', plugin: 'line', metric: 'm' },
+        { id: 'x', plugin: 'line', metric: 'n' },
+      ])
+    ).error,
+    /Two panels have the id x/,
+  );
+  // The schema refuses a malformed id, more than 50 panels and an unknown goal.
+  await refused([{ id: '-bad', plugin: 'line', metric: 'm' }]);
+  await refused(
+    Array.from({ length: 51 }, (_, i) => ({ id: 'p' + i, plugin: 'line', metric: 'm' })),
+  );
+  await call('study_save', { project: 'e/p', id: 's', metric_options: { m: { goal: 'up' } } }, 400);
+  assert.equal(
+    (await refused([{ id: 'x', plugin: 'line', metric: 'm', runs: ['e/p/nope'] }], 404)).code,
+    'RUN_NOT_FOUND',
+  );
+  // A disabled plugin, an extension, and an invalid option value.
+  await server.app.inject({ method: 'POST', url: '/api/plugins/scatter/disable', payload: {} });
+  assert.match(
+    (await refused([{ id: 'x', plugin: 'scatter', metric: 'm' }])).error,
+    /not enabled: scatter/,
+  );
+  const extension = await server.plugins.install(
+    join(process.cwd(), 'examples/extensions/frame-marks'),
+  );
+  await server.plugins.change(extension.id, 'enable');
+  assert.equal(
+    (await refused([{ id: 'x', plugin: extension.id, metric: 'm' }])).code,
+    'PLUGIN_NOT_PANEL',
+  );
+  const bars = await server.plugins.install(
+    join(process.cwd(), '.claude/skills/randl-custom-panels/example'),
+  );
+  await server.plugins.change(bars.id, 'enable');
+  const options = (order) => ({
+    id: 'bars',
+    plugin: bars.id,
+    metric: 'm',
+    settings: { options: { [bars.id]: { order } } },
+  });
+  assert.equal((await refused([options('sideways')])).code, 'PLUGIN_OPTION_INVALID');
+  assert.equal(
+    (await call('study_save', { project: 'e/p', id: 's', panels: [options('name')] })).status,
+    'updated',
+  );
+  // Nothing was saved by the refused writes.
+  got = await call('study_get', { project: 'e/p', id: 's' });
+  assert.deepEqual(
+    got.study.panels.map((panel) => panel.id),
+    ['bars'],
+  );
+});
+
+test('study and claim panels are saved and removed one at a time', async (t) => {
+  const { server, call } = await fixture(t);
+  await call('study_save', { project: 'e/p', id: 's', title: 'S' });
+  const panel = (id, extra = {}) => ({ id, plugin: 'line', metric: 'm', ...extra });
+  const save = async (id, extra, position) =>
+    await call('study_panel_save', {
+      project: 'e/p',
+      id: 's',
+      panel: panel(id, extra),
+      ...(position !== undefined ? { position } : {}),
+      by: 'me',
+    });
+  const order = (result) => result.study.panels.map((item) => item.id);
+  await save('a');
+  await save('b');
+  assert.deepEqual(order(await save('c')), ['a', 'b', 'c']);
+  // A replaced panel keeps its place unless a position is given; a new one goes last or there.
+  const replaced = await save('a', { title: 'A' });
+  assert.deepEqual([order(replaced), replaced.study.panels[0].title], [['a', 'b', 'c'], 'A']);
+  assert.deepEqual(order(await save('d', {}, 0)), ['d', 'a', 'b', 'c']);
+  assert.deepEqual(order(await save('c', {}, 1)), ['d', 'c', 'a', 'b']);
+  assert.equal((await save('b', {}, 50)).status, 'unchanged');
+  assert.equal((await save('b', {}, 3)).status, 'unchanged');
+  const removed = await call('study_panel_remove', {
+    project: 'e/p',
+    id: 's',
+    panel: 'c',
+    by: 'me',
+  });
+  assert.deepEqual([removed.status, order(removed)], ['updated', ['d', 'a', 'b']]);
+  assert.equal(
+    (await call('study_panel_remove', { project: 'e/p', id: 's', panel: 'c' })).status,
+    'unchanged',
+  );
+  // Each change is a version; there is no version check.
+  const { versions } = await call('study_get', { project: 'e/p', id: 's' });
+  assert.deepEqual([versions.length, versions[0].by], [8, 'me']);
+  assert.equal(
+    (await call('study_panel_save', { project: 'e/p', id: 'gone', panel: panel('a') }, 404)).code,
+    'LEDGER_NOT_FOUND',
+  );
+  assert.match(
+    (
+      await call(
+        'study_panel_save',
+        { project: 'e/p', id: 's', panel: { id: 'x', plugin: 'nope', metric: 'm' } },
+        400,
+      )
+    ).error,
+    /not enabled/,
+  );
+  // At most 50 panels.
+  await call('study_save', {
+    project: 'e/p',
+    id: 's',
+    panels: Array.from({ length: 50 }, (_, i) => panel('p' + i)),
+  });
+  assert.match(
+    (await call('study_panel_save', { project: 'e/p', id: 's', panel: panel('one-more') }, 400))
+      .error,
+    /at most 50/,
+  );
+  // A run is checked only when the report newly shows it, so a deleted one stays and a panel
+  // showing it can be copied.
+  await run(server, 'kept');
+  await call('study_save', {
+    project: 'e/p',
+    id: 's',
+    panels: [panel('runs', { runs: ['e/p/kept'] })],
+  });
+  await call('runs_update', { ids: ['e/p/kept'], action: 'delete' });
+  assert.equal(
+    (await save('runs', { runs: ['e/p/kept'], caption: 'Still here' })).status,
+    'updated',
+  );
+  assert.equal((await save('copy', { runs: ['e/p/kept'] })).status, 'updated');
+  assert.equal(
+    (
+      await call(
+        'study_panel_save',
+        { project: 'e/p', id: 's', panel: panel('runs', { runs: ['e/p/kept', 'e/p/nope'] }) },
+        404,
+      )
+    ).code,
+    'RUN_NOT_FOUND',
+  );
+
+  // Claims: the same operations, kept in claim versions, inherited by a superseding claim and
+  // kept through an area rename.
+  await call('project_areas_update', { id: 'e/p', areas: ['Model'] });
+  await call('claim_save', {
+    project: 'e/p',
+    id: 'c',
+    title: 'C',
+    body: 'B',
+    area: 'Model',
+    panels: [panel('a')],
+  });
+  await call('claim_panel_save', { project: 'e/p', id: 'c', panel: panel('b'), position: 0 });
+  let claim = await call('claim_get', { project: 'e/p', id: 'c' });
+  assert.deepEqual(
+    claim.claim.panels.map((item) => item.id),
+    ['b', 'a'],
+  );
+  assert.deepEqual(
+    claim.versions[0].record.panels.map((item) => item.id),
+    ['b', 'a'],
+  );
+  assert.equal(
+    (await call('claim_panel_save', { project: 'e/p', id: 'c', panel: panel('b') })).status,
+    'unchanged',
+  );
+  assert.deepEqual(
+    (await call('claim_panel_remove', { project: 'e/p', id: 'c', panel: 'a' })).claim.panels.map(
+      (item) => item.id,
+    ),
+    ['b'],
+  );
+  assert.equal(
+    (await call('claim_panel_remove', { project: 'e/p', id: 'c', panel: 'a' })).status,
+    'unchanged',
+  );
+  await call('project_areas_update', { id: 'e/p', rename: { from: 'Model', to: 'Policy' } });
+  claim = await call('claim_get', { project: 'e/p', id: 'c' });
+  assert.deepEqual(
+    [claim.claim.area, claim.claim.panels.map((item) => item.id)],
+    ['Policy', ['b']],
+  );
+  const superseded = await call('claim_supersede', {
+    project: 'e/p',
+    id: 'c',
+    new_id: 'c2',
+    title: 'C2',
+    body: 'B2',
+  });
+  assert.deepEqual(superseded.claim.panels, claim.claim.panels);
+  assert.deepEqual(
+    (await call('knowledge_list', { project: 'e/p', sort: 'created', order: 'asc' })).claims.map(
+      (item) => [item.id, item.panels.length],
+    ),
+    [
+      ['c', 1],
+      ['c2', 1],
+    ],
+  );
+  // A claim saved without panels has none; claim_save replaces the list.
+  assert.deepEqual(
+    (await call('claim_save', { project: 'e/p', id: 'd', title: 'D', body: 'B' })).claim.panels,
+    [],
+  );
+  assert.deepEqual(
+    (await call('claim_save', { project: 'e/p', id: 'c2', panels: [] })).claim.panels,
+    [],
+  );
+});
+
+test('claims gain their panels column once, on a table from before it', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'randl-studies-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let server = await createServer(directory);
+  await server.db.call('upsert', { entity: 'e', project: 'p', name: 'seed', state: 'finished' });
+  await server.app.close();
+  const raw = new Database(join(directory, 'randl.sqlite3'));
+  raw.exec('ALTER TABLE claims DROP COLUMN panels');
+  raw
+    .prepare(
+      "INSERT INTO claims(project,id,area,title,body,status,validity,citations,source,legacy_topic,created_by,version,created,updated,by) VALUES('e/p','old','','Old','Body','established','current','[]','null','','me',1,1,1,'me')",
+    )
+    .run();
+  raw.close();
+  for (let start = 0; start < 2; start++) {
+    server = await createServer(directory);
+    const { claim } = await server.tools.execute('claim_get', { project: 'e/p', id: 'old' });
+    assert.deepEqual([claim.title, claim.panels], ['Old', []]);
+    await server.app.close();
+  }
+  const reopened = new Database(join(directory, 'randl.sqlite3'));
+  const columns = reopened
+    .prepare("SELECT name FROM pragma_table_info('claims') WHERE name='panels'")
+    .all();
+  reopened.close();
+  assert.equal(columns.length, 1);
+});
+
+test('study_get gives each arm its change, result, verdict reason and parent', async (t) => {
+  const { server, call } = await fixture(t);
+  const rl = (lr, width = 256) => ({ rl: { lr }, model: { width } });
+  await run(server, 'base', { config: rl(1) });
+  await run(server, 'outsider', { config: rl(5) });
+  await server.db.call('upsert', {
+    entity: 'e',
+    project: 'p',
+    name: 'r9',
+    displayName: 'v9_named',
+    state: 'finished',
+  });
+  await call('study_save', { project: 'e/p', id: 's', baseline: 'e/p/base' });
+  await call('plan_save', { project: 'e/p', id: 'p2', study: 's', change: 'Wider network' });
+  await call('plan_save', { project: 'e/p', id: 'p3', study: 's' });
+  const lineage = (block) => ({ lineage: { study: 's', ...block } });
+  await run(server, 'a1', {
+    config: {
+      ...rl(2),
+      ...lineage({
+        change: 'Doubles the rate',
+        result: 'Learns faster',
+        verdict: { status: 'rejected', reason: 'Unstable late' },
+        parent: { run_id: 'base', update: 300 },
+      }),
+    },
+  });
+  await run(server, 'a2', {
+    config: {
+      ...rl(2, 512),
+      ...lineage({ plan: 'p2', change: 'Not this one', parent: { run_id: 'e/p/a1' } }),
+    },
+  });
+  await run(server, 'a3', {
+    config: {
+      ...rl(3),
+      ...lineage({
+        plan: 'p3',
+        change: 'From lineage',
+        verdict: 'adopted',
+        parent: { run_id: 'outsider' },
+      }),
+    },
+  });
+  await run(server, 'a4', {
+    config: { ...rl(4), ...lineage({ parent: { run_id: 'gone', update: 'late' } }) },
+  });
+  await run(server, 'a5', { config: { ...rl(4), ...lineage({ parent: { run_id: 'v9_named' } }) } });
+  await run(server, 'a6', { config: { ...rl(6), ...lineage({ parent: { run_id: 'a6' } }) } });
+  const { arms } = await call('study_get', { project: 'e/p', id: 's' });
+  const fields = (id) => {
+    const arm = arms.find((item) => item.id === id);
+    return [arm.change, arm.result, arm.verdict_reason, arm.parent, arm.parent_changes];
+  };
+  assert.deepEqual(fields('e/p/base'), [null, null, null, null, null]);
+  // A parent that is the baseline gets no parent_changes; its changes are those against it.
+  assert.deepEqual(fields('e/p/a1'), [
+    'Doubles the rate',
+    'Learns faster',
+    'Unstable late',
+    { id: 'e/p/base', display_name: 'base', update: 300 },
+    null,
+  ]);
+  // The plan's change comes first; a parent that is another arm is diffed against.
+  assert.deepEqual(fields('e/p/a2'), [
+    'Wider network',
+    null,
+    null,
+    { id: 'e/p/a1', display_name: 'a1', update: null },
+    { count: 1, items: [{ key: 'model.width', from: 256, to: 512 }] },
+  ]);
+  assert.deepEqual(arms.find((item) => item.id === 'e/p/a2').changes, {
+    count: 2,
+    items: [
+      { key: 'model.width', from: 256, to: 512 },
+      { key: 'rl.lr', from: 1, to: 2 },
+    ],
+  });
+  // An empty plan change falls back to the run's; a parent outside the study is not diffed.
+  assert.deepEqual(fields('e/p/a3'), [
+    'From lineage',
+    null,
+    null,
+    { id: 'e/p/outsider', display_name: 'outsider', update: null },
+    null,
+  ]);
+  assert.deepEqual(fields('e/p/a4')[3], { id: null, display_name: 'gone', update: null });
+  assert.deepEqual(fields('e/p/a5')[3], { id: 'e/p/r9', display_name: 'v9_named', update: null });
+  assert.equal(fields('e/p/a6')[3], null);
+});
+
+test('study_get matches each arm with its baseline at the same progress', async (t) => {
+  const { server, call } = await fixture(t);
+  await call('project_lineage_settings_update', { id: 'e/p', metric: 'eval/return', window: 3 });
+  const rows = (updates, value, extra = () => ({})) =>
+    updates.map((update, i) => ({
+      _step: i,
+      update,
+      'eval/return': value(update),
+      ...extra(update),
+    }));
+  const range = (from, to, by) =>
+    Array.from({ length: Math.floor((to - from) / by) + 1 }, (_, i) => from + i * by);
+  // The baseline logs every 100 updates up to 1000, as the square of update / 100.
+  await run(server, 'base', { rows: rows(range(0, 1000, 100), (u) => (u / 100) ** 2) });
+  await call('study_save', { project: 'e/p', id: 's', baseline: 'e/p/base' });
+  const arm = (name, updates, value, extra) =>
+    run(server, name, { config: { lineage: { study: 's' } }, rows: rows(updates, value, extra) });
+  // Halfway between the baseline's points, and past its last one: the points past 1000 are
+  // left out and the last three within it (750, 850, 950) are paired with the line between
+  // the baseline's neighbours (56.5, 72.5, 90.5).
+  await arm('offset', range(50, 1250, 100), () => 100);
+  // On the baseline's own grid: exact matches.
+  await arm('aligned', range(0, 1000, 100), (u) => u / 10);
+  // Entirely past the baseline's range, though it logged progress 0 before its first metric:
+  // nothing to pair.
+  await run(server, 'beyond', {
+    config: { lineage: { study: 's' } },
+    rows: [
+      { _step: 0, update: 0 },
+      ...range(1100, 1500, 100).map((update, i) => ({ _step: i + 1, update, 'eval/return': 1 })),
+    ],
+  });
+  // Without the progress key: the difference of the recent means.
+  await run(server, 'unmarked', {
+    config: { lineage: { study: 's' } },
+    rows: [5, 6, 7, 8].map((value, i) => ({ _step: i, 'eval/return': value })),
+  });
+  // Logging the progress key only in other records counts as not logging it: a few hundred
+  // records alternate between the two.
+  await run(server, 'apart', {
+    config: { lineage: { study: 's' } },
+    rows: Array.from({ length: 400 }, (_, i) =>
+      i % 2 ? { _step: i, 'eval/return': 9 } : { _step: i, update: i * 10 },
+    ),
+  });
+  const { arms } = await call('study_get', { project: 'e/p', id: 's' });
+  const delta = (id) => arms.find((item) => item.id === id).deltas['eval/return'];
+  const near = (actual, expected) => {
+    assert.deepEqual(Object.keys(actual), ['value', 'at', 'baseline']);
+    for (const key of Object.keys(expected))
+      if (expected[key] === null) assert.equal(actual[key], null, key);
+      else
+        assert.ok(
+          Math.abs(actual[key] - expected[key]) < 1e-9,
+          `${key}: ${actual[key]} ≠ ${expected[key]}`,
+        );
+  };
+  near(delta('e/p/offset'), {
+    value: 100 - (56.5 + 72.5 + 90.5) / 3,
+    at: 950,
+    baseline: (56.5 + 72.5 + 90.5) / 3,
+  });
+  near(delta('e/p/aligned'), {
+    value: (80 + 90 + 100) / 3 - (64 + 81 + 100) / 3,
+    at: 1000,
+    baseline: (64 + 81 + 100) / 3,
+  });
+  assert.equal(delta('e/p/beyond'), null);
+  // The baseline's recent mean is that of its last three values (64, 81, 100).
+  near(delta('e/p/unmarked'), { value: 7 - 245 / 3, at: null, baseline: 245 / 3 });
+  near(delta('e/p/apart'), { value: 9 - 245 / 3, at: null, baseline: 245 / 3 });
+  assert.equal(delta('e/p/base'), null);
+  // values keeps the recent mean over the window.
+  assert.equal(arms.find((item) => item.id === 'e/p/offset').values['eval/return'], 100);
+});
+
+test('matched progress reads sealed history blocks', async (t) => {
+  const { directory, server, call } = await fixture(t);
+  await call('project_lineage_settings_update', { id: 'e/p', metric: 'eval/return', window: 5 });
+  // Several thousand points, logged on different grids with progress in its own records too.
+  const history = (count, every, offset, value) =>
+    Array.from({ length: count }, (_, i) => ({
+      _step: i,
+      update: offset + i * every,
+      ...(i % 3 === 0 ? {} : { 'eval/return': value(offset + i * every) }),
+    }));
+  await run(server, 'base', { rows: history(5000, 2, 0, (u) => u / 2) });
+  await call('study_save', { project: 'e/p', id: 's', baseline: 'e/p/base' });
+  await run(server, 'arm', {
+    config: { lineage: { study: 's' } },
+    rows: history(6000, 3, 1, (u) => u / 2 + 10),
+  });
+  // Seal every finished run's tail, as the server's maintenance does between requests.
+  while (await server.db.call('storageMaintain', 60000));
+  const raw = new Database(join(directory, 'randl.sqlite3'), { readonly: true }),
+    sealed = raw
+      .prepare(
+        "SELECT k.id,count(*) n FROM point_blocks b JOIN run_keys k ON k.key=b.run WHERE k.id IN ('e/p/base','e/p/arm') GROUP BY k.id ORDER BY k.id",
+      )
+      .all();
+  raw.close();
+  assert.deepEqual(
+    sealed.map((row) => [row.id, row.n > 2]),
+    [
+      ['e/p/arm', true],
+      ['e/p/base', true],
+    ],
+  );
+  const { arms } = await call('study_get', { project: 'e/p', id: 's' });
+  const delta = arms.find((item) => item.id === 'e/p/arm').deltas['eval/return'];
+  // The baseline's last value is at update 9998; the arm's last five points within it are
+  // its updates up to 9997, where the baseline's line is u / 2.
+  assert.ok(Math.abs(delta.value - 10) < 1e-9, String(delta.value));
+  assert.equal(delta.at, 9997);
 });
