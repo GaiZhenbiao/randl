@@ -535,10 +535,22 @@
       head = shortest > 2 ? 1 : 0;
       tail = shortest - head - 1;
     }
+    // Paths of one shape keep only the parts that differ and their last part, so
+    // `…/arrival_d025_30m/navigation/exact_success` and `…/latched_box40/navigation/arrival`
+    // read `arrival_d025_30m · exact_success` and `latched_box40 · arrival`.
+    const shaped = names.length > 1 && parts.every((segments) => segments.length === parts[0].length);
     const labels = parts.map((segments) =>
-      [segments.slice(head, segments.length - tail).join('/'), tail ? segments.at(-1) : '']
-        .filter(Boolean)
-        .join(' · '),
+      shaped
+        ? segments
+            .filter(
+              (segment, index) =>
+                index >= head &&
+                (index === segments.length - 1 || parts.some((other) => other[index] !== segment)),
+            )
+            .join(' · ')
+        : [segments.slice(head, segments.length - tail).join('/'), tail ? segments.at(-1) : '']
+            .filter(Boolean)
+            .join(' · '),
     );
     const usable = labels.every(Boolean) && new Set(labels).size === labels.length;
     return new Map(names.map((name, index) => [name, usable ? labels[index] : name]));
