@@ -471,24 +471,33 @@ export async function createServer(
     const items = entries.flatMap((entry) =>
       entry.value ? mediaItems(entry.value).map(({ path }) => ({ entry, path })) : [],
     );
+    const found: (object | undefined)[] = [];
     for (let start = 0; start < items.length; start += 32)
-      await Promise.all(
-        items.slice(start, start + 32).map(async ({ entry, path }) => {
-          const folder = runFolder(directory, entry.run),
-            companion = companionPath(path),
-            file = resolve(folder, companion);
-          if (!contained(folder, file)) return;
-          const stat = await fs.stat(file).catch(() => undefined);
-          if (!stat?.isFile()) return;
-          const digest = stat.size.toString(36) + '-' + Math.floor(stat.mtimeMs).toString(36);
-          (entry.companions ??= {})[path] = {
-            path: companion,
-            bytes: stat.size,
-            digest,
-            ...(await companionHeader(entry.run, companion, file, stat.size, digest)),
-          };
-        }),
+      found.push(
+        ...(await Promise.all(
+          items.slice(start, start + 32).map(async ({ entry, path }) => {
+            const folder = runFolder(directory, entry.run),
+              companion = companionPath(path),
+              file = resolve(folder, companion);
+            if (!contained(folder, file)) return undefined;
+            const stat = await fs.stat(file).catch(() => undefined);
+            if (!stat?.isFile()) return undefined;
+            const digest = stat.size.toString(36) + '-' + Math.floor(stat.mtimeMs).toString(36);
+            return {
+              path: companion,
+              bytes: stat.size,
+              digest,
+              ...(await companionHeader(entry.run, companion, file, stat.size, digest)),
+            };
+          }),
+        )),
       );
+    // Added in the items' order, not as the reads finish, so the same files give the same
+    // response and revision: a panel takes a new revision for new media and starts its videos
+    // over.
+    items.forEach(({ entry, path }, index) => {
+      if (found[index]) (entry.companions ??= {})[path] = found[index];
+    });
   }
   // Declarations by file revision: a companion is parsed once per change, not per request.
   const companionHeaders = new Map<string, Promise<object>>();
