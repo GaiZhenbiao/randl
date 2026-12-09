@@ -501,6 +501,51 @@ test('a project uses the server media limit until it sets its own', async (t) =>
     400,
   );
 });
+test('companions are announced in the order of the files, so the same files keep one revision', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'randl-cap-companion-order-'));
+  const { app, db } = await createServer(dir);
+  t.after(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const count = 24,
+    paths = Array.from({ length: count }, (_, i) => `media/videos/reel_${i}.mp4`);
+  const run = await db.call('upsert', { entity: 'e', project: 'order', name: 'reel' });
+  await db.call('ingest', run.id, {
+    files: {
+      'wandb-history.jsonl': {
+        offset: 0,
+        content: [
+          JSON.stringify({
+            _step: 0,
+            reel: { _type: 'videos', count, videos: paths.map((path) => ({ _type: 'video-file', path })) },
+          }),
+        ],
+      },
+    },
+  });
+  // The first files' companions are the largest, so their reads finish last.
+  for (const [i, path] of paths.entries()) {
+    await app.inject({ method: 'PUT', url: `/upload/e/order/reel/${path}`, payload: Buffer.alloc(16, 1) });
+    const payload = Buffer.from(
+      JSON.stringify({
+        schema: 'randl.companion',
+        version: 1,
+        extensions: { 'frame-marks': { format: 1, data: { pad: 'x'.repeat((count - i) * 200_000) } } },
+      }),
+    );
+    await app.inject({ method: 'PUT', url: `/upload/e/order/reel/${path.replace(/\.mp4$/, '.randl.json')}`, payload });
+  }
+  const media = async () =>
+    (
+      await app.inject({ url: '/api/media', method: 'POST', payload: { runs: [run.id], metric: 'reel' } })
+    ).json();
+  const first = await media();
+  assert.deepEqual(Object.keys(first.entries[0].companions), paths);
+  // A live run refetches whenever it logs; unchanged media must keep their revision, or the
+  // panel takes them as new and starts its videos over.
+  for (let i = 0; i < 4; i++) assert.equal((await media()).revision, first.revision);
+});
 test('companion data is announced with its declarations, served, and removed with its media', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'randl-cap-companion-'));
   const { app, db, tools, mediaCap } = await createServer(dir);
