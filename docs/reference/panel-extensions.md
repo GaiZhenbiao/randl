@@ -161,9 +161,12 @@ make it from every `update`.
 `element` and `picture` pass pointer events through, but an element an extension adds inside
 `element` with `pointer-events: auto` receives them, as a surface that turns a view by dragging.
 Such a surface leaves the media's controls reachable: for a video, the bottom band where the
-browser draws its control bar, and the play button in the item's lower left corner before the
-video starts. It takes wheel events only with a modifier or a pinch (`ctrlKey` on the wheel
-event), so the page keeps scrolling under the pointer.
+browser draws its control bar, about 48 to 64 CSS pixels in Chromium, and the play button in the
+item's lower left corner before the video starts. The browser shows a playing video's controls
+only while the pointer is over the video itself, so they appear when it rests in that band, and
+the menu of the controls' overflow button reaches above it, under the surface. A surface takes
+wheel events only with a modifier or a trackpad pinch (`ctrlKey` on the wheel event), so the
+page keeps scrolling under the pointer.
 
 ### Theme and text
 
