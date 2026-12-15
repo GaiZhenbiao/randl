@@ -153,6 +153,57 @@ test('an update axis orders columns by start update without overlapping cards', 
   assert.ok(!overlaps(layout.positions));
 });
 
+const band = (layout, ids) => {
+  const ys = ids.map((id) => layout.positions.get(id).y);
+  return [Math.min(...ys), Math.max(...ys) + nodeHeight];
+};
+const startOf = (edges) => (id) => edges.find((item) => item.target === id)?.update ?? null;
+
+test('each tree of runs takes rows no other tree shares, on every axis', () => {
+  // Laid out together, dagre puts r2's tree beside r1's, sharing its rows.
+  const edges = [
+    edge('r2', 's', 100),
+    edge('r1', 'b', 100),
+    edge('b', 'b1', 200),
+    edge('b', 'b2', 300),
+  ];
+  const ids = ['r1', 'r2', 's', 'b', 'b1', 'b2', 'lone'];
+  for (const axis of ['depth', 'update', 'time']) {
+    const layout = layoutGraph(dagre, ids, edges, axis, startOf(edges));
+    const first = band(layout, ['r1', 'b', 'b1', 'b2']),
+      second = band(layout, ['r2', 's']);
+    // The tree of the first run comes first, wholly above the next; unlinked runs follow.
+    assert.ok(first[1] < second[0], axis);
+    assert.ok(second[1] < layout.positions.get('lone').y, axis);
+    assert.ok(!overlaps(layout.positions), axis);
+  }
+});
+
+test("a parent's leaf runs stay together in their column on a start axis", () => {
+  // Stacked in dagre's order, mid (which has a child) sits between root's leaves l1 and l2.
+  const edges = [
+    edge('root', 'l1', 100),
+    edge('root', 'mid', 100),
+    edge('mid', 'mid1', 200),
+    edge('root', 'l2', 100),
+  ];
+  const ids = ['root', 'l1', 'mid', 'mid1', 'l2'];
+  for (const axis of ['update', 'time']) {
+    const layout = layoutGraph(dagre, ids, edges, axis, startOf(edges));
+    const at = (id) => layout.positions.get(id);
+    assert.equal(at('l1').x, at('l2').x, axis);
+    const between = [...layout.positions.entries()].filter(
+      ([id, p]) =>
+        !['l1', 'l2'].includes(id) &&
+        p.x === at('l1').x &&
+        p.y > Math.min(at('l1').y, at('l2').y) &&
+        p.y < Math.max(at('l1').y, at('l2').y),
+    );
+    assert.deepEqual(between, [], axis);
+    assert.ok(!overlaps(layout.positions), axis);
+  }
+});
+
 test('a time axis with a distinct start per run stays a bounded number of columns wide', () => {
   const ids = ['root', ...Array.from({ length: 200 }, (_, index) => 'c' + index)];
   const edges = ids.slice(1).map((id) => edge('root', id));

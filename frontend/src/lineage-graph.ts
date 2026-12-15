@@ -309,9 +309,12 @@ export type Position = { x: number; y: number };
 export type Layout = { positions: Map<string, Position>; width: number; height: number };
 type Dagre = typeof import('@dagrejs/dagre');
 /**
- * Positions of node cards (top-left corners). Connected runs are laid out left to right by
- * dagre; along a time or update axis, their columns follow the run's start instead, moved down
- * where cards would overlap. Runs without a drawn edge fill a grid below.
+ * Positions of node cards (top-left corners). Each tree of linked runs is laid out left to right
+ * by dagre and takes rows of its own, so no card of another tree shares them; trees stack
+ * downward in the order of their first run. Along a time or update axis, columns follow the
+ * run's start instead, and each column of a tree stacks its cards in lineage order, keeping a
+ * parent's leaf runs together and moving cards down where they would overlap. Runs without a
+ * drawn edge fill a grid below.
  */
 export function layoutGraph(
   dagre: Dagre,
@@ -326,21 +329,32 @@ export function layoutGraph(
   let width = 0,
     height = 0;
   if (linked.size) {
-    const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: 'LR', ranksep: gap.rank, nodesep: gap.node, marginx: 0, marginy: 0 });
-    g.setDefaultEdgeLabel(() => ({}));
-    for (const id of ids)
-      if (linked.has(id)) g.setNode(id, { width: nodeWidth, height: nodeHeight });
-    for (const edge of edges) g.setEdge(edge.source, edge.target);
-    dagre.layout(g);
-    for (const id of linked) {
-      const node = g.node(id);
-      positions.set(id, { x: node.x - nodeWidth / 2, y: node.y - nodeHeight / 2 });
+    const trees = treesOf([...new Set([...ids.filter((id) => linked.has(id)), ...linked])], edges);
+    for (const tree of trees) {
+      const g = new dagre.graphlib.Graph();
+      g.setGraph({ rankdir: 'LR', ranksep: gap.rank, nodesep: gap.node, marginx: 0, marginy: 0 });
+      g.setDefaultEdgeLabel(() => ({}));
+      for (const id of tree.ids) g.setNode(id, { width: nodeWidth, height: nodeHeight });
+      for (const edge of tree.edges) g.setEdge(edge.source, edge.target);
+      dagre.layout(g);
+      for (const id of tree.ids) {
+        const node = g.node(id);
+        positions.set(id, { x: node.x - nodeWidth / 2, y: node.y - nodeHeight / 2 });
+      }
     }
+    // Start axes share their columns across trees.
     if (axis !== 'depth') placeOnAxis(positions, start);
-    for (const position of positions.values()) {
-      width = Math.max(width, position.x + nodeWidth);
-      height = Math.max(height, position.y + nodeHeight);
+    // Each tree takes rows of its own, below the one before it.
+    for (const tree of trees) {
+      const own = new Map(tree.ids.map((id) => [id, positions.get(id)!]));
+      if (axis !== 'depth') stackColumns(own, tree.edges);
+      const ys = [...own.values()].map((position) => position.y),
+        shift = (height ? height + gap.rank / 2 : 0) - Math.min(...ys);
+      for (const position of own.values()) {
+        position.y += shift;
+        width = Math.max(width, position.x + nodeWidth);
+      }
+      height = Math.max(...ys) + shift + nodeHeight;
     }
   }
   const loose = ids.filter((id) => !linked.has(id));
@@ -364,12 +378,40 @@ export function layoutGraph(
   }
   return { positions, width, height };
 }
+/**
+ * The trees (connected runs) among `ids` and the edges within each, in the order of each tree's
+ * first run in `ids`.
+ */
+function treesOf(ids: string[], edges: LineageEdge[]) {
+  const up = new Map(ids.map((id) => [id, id]));
+  const find = (id: string): string => {
+    let root = id;
+    while (up.get(root) !== root) root = up.get(root)!;
+    for (let next = id; next !== root;) {
+      const above = up.get(next)!;
+      up.set(next, root);
+      next = above;
+    }
+    return root;
+  };
+  for (const edge of edges)
+    if (up.has(edge.source) && up.has(edge.target)) up.set(find(edge.source), find(edge.target));
+  const trees = new Map<string, { ids: string[]; edges: LineageEdge[] }>();
+  for (const id of ids) {
+    const root = find(id);
+    const tree = trees.get(root);
+    if (tree) tree.ids.push(id);
+    else trees.set(root, { ids: [id], edges: [] });
+  }
+  for (const edge of edges)
+    if (up.has(edge.source) && up.has(edge.target)) trees.get(find(edge.source))!.edges.push(edge);
+  return [...trees.values()];
+}
 /** At most this many columns along a start axis, so a time axis stays a few screens wide. */
 const axisColumns = 40;
 /**
  * Moves each card to the column of its start on a shared axis: starts map proportionally onto
- * at most `axisColumns` columns, runs with no known start (roots) take a column before them,
- * and cards that share a column stack downward in their layout order.
+ * at most `axisColumns` columns, and runs with no known start (roots) take a column before them.
  */
 function placeOnAxis(positions: Map<string, Position>, start: (id: string) => number | null) {
   const starts = new Map([...positions.keys()].map((id) => [id, start(id)]));
@@ -381,14 +423,57 @@ function placeOnAxis(positions: Map<string, Position>, start: (id: string) => nu
     step = nodeWidth + gap.rank / 2;
   const column = (value: number | null) =>
     value === null ? 0 : first + (span ? Math.round(((value - low) / span) * (columns - 1)) : 0);
-  // Lowest free top in each column; cards are placed in their layout's top-to-bottom order.
+  for (const [id, position] of positions) position.x = column(starts.get(id)!) * step;
+}
+/**
+ * Stacks the cards of each column downward in lineage order (`stackOrder`): a card keeps its
+ * layout height unless a card before it in that order already took the space. A column then
+ * never mixes one parent's leaf runs with another parent's runs.
+ */
+function stackColumns(positions: Map<string, Position>, edges: LineageEdge[]) {
+  // Lowest free top in each column.
   const free = new Map<number, number>();
-  for (const [id, position] of [...positions].sort((a, b) => a[1].y - b[1].y)) {
-    const index = column(starts.get(id)!);
-    position.x = index * step;
-    position.y = Math.max(position.y, free.get(index) ?? -Infinity);
-    free.set(index, position.y + nodeHeight + gap.node);
+  for (const id of stackOrder(positions, edges)) {
+    const position = positions.get(id)!;
+    position.y = Math.max(position.y, free.get(position.x) ?? -Infinity);
+    free.set(position.x, position.y + nodeHeight + gap.node);
   }
+}
+/**
+ * Laid-out runs in lineage order: each root and then its subtree, depth first, with children
+ * in their layout's top-to-bottom order except that a run's leaf children (no drawn children
+ * of their own) stay together where the first of them falls. Columns stack their cards in this
+ * order, so one parent's leaves are never interleaved with other runs.
+ */
+function stackOrder(positions: Map<string, Position>, edges: LineageEdge[]) {
+  const children = new Map<string, string[]>(),
+    child = new Set<string>();
+  for (const edge of edges)
+    if (positions.has(edge.source) && positions.has(edge.target)) {
+      const list = children.get(edge.source);
+      if (list) list.push(edge.target);
+      else children.set(edge.source, [edge.target]);
+      child.add(edge.target);
+    }
+  const byY = (a: string, b: string) => positions.get(a)!.y - positions.get(b)!.y;
+  const order: string[] = [],
+    pending = [...positions.keys()]
+      .filter((id) => !child.has(id))
+      .sort(byY)
+      .reverse();
+  while (pending.length) {
+    const id = pending.pop()!;
+    order.push(id);
+    const kids = children.get(id)?.sort(byY);
+    if (!kids) continue;
+    const leaves = kids.filter((kid) => !children.has(kid)),
+      next: string[] = [];
+    for (const kid of kids)
+      if (children.has(kid)) next.push(kid);
+      else if (kid === leaves[0]) next.push(...leaves);
+    pending.push(...next.reverse());
+  }
+  return order;
 }
 /** A cubic path from a parent card's right edge to a child card's left edge. */
 export function edgePath(from: Position, to: Position) {

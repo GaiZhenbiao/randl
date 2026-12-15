@@ -55,6 +55,10 @@ host and GPUs it last trained on, and the latest and best value of the project's
 metric**. Running runs have a rippling accent ring. Each link is labelled with the run's
 `change`, or with the config keys that set it apart from its parent.
 
+Each tree of linked runs has rows of its own: trees stack top to bottom in the order of their
+oldest run, and no card of one tree shares a row with another tree. Arranged by start update or
+time, the leaf runs of one parent (runs with no children shown) stay together in their column.
+
 | Control              | What it does                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------- |
 | **Filters**          | Group, tag, host; collapse rejected branches; show runs without lineage                  |
