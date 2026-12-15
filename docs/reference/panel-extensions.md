@@ -250,7 +250,8 @@ export function create({ element, extensions }) {
 | `onChange(callback)`               | Calls back when the panel's extension choices or placements change, as items' sizes may; returns the function that stops it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 The site places `content` and the slots inside `container`, which should have a size of its own
-and `position: relative`. `mount` takes `media.item` and the panel's own points; the `panel`
+and `position: relative`; while extensions show, it puts the `picture` layers' element first in
+`container`, before `content`, and the `element` layers' element last. `mount` takes `media.item` and the panel's own points; the `panel`
 point belongs to the host. The built-in media panels use this same API for `media.item`.
 
 ## Showing, hiding and placing

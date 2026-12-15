@@ -922,6 +922,7 @@ try {
     await marksGroup.getByRole('combobox', { name: 'Show', exact: true }).selectOption('off');
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(layer).toHaveCount(0);
+    await expect(marked.locator('.extension-underlay, .extension-overlay')).toHaveCount(0);
     // The caption line is back, with its hidden status.
     await expect(marked.locator('.media-caption-line')).toBeVisible();
     await expect(marked.locator('.media-caption-line .extension-status')).toHaveCount(1);
@@ -935,6 +936,7 @@ try {
     await open(extended);
     await expect(marked.locator('.media-frame')).toHaveCount(1);
     await expect(marked.locator('.extension-layer')).toHaveCount(0);
+    await expect(marked.locator('.extension-underlay, .extension-overlay')).toHaveCount(0);
     checks.push(
       'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, status notices, settings tab, crop, slot given back, picture drawn in place of the media',
     );
