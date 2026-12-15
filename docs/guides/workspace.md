@@ -114,9 +114,10 @@ any metric. Video autoplays and loops while on screen (both can be turned off) a
 seeking. Autoplay starts muted; once you turn on sound in one of a panel's videos, the videos it
 starts after that play with sound, until you mute one. A video you started or changed the sound
 of pauses when its tile leaves the view and plays on when it returns. Enter on a tile opens it
-full screen. [Panel extensions](../reference/panel-extensions.md) can draw over media and beside
-them, from companion data logged with the media; the panel's **Extensions** settings turn them
-on or off, place their slots and set their options. A video that extensions draw on has a
+full screen. [Panel extensions](../reference/panel-extensions.md) can draw over media, redraw
+their picture (as a view into a panorama) and draw beside them, from companion data logged with
+the media; the panel's **Extensions** settings turn them on or off, place their slots and set
+their options. A video that extensions draw on has a
 download button in its upper left corner, also in Quick Look, that saves the video as the tile
 shows it, with what the extensions draw over and beside it. The dashboard decodes the file and
 copies the tile's layout at each of its frames into an MP4 (H.264; WebM where the browser cannot

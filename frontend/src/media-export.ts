@@ -265,8 +265,14 @@ function drawRaster(pen: CanvasRenderingContext2D, raster: Raster, scale: number
   }
   const x = box.x + resolve(raster.position[0], box.width - width),
     y = box.y + resolve(raster.position[1], box.height - height);
-  // The content box clips what overflows it, as does each clipping ancestor.
-  const shown = raster.clip ? intersect(raster.clip, box) : box;
+  // The content box clips what overflows it, as does each clipping ancestor. A picture placed
+  // wholly outside, as where an extension draws the picture in its place, draws nothing.
+  const shown = intersect(raster.clip ? intersect(raster.clip, box) : box, {
+    x,
+    y,
+    width,
+    height,
+  });
   if (shown.width <= 0 || shown.height <= 0) return;
   pen.save();
   pen.beginPath();

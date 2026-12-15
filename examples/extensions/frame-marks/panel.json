@@ -72,6 +72,14 @@
         "type": "boolean",
         "default": true,
         "label": "options.strip.label"
+      },
+      {
+        "key": "invert",
+        "tab": "display",
+        "type": "boolean",
+        "default": false,
+        "label": "options.invert.label",
+        "help": "options.invert.help"
       }
     ]
   },

@@ -6,14 +6,19 @@
 // - at any panel's plot area (the `panel` point), the number of series and their names in its
 //   slot;
 // - its layout requests: with the `left` option the item shows only the left half of its
-//   picture with crisp pixels, and with the `strip` option off its slot is given back.
+//   picture with crisp pixels, and with the `strip` option off its slot is given back;
+// - with the `invert` option, the picture itself with inverted colors, drawn from the item's
+//   media into the `picture` layer under the content while the host hides the media's own
+//   picture, so a video's controls stay over it.
 // Companion data, format 1: {"fps": 30, "values": [number or null, one per frame]}.
-export function extend({ point, element, slots }) {
+export function extend({ point, element, slots, picture }) {
   const slot = slots.strip;
-  const overlay = document.createElement('canvas'),
+  const shade = document.createElement('canvas'),
+    overlay = document.createElement('canvas'),
     strip = slot && document.createElement('canvas'),
     label = slot && document.createElement('div');
-  overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+  shade.style.cssText = overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+  picture.append(shade);
   element.append(overlay);
   if (strip) {
     strip.style.cssText = 'display:block;width:100%;height:100%';
@@ -34,8 +39,43 @@ export function extend({ point, element, slots }) {
     draw.setTransform(ratio, 0, 0, ratio, 0, 0);
     return draw;
   }
+  // The picture with inverted colors, while the host hides the media's own picture.
+  function invert() {
+    const { geometry, media, item, options } = context;
+    if (!geometry.pictureReplaced || !media) {
+      shade.width = shade.height = 0;
+      return;
+    }
+    const draw = size(shade, geometry.width, geometry.height, geometry.devicePixelRatio),
+      natural =
+        media instanceof HTMLVideoElement
+          ? [media.videoWidth, media.videoHeight]
+          : [media.naturalWidth, media.naturalHeight];
+    if (!natural[0] || !natural[1]) return;
+    // A crop is in the item's pixels, and a poster may be smaller than the video.
+    const basis = item?.width && item?.height ? [item.width, item.height] : natural,
+      crop = geometry.crop || [0, 0, basis[0], basis[1]],
+      [sx, sy] = [natural[0] / basis[0], natural[1] / basis[1]],
+      box = geometry.picture;
+    draw.imageSmoothingEnabled = !options.left;
+    draw.drawImage(
+      media,
+      crop[0] * sx,
+      crop[1] * sy,
+      crop[2] * sx,
+      crop[3] * sy,
+      box.left,
+      box.top,
+      box.width,
+      box.height,
+    );
+    draw.globalCompositeOperation = 'difference';
+    draw.fillStyle = '#ffffff';
+    draw.fillRect(box.left, box.top, box.width, box.height);
+  }
   function render() {
     if (!context) return;
+    invert();
     const { geometry, options, localize, data, chart, dark } = context,
       ratio = geometry.devicePixelRatio,
       draw = size(overlay, geometry.width, geometry.height, ratio),
@@ -108,8 +148,15 @@ export function extend({ point, element, slots }) {
       next.layout({
         crop: options.left && size ? [0, 0, size[0] / 2, size[1]] : null,
         pixelated: !!options.left,
+        replacePicture: !!options.invert,
         slots: { strip: options.strip ? 0.25 : 0 },
       });
+      // A poster or a video still loading is drawn once it shows a picture.
+      const { media } = next;
+      if (media instanceof HTMLImageElement && !media.complete)
+        media.addEventListener('load', render, { once: true });
+      else if (media instanceof HTMLVideoElement && media.readyState < 2)
+        media.addEventListener('loadeddata', render, { once: true });
       render();
     },
     time(media) {
@@ -121,6 +168,7 @@ export function extend({ point, element, slots }) {
     },
     destroy() {
       element.replaceChildren();
+      picture.replaceChildren();
       slot?.replaceChildren();
     },
   };

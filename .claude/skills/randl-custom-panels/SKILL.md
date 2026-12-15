@@ -118,8 +118,11 @@ To add content to panels that already exist rather than a new panel type, write 
 extension: `"kind": "extension"` in `panel.json`, `extends: [{panels, point}]` (point `panel`
 for any panel's plot area, `media.item` for each image or video, or a custom panel's own
 `<id>.<name>`), optional `formats` for companion data it reads, optional `slots:
-[{name, edge, size, label}]`, and a module exporting `extend({point, element, slots})` that
-returns `update`, `time` (optional), `resize` and `destroy`. Draw text as HTML with
+[{name, edge, size, label}]`, and a module exporting `extend({point, element, slots, picture})`
+that returns `update`, `time` (optional), `resize` and `destroy`. `element` lies over the
+content and `picture` under it; `context.layout({crop, slots, pixelated, replacePicture})`
+crops the item, sizes its slots, keeps its pixels crisp, or hides the media's own picture so
+the extension draws it in `picture` while a video's controls stay. Draw text as HTML with
 `context.theme` (randl's fonts, type scale and colour tokens) so it matches the dashboard in
 both themes. Install and enable it like a panel; viewers turn it on and place its slots in each
 panel's settings. Contract:

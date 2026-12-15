@@ -5726,11 +5726,14 @@ aside {
   flex: 1;
 }
 /* Panel extensions (docs/reference/panel-extensions.md): overlays pass pointer events through
-   to the content below; slots hold the extensions' own content. */
-.extension-overlay {
+   to the content below, and underlays, before the content in the document, paint under it;
+   slots hold the extensions' own content. */
+.extension-overlay,
+.extension-underlay {
   pointer-events: none;
 }
-.extension-layer {
+.extension-layer,
+.extension-picture {
   position: absolute;
   inset: 0;
   overflow: hidden;
