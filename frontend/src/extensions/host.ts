@@ -20,10 +20,10 @@ import {
 
 // Panel extensions (docs/reference/panel-extensions.md). A panel renderer gets one
 // ExtensionHost; through its `api` (the `extensions` argument of `create`) the renderer mounts
-// sites: places where extensions draw over its content and fill slots beside it. The host
-// decides which extensions show at a site from the panel's settings and the item's companion
-// data, loads their modules, lays the content and the slots out, and drives each instance's
-// lifecycle. The randl host does the same for the `panel` point of every panel.
+// sites: places where extensions draw over and under its content and fill slots beside it. The
+// host decides which extensions show at a site from the panel's settings and the item's
+// companion data, loads their modules, lays the content and the slots out, and drives each
+// instance's lifecycle. The randl host does the same for the `panel` point of every panel.
 
 /** Every installed plugin, panels and extensions; the app keeps it current. */
 export const installedPlugins = writable<readonly Plugin[]>([]);
@@ -83,6 +83,8 @@ type ExtensionModule = {
     point: string;
     element: HTMLElement;
     slots: Record<string, HTMLElement>;
+    /** A layer under the content, over the same box as `element`. */
+    picture: HTMLElement;
     apiVersion: 1;
   }) => ExtensionInstance | Promise<ExtensionInstance>;
 };
@@ -124,13 +126,15 @@ export type ExtensionContext = {
   options: Record<string, OptionValue>;
   /**
    * The layer's size, the box its content's picture fills, and, while a crop applies, the crop
-   * in the picture's own pixels; the picture box then shows that crop.
+   * in the picture's own pixels; the picture box then shows that crop. `pictureReplaced` holds
+   * while the host hides the media's own picture, so the `picture` layers show in its place.
    */
   geometry: {
     width: number;
     height: number;
     picture: Rect;
     crop: [number, number, number, number] | null;
+    pictureReplaced: boolean;
     devicePixelRatio: number;
   };
   dark: boolean;
@@ -152,6 +156,11 @@ export type LayoutRequest = {
   slots?: Record<string, number>;
   /** Scales the picture up with crisp pixels instead of smoothing them. */
   pixelated?: boolean;
+  /**
+   * Hides the media's own picture, keeping its element, controls and events, so the extension
+   * draws the picture in its `picture` layer instead.
+   */
+  replacePicture?: boolean;
 };
 /** Whether this browser can show part of a media element with `object-view-box`. */
 const cropSupported =
@@ -373,6 +382,38 @@ export class ExtensionHost {
   }
 }
 
+/**
+ * Inline styles a site sets on a panel's elements, with each element's own inline values, which
+ * are put back when the site stops setting them (a panel may set them itself, as for
+ * unsmoothed images).
+ */
+class Overrides {
+  private own = new Map<HTMLElement, string[]>();
+  constructor(private values: Record<string, string>) {}
+  apply(target: HTMLElement) {
+    if (this.own.has(target)) return;
+    const properties = Object.keys(this.values);
+    this.own.set(
+      target,
+      properties.map((property) => target.style.getPropertyValue(property)),
+    );
+    for (const property of properties) target.style.setProperty(property, this.values[property]);
+  }
+  /** Forgets, without putting their values back, the elements the item no longer shows. */
+  forget(shown: (target: HTMLElement) => boolean) {
+    for (const target of this.own.keys()) if (!shown(target)) this.own.delete(target);
+  }
+  restore() {
+    const properties = Object.keys(this.values);
+    for (const [target, own] of this.own)
+      properties.forEach((property, index) => {
+        if (own[index]) target.style.setProperty(property, own[index]);
+        else target.style.removeProperty(property);
+      });
+    this.own.clear();
+  }
+}
+
 type Mounted = {
   plugin: Plugin;
   /** What the extension asked of the layout. */
@@ -380,6 +421,8 @@ type Mounted = {
   /** What the instance was last sent, so an unchanged context is not sent again. */
   sent?: unknown[];
   layer: HTMLElement;
+  /** Its layer under the content. */
+  picture: HTMLElement;
   /** Its slots' elements, by slot name. */
   slots: Record<string, HTMLElement>;
   instance?: ExtensionInstance;
@@ -399,6 +442,8 @@ export class Site {
    */
   readonly status: HTMLElement | null = null;
   private overlay = document.createElement('div');
+  /** The extensions' `picture` layers, under the content over the same box as the overlay. */
+  private underlay = document.createElement('div');
   private mounted = new Map<string, Mounted>();
   private states: ExtensionState[] = [];
   private picture: { width: number; height: number } | undefined;
@@ -410,11 +455,19 @@ export class Site {
   private crop: [number, number, number, number] | null = null;
   /** Whether an extension asked for crisp pixels when the picture is scaled up. */
   private pixelated = false;
-  /**
-   * The elements this site pixelated, with their own inline `image-rendering`, which is put
-   * back when no extension asks any more (a panel may set it itself, as for unsmoothed images).
-   */
-  private renderings = new Map<HTMLElement, string>();
+  /** Whether an extension at an item asked to draw the picture in place of the media's. */
+  private replacing = false;
+  /** Whether the media's own picture is hidden: asked for, with an element that shows it. */
+  private replaced = false;
+  /** The media elements scaled up with crisp pixels. */
+  private renderings = new Overrides({ 'image-rendering': 'pixelated' });
+  /** The media elements whose picture is placed far outside their box, which hides it. */
+  private positions = new Overrides({ 'object-position': '-100000px -100000px' });
+  /** The content, whose own background would hide the `picture` layers under it. */
+  private backgrounds = new Overrides({
+    'background-color': 'transparent',
+    'background-image': 'none',
+  });
   private reported: number | undefined;
   /** The aspect to report at the next frame, and that frame. */
   private pending: number | undefined;
@@ -434,6 +487,7 @@ export class Site {
     private options: SiteOptions,
   ) {
     this.overlay.className = 'extension-overlay';
+    this.underlay.className = 'extension-underlay';
     if (options.companion?.error) this.dataError = options.companion.error;
     if (options.status && options.use !== 'peek') {
       const status = document.createElement('span');
@@ -487,19 +541,24 @@ export class Site {
     return item?.width && item?.height ? { width: item.width, height: item.height } : this.picture;
   }
   /**
-   * Shows only the crop of the media's picture, through `object-view-box` in percentages, and
-   * scales it with crisp pixels where asked.
+   * Shows only the crop of the media's picture, through `object-view-box` in percentages,
+   * scales it with crisp pixels where asked, and hides it where an extension draws it instead:
+   * the picture placed far outside its box leaves the element, its controls and its events.
    */
   private present() {
     const crop = this.crop,
       size = this.cropBasis(),
-      targets = [this.shown, ...this.options.content.querySelectorAll<HTMLElement>('video, img')];
-    for (const target of new Set(targets)) {
-      if (!target) continue;
-      if (this.pixelated && !this.renderings.has(target)) {
-        this.renderings.set(target, target.style.getPropertyValue('image-rendering'));
-        target.style.setProperty('image-rendering', 'pixelated');
-      }
+      targets = new Set<HTMLElement>(
+        this.options.content.querySelectorAll<HTMLElement>('video, img'),
+      );
+    if (this.shown) targets.add(this.shown);
+    // Elements the item no longer shows are forgotten.
+    const shown = (target: HTMLElement) => target.isConnected || target === this.shown;
+    this.renderings.forget(shown);
+    this.positions.forget(shown);
+    for (const target of targets) {
+      if (this.pixelated) this.renderings.apply(target);
+      if (this.replacing) this.positions.apply(target);
       if (!crop || !size) target.style.removeProperty('object-view-box');
       else {
         const percent = (value: number, of: number) => (100 * value) / of + '%';
@@ -510,15 +569,11 @@ export class Site {
         );
       }
     }
-    // Elements the item no longer shows are forgotten.
-    for (const target of this.renderings.keys())
-      if (!target.isConnected && target !== this.shown) this.renderings.delete(target);
-    if (!this.pixelated) {
-      for (const [target, own] of this.renderings)
-        if (own) target.style.setProperty('image-rendering', own);
-        else target.style.removeProperty('image-rendering');
-      this.renderings.clear();
-    }
+    if (!this.pixelated) this.renderings.restore();
+    if (!this.replacing) this.positions.restore();
+    this.replaced = this.replacing && targets.size > 0;
+    if (this.replaced) this.backgrounds.apply(this.options.content);
+    else this.backgrounds.restore();
   }
   /**
    * Has extensions draw at a pixel ratio of their own, as for composing the item at a larger
@@ -596,10 +651,16 @@ export class Site {
   }
   private mountExtension(id: string) {
     const plugin = this.host.findPlugin(id)!,
-      layer = document.createElement('div');
-    layer.className = 'extension-layer';
-    layer.dataset.extension = id;
-    this.overlay.append(layer);
+      layer = document.createElement('div'),
+      picture = document.createElement('div');
+    for (const [element, parent, name] of [
+      [layer, this.overlay, 'extension-layer'],
+      [picture, this.underlay, 'extension-picture'],
+    ] as const) {
+      element.className = name;
+      element.dataset.extension = id;
+      parent.append(element);
+    }
     const slots: Record<string, HTMLElement> = {};
     for (const { name } of plugin.slots || []) {
       const slot = document.createElement('div');
@@ -609,7 +670,7 @@ export class Site {
       this.options.container.append(slot);
       slots[name] = slot;
     }
-    const mounted: Mounted = { plugin, layer, slots, ready: Promise.resolve() };
+    const mounted: Mounted = { plugin, layer, picture, slots, ready: Promise.resolve() };
     mounted.ready = (async () => {
       try {
         const [module, localize] = await Promise.all([
@@ -622,6 +683,7 @@ export class Site {
           point: this.point,
           element: layer,
           slots,
+          picture,
           apiVersion: 1,
         });
         if (
@@ -637,8 +699,7 @@ export class Site {
         }
         mounted.instance = instance;
       } catch (error) {
-        mounted.failed = (error as Error).message;
-        this.notify();
+        this.fail(mounted, error);
         if (!this.destroyed) this.layout();
       }
     })();
@@ -656,6 +717,7 @@ export class Site {
     // Updates still waiting for data find no instance.
     mounted.instance = undefined;
     mounted.layer.remove();
+    mounted.picture.remove();
     for (const slot of Object.values(mounted.slots)) slot.remove();
   }
   private call(mounted: Mounted, method: 'time' | 'resize' | 'destroy', value?: MediaTime) {
@@ -664,11 +726,22 @@ export class Site {
       if (method === 'time') mounted.instance.time?.(value!);
       else mounted.instance[method]();
     } catch (error) {
-      mounted.failed = (error as Error).message;
-      this.notify();
+      this.fail(mounted, error);
     }
   }
-  /** The extension's data for this item, loaded on first need. */
+  /**
+   * Names an extension's failure in the item's status. A failed extension no longer draws the
+   * picture, so the media shows its own again, and the other extensions hear that it does.
+   */
+  private fail(mounted: Mounted, error: unknown) {
+    mounted.failed = (error as Error).message;
+    this.notify();
+    if (this.destroyed || !mounted.request?.replacePicture) return;
+    const replaced = this.replaced;
+    this.layout();
+    if (this.replaced !== replaced)
+      for (const each of this.mounted.values()) if (!each.failed) void this.send(each);
+  }
   private async dataFor(id: string) {
     const companion = this.options.companion;
     if (!companion || this.dataError || companion.extensions?.[id] === undefined) return null;
@@ -739,8 +812,7 @@ export class Site {
         layout: (request: LayoutRequest) => this.request(mounted, request),
       });
     } catch (error) {
-      mounted.failed = (error as Error).message;
-      this.notify();
+      this.fail(mounted, error);
     }
     if (!mounted.settled) {
       mounted.settled = true;
@@ -758,6 +830,7 @@ export class Site {
         this.fit,
       ),
       crop,
+      pictureReplaced: this.replaced,
       devicePixelRatio: this.ratio ?? (devicePixelRatio || 1),
     };
   }
@@ -799,9 +872,22 @@ export class Site {
         : null;
     const pixelated =
       active && [...this.mounted.values()].some((mounted) => mounted.request?.pixelated);
-    if (JSON.stringify(crop) !== JSON.stringify(this.crop) || pixelated !== this.pixelated) {
+    // The host's own `panel` point shows a panel's content, not one item's picture, and a failed
+    // extension draws no picture.
+    const replacing =
+      active &&
+      this.point !== 'panel' &&
+      [...this.mounted.values()].some(
+        (mounted) => !mounted.failed && mounted.request?.replacePicture,
+      );
+    if (
+      JSON.stringify(crop) !== JSON.stringify(this.crop) ||
+      pixelated !== this.pixelated ||
+      replacing !== this.replacing
+    ) {
       this.crop = crop;
       this.pixelated = pixelated;
+      this.replacing = replacing;
       this.present();
     }
     const contentAspect = crop
@@ -828,6 +914,7 @@ export class Site {
       for (const property of ['position', 'left', 'top', 'width', 'height'])
         content.style.removeProperty(property);
       this.overlay.remove();
+      this.underlay.remove();
       this.laidOut = false;
       return;
     }
@@ -847,7 +934,10 @@ export class Site {
       });
     set(content, placed.content);
     set(this.overlay, placed.content);
+    set(this.underlay, placed.content);
     if (!this.overlay.isConnected) container.append(this.overlay);
+    // Before the content in the document, so the content paints over it.
+    if (!this.underlay.isConnected) container.prepend(this.underlay);
     for (const mounted of this.mounted.values())
       for (const [name, slot] of Object.entries(mounted.slots)) {
         const rect = placed.slots[slotKey(mounted.plugin.id, name)];
@@ -923,6 +1013,7 @@ export class Site {
     this.releaseIcon();
     this.status?.remove();
     this.overlay.remove();
+    this.underlay.remove();
     this.host.forget(this);
   }
 }

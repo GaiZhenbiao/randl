@@ -8,5 +8,7 @@
   "panel.series": "{count} series",
   "options.left.label": "Left half only",
   "options.left.help": "Crops the picture to its left half, as an atlas's first panel, and scales it with crisp pixels.",
-  "options.strip.label": "Value strip"
+  "options.strip.label": "Value strip",
+  "options.invert.label": "Inverted colors",
+  "options.invert.help": "Shows the picture with its colors inverted, drawn by the extension in place of the media's own; the video's controls stay."
 }

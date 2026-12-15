@@ -127,6 +127,13 @@ const modules = new Map([
             container.style.cssText = 'position:relative;height:80px';
             content.className = 'row-content';
             content.textContent = name;
+            // The first row shows a picture, with a position and a background of its own.
+            if (name === 'row-1') {
+              const image = document.createElement('img');
+              image.style.objectPosition = 'left top';
+              content.style.background = 'rgb(1, 2, 3)';
+              content.append(image);
+            }
             container.append(content);
             element.append(container);
             sites.push(extensions.mount('row-panel.row', { container, content, item: { run: name } }));
@@ -141,10 +148,26 @@ const modules = new Map([
   // An extension of that point, and of every panel's plot area.
   [
     'row-marks',
-    `export function extend({ point, element, slots }) {
+    `export function extend({ point, element, slots, picture }) {
       const slot = slots.side;
+      let latest;
+      picture.textContent = 'picture:' + point;
+      // The test asks every instance to draw the picture in place of the media's, or not.
+      (window.rowPictures ||= new Set()).add((replacePicture) => latest?.layout({ replacePicture }));
+      // And to fail in the update that follows its request to draw the picture.
+      let failing = false;
+      (window.rowFailures ||= new Set()).add(() => {
+        failing = true;
+        latest?.layout({ replacePicture: true });
+      });
       return {
         update(context) {
+          latest = context;
+          if (failing) {
+            window.rowFailed = (window.rowFailed || 0) + 1;
+            throw Error('row marks failed');
+          }
+          element.dataset.replaced = String(context.geometry.pictureReplaced);
           element.textContent = point === 'panel'
             ? 'panel:' + context.chart.series.length + ':' + context.options.tone
             : 'mark:' + context.item.run;
@@ -504,6 +527,70 @@ try {
       await expect(
         page.locator('[data-panel-id="unaffected"] .extension-layer'),
       ).toHaveCount(0);
+    },
+  );
+  await check(
+    'an extension draws the picture under the content in place of the media element\'s own',
+    async ({ page }) => {
+      const rows = page.locator('[data-panel-id="rows"]'),
+        row = rows.locator('.row').first(),
+        content = row.locator('.row-content'),
+        image = content.locator('img'),
+        layers = rows.locator('.extension-layer'),
+        extended = page.locator('[data-panel-id="extended"]');
+      await expect(layers).toHaveText(['mark:row-1', 'mark:row-2']);
+      // Each extension's picture layer sits under the content: before it in the document, over
+      // the same box as the layer over it.
+      await expect(rows.locator('.extension-underlay > .extension-picture')).toHaveText([
+        'picture:row-panel.row',
+        'picture:row-panel.row',
+      ]);
+      expect(
+        await row.evaluate((node) => {
+          const box = (selector) => JSON.stringify(node.querySelector(selector).getBoundingClientRect());
+          return [
+            !!(
+              node.querySelector('.extension-underlay').compareDocumentPosition(node.querySelector('.row-content')) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+            ),
+            box('.extension-underlay') === box('.extension-overlay'),
+            box('.extension-underlay') === box('.row-content'),
+          ];
+        }),
+      ).toEqual([true, true, true]);
+      const shown = () =>
+        Promise.all([
+          image.evaluate((node) => node.style.objectPosition),
+          content.evaluate((node) => node.style.backgroundColor),
+          layers.evaluateAll((nodes) => nodes.map((node) => node.dataset.replaced)),
+          extended.locator('.extension-layer').evaluate((node) => node.dataset.replaced),
+        ]);
+      expect(await shown()).toEqual(['left top', 'rgb(1, 2, 3)', ['false', 'false'], 'false']);
+      // Asked for, the media's picture moves far outside its box and the content's background
+      // clears, while the element stays. Only the row with a picture reports it replaced, and
+      // the host's own panel point shows the panel's content as it is.
+      await page.evaluate(() => {
+        for (const ask of window.rowPictures) ask(true);
+      });
+      await expect
+        .poll(shown)
+        .toEqual(['-100000px -100000px', 'transparent', ['true', 'false'], 'false']);
+      await expect(image).toHaveCount(1);
+      // Withdrawn, the element's own values return.
+      await page.evaluate(() => {
+        for (const ask of window.rowPictures) ask(false);
+      });
+      await expect.poll(shown).toEqual(['left top', 'rgb(1, 2, 3)', ['false', 'false'], 'false']);
+      // An extension that fails after asking for the picture no longer hides the media's.
+      await page.evaluate(() => {
+        for (const fail of window.rowFailures) fail();
+      });
+      await expect.poll(() => page.evaluate(() => window.rowFailed || 0)).toBeGreaterThan(0);
+      await expect.poll(shown).toEqual(['left top', 'rgb(1, 2, 3)', ['false', 'false'], 'false']);
+      // The failure settles: the host does not keep updating the failed extension.
+      const failures = await page.evaluate(() => window.rowFailed);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => window.rowFailed)).toBeLessThanOrEqual(failures + 2);
     },
   );
   console.log(

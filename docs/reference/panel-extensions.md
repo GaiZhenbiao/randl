@@ -1,11 +1,11 @@
 # Panel extensions
 
 A panel extension adds content to panels without changing them: it draws over a panel's
-content and fills slots beside it. Every panel can be extended, built-in and custom alike. A
-run's media can carry companion data that names the extension that displays it, so a producer
-reports only raw data, and the extension, which is installed and updated on its own, decides
-how it looks. Viewers turn each extension on or off per panel, move its slots, and set its
-options in the panel's settings.
+content, may draw a media item's picture in place of the media's own, and fills slots beside
+it. Every panel can be extended, built-in and custom alike. A run's media can carry companion
+data that names the extension that displays it, so a producer reports only raw data, and the
+extension, which is installed and updated on its own, decides how it looks. Viewers turn each
+extension on or off per panel, move its slots, and set its options in the panel's settings.
 
 An extension is a [panel plugin](panel-api.md) of a second kind: the same folder layout,
 installation, revisions, updates, catalogs, option descriptors and trust rule. The
@@ -53,7 +53,7 @@ The entry module exports `extend`, called once for each place the extension show
 of a panel for an item point, and each panel for the `panel` point.
 
 ```js
-export function extend({ point, element, slots, apiVersion }) {
+export function extend({ point, element, slots, picture, apiVersion }) {
   return {
     update(context) {}, // the item's data, options, geometry, theme and language
     time(media) {}, // optional: {time, playing, rate} of a video item
@@ -63,30 +63,31 @@ export function extend({ point, element, slots, apiVersion }) {
 }
 ```
 
-| Argument     | Meaning                                                                                                           |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `point`      | The extension point.                                                                                              |
-| `element`    | A layer over the content, `position: absolute` over its box. Pointer events pass through it to the content below. |
-| `slots`      | The element of each slot beside the content, by slot name; empty without `slots` in the manifest.                 |
-| `apiVersion` | `1`.                                                                                                              |
+| Argument     | Meaning                                                                                                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `point`      | The extension point.                                                                                                                                                                                               |
+| `element`    | A layer over the content, `position: absolute` over its box. Pointer events pass through it to the content below.                                                                                                  |
+| `picture`    | A layer under the content, over the same box as `element`. It shows where the content is transparent, which at an item is where the host hides the media's picture ([`replacePicture`](#cropping-and-slot-sizes)). |
+| `slots`      | The element of each slot beside the content, by slot name; empty without `slots` in the manifest.                                                                                                                  |
+| `apiVersion` | `1`.                                                                                                                                                                                                               |
 
 `update(context)` is called when the extension mounts, and again when its data, options,
 the panel's settings, the theme, the language or the layout change:
 
-| Property                                  | Meaning                                                                                                                                                                                                                                           |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `point`                                   | The extension point.                                                                                                                                                                                                                              |
-| `use`                                     | `panel`, `tile` (a grid item), `stage` (Coverflow's current item and Quick Look) or `peek` (a Coverflow neighbour).                                                                                                                               |
-| `item`                                    | For item points, the item: `run`, `runName`, `metric`, `step`, `path`, `sha256`, and the logged `width` and `height` when known. `null` at the `panel` point.                                                                                     |
-| `data`                                    | The extension's `data` from the item's companion data, or `null` when the item has none for it.                                                                                                                                                   |
-| `chart`                                   | At the `panel` point, the panel's data response ([Data shapes](panel-api.md#data-shapes)); otherwise `null`.                                                                                                                                      |
-| `panel`                                   | `{id, plugin, title}`.                                                                                                                                                                                                                            |
-| `options`                                 | The extension's options, resolved through the workspace, section and panel layers and defaulted.                                                                                                                                                  |
-| `geometry`                                | `{width, height, picture, crop, devicePixelRatio}`: the layer's size in CSS pixels; `picture`, the box the content's picture fills inside it after letterboxing; and `crop`, the part of the picture shown there while a crop applies, else null. |
-| `dark`, `locale`, `translate`, `localize` | As in a panel's [update context](panel-api.md#update-context); `localize` reads the extension's catalogs.                                                                                                                                         |
-| `theme`                                   | randl's design tokens resolved for the current theme; see [Theme and text](#theme-and-text).                                                                                                                                                      |
-| `media`                                   | The element that shows the item: its `<video>` while it plays, else its image or the video's poster image, or null. Draw from it (for example with `drawImage`); do not change it.                                                                |
-| `layout(request)`                         | Asks for a different layout of this item; see [Cropping and slot sizes](#cropping-and-slot-sizes).                                                                                                                                                |
+| Property                                  | Meaning                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `point`                                   | The extension point.                                                                                                                                                                                                                                                                                                                                                                           |
+| `use`                                     | `panel`, `tile` (a grid item), `stage` (Coverflow's current item and Quick Look) or `peek` (a Coverflow neighbour).                                                                                                                                                                                                                                                                            |
+| `item`                                    | For item points, the item: `run`, `runName`, `metric`, `step`, `path`, `sha256`, and the logged `width` and `height` when known. `null` at the `panel` point.                                                                                                                                                                                                                                  |
+| `data`                                    | The extension's `data` from the item's companion data, or `null` when the item has none for it.                                                                                                                                                                                                                                                                                                |
+| `chart`                                   | At the `panel` point, the panel's data response ([Data shapes](panel-api.md#data-shapes)); otherwise `null`.                                                                                                                                                                                                                                                                                   |
+| `panel`                                   | `{id, plugin, title}`.                                                                                                                                                                                                                                                                                                                                                                         |
+| `options`                                 | The extension's options, resolved through the workspace, section and panel layers and defaulted.                                                                                                                                                                                                                                                                                               |
+| `geometry`                                | `{width, height, picture, crop, pictureReplaced, devicePixelRatio}`: the layer's size in CSS pixels; `picture`, the box the content's picture fills inside it after letterboxing; `crop`, the part of the picture shown there while a crop applies, else null; and `pictureReplaced`, true while the host hides the media's own picture, so what the `picture` layers draw shows in its place. |
+| `dark`, `locale`, `translate`, `localize` | As in a panel's [update context](panel-api.md#update-context); `localize` reads the extension's catalogs.                                                                                                                                                                                                                                                                                      |
+| `theme`                                   | randl's design tokens resolved for the current theme; see [Theme and text](#theme-and-text).                                                                                                                                                                                                                                                                                                   |
+| `media`                                   | The element that shows the item: its `<video>` while it plays, else its image or the video's poster image, or null. Draw from it (for example with `drawImage`); do not change it.                                                                                                                                                                                                             |
+| `layout(request)`                         | Asks for a different layout of this item; see [Cropping and slot sizes](#cropping-and-slot-sizes).                                                                                                                                                                                                                                                                                             |
 
 `time(media)` is called on every frame a video presents while it plays (its
 `requestVideoFrameCallback` media time), and after seeks, pauses and playback rate changes.
@@ -101,23 +102,27 @@ its own at the tile's size: its `media` is an image that shows each decoded fram
 reports each frame's middle while it is paused. After each `time` call the host copies the
 layer and slots as they are then: it draws canvases and images straight into the picture at
 their boxes, and copies HTML and inline SVG with their computed styles between them. The copy
-stacks them in document order whatever their positioning and `z-index`, so put what shows
-over a canvas after it in the document, in an element of its own. A canvas or image that it or
-an ancestor transforms, fades, filters, masks or blends, or that has rounded corners or sits in
+stacks them in document order whatever their positioning and `z-index`: the `picture` layers,
+then the content, whose media draws nothing while its picture is replaced, then `element` and
+the slots. Within a layer, put what shows over a canvas after it in the document, in an element
+of its own. A canvas or image that it or an ancestor transforms, fades, filters, masks or blends, or that has rounded corners or sits in
 an ancestor that clips with rounded corners, is copied as an image with the HTML instead. Draw
 every frame within `time`, and size canvases from `geometry.devicePixelRatio` rather than the
 window's; pseudo-elements, transitions, CSS animations and content drawn later are not in the
 copy.
 
 `resize()` is called when the layer's size changes; `update` follows with the new `geometry`, and also follows a change of a slot's size alone.
-`destroy()` releases what the extension made; the host then removes `element` and the slots.
+`destroy()` releases what the extension made; the host then removes `element`, `picture` and
+the slots.
 An exception in any method is caught and named in the item's extension status; the content and
-other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
+other extensions keep working, and a failed extension's `replacePicture` no longer applies, so the
+media shows its own picture again. Draw for the displayed size: a canvas sized to `geometry` times
 `devicePixelRatio` keeps strokes sharp.
 
 ### Cropping and slot sizes
 
-`context.layout({crop, slots})` changes how the host lays out this item:
+`context.layout({crop, slots, pixelated, replacePicture})` changes how the host lays out this
+item:
 
 - `crop: [x, y, width, height]`, in the item's pixels (its `width` and `height`, else the
   picture's own), shows only that part of the picture
@@ -136,16 +141,39 @@ other extensions keep working. Draw for the displayed size: a canvas sized to `g
   and on the poster; browsers that ignore the property for video smooth it as usual. An
   extension that copies the picture onto a canvas turns off the canvas's image smoothing itself
   (`imageSmoothingEnabled = false`).
+- `replacePicture: true` hides the media's own picture so the extension draws the picture in its
+  `picture` layer instead, as a perspective view of a panorama, an undistorted lens or a false
+  colour view. The host places the picture of the item's video, image or poster far outside its
+  box (`object-position`), and clears the content's own background, such as an image's
+  checkerboard. The element stays with its events, playback and time, and a video's controls
+  and the play button show over the `picture` layer and keep working. `context.media` still
+  draws the whole frame with `drawImage`, which ignores `object-position` and `object-view-box`.
+  `geometry.pictureReplaced` is true while any extension at the item asks for it and the item
+  has a picture to hide; the host's `panel` point never hides one. A crop still sets the item's
+  aspect and `geometry.picture`, so an extension can keep the picture box's shape while it draws
+  the picture.
 
 The host lays the item out again, reports its new aspect to the panel, which sizes its tile
 again, and calls `update`. A request equal to the last one changes nothing, so an extension can
 make it from every `update`.
 
+### Pointer events
+
+`element` and `picture` pass pointer events through, but an element an extension adds inside
+`element` with `pointer-events: auto` receives them, as a surface that turns a view by dragging.
+Such a surface leaves the media's controls reachable: for a video, the bottom band where the
+browser draws its control bar, the bottom 64 CSS pixels in Chromium, and the play button in the
+item's lower left corner before the video starts. The browser shows a playing video's controls
+only while the pointer is over the video itself, so they appear when it rests in that band, and
+the menu of the controls' overflow button reaches above it, under the surface. A surface takes
+wheel events only with a modifier or a trackpad pinch (`ctrlKey` on the wheel event), so the
+page keeps scrolling under the pointer.
+
 ### Theme and text
 
-`element` and the slots are ordinary elements of the dashboard's document, so an extension can
-draw with HTML and CSS as well as canvases: several layers of its own inside `element`, and text
-as elements, which stays crisp at every size and zoom, selectable and readable by assistive
+`element`, `picture` and the slots are ordinary elements of the dashboard's document, so an
+extension can draw with HTML and CSS as well as canvases: several layers of its own inside
+`element`, and text as elements, which stays crisp at every size and zoom, selectable and readable by assistive
 technology. `context.theme` gives randl's design language as values, and a new theme or language
 calls `update` again:
 
@@ -226,7 +254,8 @@ export function create({ element, extensions }) {
 | `onChange(callback)`               | Calls back when the panel's extension choices or placements change, as items' sizes may; returns the function that stops it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 The site places `content` and the slots inside `container`, which should have a size of its own
-and `position: relative`. `mount` takes `media.item` and the panel's own points; the `panel`
+and `position: relative`; while extensions show, it puts the `picture` layers' element first in
+`container`, before `content`, and the `element` layers' element last. `mount` takes `media.item` and the panel's own points; the `panel`
 point belongs to the host. The built-in media panels use this same API for `media.item`.
 
 ## Showing, hiding and placing

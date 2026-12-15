@@ -726,6 +726,194 @@ try {
       .toEqual(['inset(0% 50% 0% 0%)', 'pixelated']);
     const cropBox = await marked.locator('.media-box').evaluate((node) => node.getBoundingClientRect().toJSON());
     assert.ok(Math.abs(cropBox.width / cropBox.height - 160 / 240) < 0.02, JSON.stringify(cropBox));
+    // Inverted colors: the extension draws the picture itself in its `picture` layer, under the
+    // content, while the host hides the media's own picture and keeps the element, its controls
+    // and the play button over what the extension draws.
+    const inverting = await call('/api/views/' + extended.id);
+    inverting.body.panels[0].settings = { mediaFiles: 1, options: { 'frame-marks': { invert: true } } };
+    await call(
+      '/api/views/' + extended.id,
+      { name: inverting.name, project: inverting.project, version: inverting.version, body: inverting.body },
+      'PUT',
+    );
+    await open(extended);
+    await expect(layer).toHaveCount(1);
+    const invertedFrame = marked.locator('.media-frame').first(),
+      shownMedia = invertedFrame.locator('.media-box video, .media-box img.media-poster').first(),
+      shade = invertedFrame.locator('.extension-underlay > .extension-picture[data-extension="frame-marks"] > canvas');
+    await expect.poll(() => shownMedia.evaluate((node) => node.style.objectPosition)).toBe('-100000px -100000px');
+    assert.equal(
+      await invertedFrame.evaluate(
+        (frame) =>
+          !!(
+            frame.querySelector(':scope > .extension-underlay').compareDocumentPosition(frame.querySelector(':scope > .media-box')) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      ),
+      true,
+    );
+    // A point of the picture where the inverted picture differs most from the media's own, in a
+    // flat part of it, with both colors there.
+    const probe = () =>
+      invertedFrame.evaluate((frame) => {
+        const media = frame.querySelector('.media-box video, .media-box img.media-poster'),
+          canvas = frame.querySelector('.extension-picture > canvas'),
+          natural = media.videoWidth ? [media.videoWidth, media.videoHeight] : [media.naturalWidth, media.naturalHeight];
+        if (!natural[0] || !canvas.width) return null;
+        const copy = document.createElement('canvas');
+        [copy.width, copy.height] = natural;
+        const own = copy.getContext('2d', { willReadFrequently: true }),
+          drawn = canvas.getContext('2d', { willReadFrequently: true });
+        own.drawImage(media, 0, 0);
+        const box = media.getBoundingClientRect(),
+          layer = canvas.getBoundingClientRect(),
+          fit = Math.min(box.width / natural[0], box.height / natural[1]),
+          left = box.left + (box.width - natural[0] * fit) / 2,
+          top = box.top + (box.height - natural[1] * fit) / 2,
+          at = (x, y) => [
+            Math.floor(((x + 0.5 - layer.left) * canvas.width) / layer.width),
+            Math.floor(((y + 0.5 - layer.top) * canvas.height) / layer.height),
+          ];
+        let best = null;
+        for (let fy = 0.3; fy < 0.95; fy += 0.05)
+          for (let fx = 0.05; fx < 0.95; fx += 0.05) {
+            const x = Math.round(left + fx * natural[0] * fit),
+              y = Math.round(top + fy * natural[1] * fit),
+              [cx, cy] = at(x, y),
+              around = drawn.getImageData(cx - 2, cy - 2, 5, 5).data,
+              color = [...drawn.getImageData(cx, cy, 1, 1).data].slice(0, 3),
+              original = [
+                ...own.getImageData(Math.floor((x + 0.5 - left) / fit), Math.floor((y + 0.5 - top) / fit), 1, 1).data,
+              ].slice(0, 3);
+            let flat = true;
+            for (let i = 0; i < around.length; i += 4)
+              if ([0, 1, 2].some((c) => Math.abs(around[i + c] - color[c]) > 6)) flat = false;
+            const contrast = [0, 1, 2].reduce((sum, c) => sum + Math.abs(color[c] - original[c]), 0);
+            if (flat && (!best || contrast > best.contrast)) best = { x, y, color, original, contrast };
+          }
+        return best;
+      });
+    const pixelPage = await browser.newPage();
+    const onScreen = async ({ x, y }) => {
+      const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+      return pixelPage.evaluate(async (data) => {
+        const bitmap = await createImageBitmap(
+          new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'image/png' }),
+        );
+        const canvas = new OffscreenCanvas(1, 1),
+          pen = canvas.getContext('2d');
+        pen.drawImage(bitmap, 0, 0);
+        return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      }, png.toString('base64'));
+    };
+    // The screen shows the picture layer's colors, not the media's own.
+    const showsInverted = async () => {
+      let point;
+      await expect.poll(async () => (point = await probe())?.contrast ?? 0).toBeGreaterThan(300);
+      const screen = await onScreen(point);
+      assert.ok(
+        [0, 1, 2].every((c) => Math.abs(screen[c] - point.color[c]) <= 12),
+        JSON.stringify({ point, screen }),
+      );
+      return point;
+    };
+    await showsInverted();
+    // The play button over it still plays the video, whose picture is hidden in turn.
+    await marked.getByRole('button', { name: /^Play / }).click();
+    await expect(markedVideo).toHaveCount(1);
+    await expect.poll(() => markedVideo.evaluate((el) => el.readyState)).toBeGreaterThanOrEqual(2);
+    await markedVideo.evaluate(async (el) => {
+      el.pause();
+      el.currentTime = 3.75;
+      await new Promise((resolve) => el.addEventListener('seeked', resolve, { once: true }));
+    });
+    await expect(layer).toHaveAttribute('data-frame', '37');
+    assert.equal(await markedVideo.evaluate((el) => el.style.objectPosition), '-100000px -100000px');
+    // The video itself, with its controls, takes pointer events in its control bar.
+    assert.equal(
+      await markedVideo.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return document.elementFromPoint(box.left + box.width / 2, box.bottom - 12) === el;
+      }),
+      true,
+    );
+    const invertedPoint = await showsInverted();
+    // Downloaded as shown, the composition shows the inverted picture too: the hidden media
+    // draws nothing over the picture layer.
+    const [invertedFrameRect, invertedComposed] = await Promise.all([
+      invertedFrame.evaluate((node) => node.getBoundingClientRect().toJSON()),
+      (async () => {
+        await invertedFrame.hover();
+        const [file] = await Promise.all([
+          page.waitForEvent('download', { timeout: 120000 }),
+          invertedFrame.locator(':scope > .media-download').click(),
+        ]);
+        return readFile(await file.path());
+      })(),
+    ]);
+    const composedColor = await pixelPage.evaluate(
+      async ({ data, point, frame }) => {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'video/mp4' }));
+        await new Promise((resolve) => video.addEventListener('loadeddata', resolve, { once: true }));
+        video.currentTime = 3.75;
+        await new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = [video.videoWidth, video.videoHeight];
+        const pen = canvas.getContext('2d', { willReadFrequently: true }),
+          scale = video.videoWidth / frame.width;
+        pen.drawImage(video, 0, 0);
+        const pixels = pen.getImageData(Math.round((point.x + 0.5 - frame.left) * scale) - 1, Math.round((point.y + 0.5 - frame.top) * scale) - 1, 3, 3).data,
+          mean = [0, 0, 0];
+        for (let i = 0; i < pixels.length; i += 4) for (let c = 0; c < 3; c++) mean[c] += pixels[i + c] / 9;
+        URL.revokeObjectURL(video.src);
+        return mean;
+      },
+      { data: invertedComposed.toString('base64'), point: invertedPoint, frame: invertedFrameRect },
+    );
+    const distance = (a, b) => [0, 1, 2].reduce((sum, c) => sum + Math.abs(a[c] - b[c]), 0);
+    assert.ok(
+      [0, 1, 2].every((c) => Math.abs(composedColor[c] - invertedPoint.color[c]) <= 40) &&
+        distance(composedColor, invertedPoint.original) > distance(composedColor, invertedPoint.color) + 200,
+      JSON.stringify({ invertedPoint, composedColor }),
+    );
+    await pixelPage.close();
+    // Withdrawn, the media shows its own picture again.
+    await editExtension();
+    await extensionEditor.getByText('Inverted colors', { exact: true }).click();
+    await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
+    await expect.poll(() => shownMedia.evaluate((node) => node.style.objectPosition)).toBe('');
+    await expect.poll(() => shade.evaluate((node) => node.width)).toBe(0);
+    // An image's checkerboard, behind a picture that may be transparent, clears too while the
+    // extension draws the picture under it.
+    await open(
+      await createView(
+        run.entity + '/' + run.project,
+        [
+          {
+            id: 'inverted-image',
+            plugin: 'image',
+            metric: 'image',
+            title: 'inverted image',
+            section: 'ext',
+            settings: { extensions: { 'frame-marks': true }, options: { 'frame-marks': { invert: true } } },
+          },
+        ],
+        { visible: [run.id], sections: [{ id: 'ext', name: 'ext' }] },
+      ),
+    );
+    const invertedImage = panel('inverted-image');
+    await expect(invertedImage.locator('.media-frame .extension-picture > canvas')).toHaveCount(1);
+    await expect
+      .poll(() =>
+        invertedImage.locator('.media-box').evaluate((box) => [
+          getComputedStyle(box).backgroundImage,
+          box.querySelector('img').style.objectPosition,
+          box.parentElement.querySelector('.extension-picture > canvas').width > 0,
+        ]),
+      )
+      .toEqual(['none', '-100000px -100000px', true]);
     // Turned off in the panel's settings: saved as the panel's choice, and gone after a reload,
     // without a notice, since the panel chose it.
     await open(extended);
@@ -734,6 +922,7 @@ try {
     await marksGroup.getByRole('combobox', { name: 'Show', exact: true }).selectOption('off');
     await extensionEditor.getByRole('button', { name: 'Save panel', exact: true }).click();
     await expect(layer).toHaveCount(0);
+    await expect(marked.locator('.extension-underlay, .extension-overlay')).toHaveCount(0);
     // The caption line is back, with its hidden status.
     await expect(marked.locator('.media-caption-line')).toBeVisible();
     await expect(marked.locator('.media-caption-line .extension-status')).toHaveCount(1);
@@ -747,8 +936,9 @@ try {
     await open(extended);
     await expect(marked.locator('.media-frame')).toHaveCount(1);
     await expect(marked.locator('.extension-layer')).toHaveCount(0);
+    await expect(marked.locator('.extension-underlay, .extension-overlay')).toHaveCount(0);
     checks.push(
-      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, status notices, settings tab, crop, slot given back',
+      'panel extensions: overlay synced to frames, slots, placement, Coverflow with neighbours, Quick Look, status notices, settings tab, crop, slot given back, picture drawn in place of the media',
     );
   } finally {
     if (!installedBefore) await call('/api/plugins/frame-marks/remove', {});
