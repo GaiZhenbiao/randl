@@ -115,7 +115,8 @@ copy.
 `destroy()` releases what the extension made; the host then removes `element`, `picture` and
 the slots.
 An exception in any method is caught and named in the item's extension status; the content and
-other extensions keep working. Draw for the displayed size: a canvas sized to `geometry` times
+other extensions keep working, and a failed extension's `replacePicture` no longer applies, so the
+media shows its own picture again. Draw for the displayed size: a canvas sized to `geometry` times
 `devicePixelRatio` keeps strokes sharp.
 
 ### Cropping and slot sizes

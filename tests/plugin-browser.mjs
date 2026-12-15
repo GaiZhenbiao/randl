@@ -154,9 +154,19 @@ const modules = new Map([
       picture.textContent = 'picture:' + point;
       // The test asks every instance to draw the picture in place of the media's, or not.
       (window.rowPictures ||= new Set()).add((replacePicture) => latest?.layout({ replacePicture }));
+      // And to fail in the update that follows its request to draw the picture.
+      let failing = false;
+      (window.rowFailures ||= new Set()).add(() => {
+        failing = true;
+        latest?.layout({ replacePicture: true });
+      });
       return {
         update(context) {
           latest = context;
+          if (failing) {
+            window.rowFailed = (window.rowFailed || 0) + 1;
+            throw Error('row marks failed');
+          }
           element.dataset.replaced = String(context.geometry.pictureReplaced);
           element.textContent = point === 'panel'
             ? 'panel:' + context.chart.series.length + ':' + context.options.tone
@@ -571,6 +581,16 @@ try {
         for (const ask of window.rowPictures) ask(false);
       });
       await expect.poll(shown).toEqual(['left top', 'rgb(1, 2, 3)', ['false', 'false'], 'false']);
+      // An extension that fails after asking for the picture no longer hides the media's.
+      await page.evaluate(() => {
+        for (const fail of window.rowFailures) fail();
+      });
+      await expect.poll(() => page.evaluate(() => window.rowFailed || 0)).toBeGreaterThan(0);
+      await expect.poll(shown).toEqual(['left top', 'rgb(1, 2, 3)', ['false', 'false'], 'false']);
+      // The failure settles: the host does not keep updating the failed extension.
+      const failures = await page.evaluate(() => window.rowFailed);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => window.rowFailed)).toBeLessThanOrEqual(failures + 2);
     },
   );
   console.log(

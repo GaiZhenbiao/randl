@@ -699,8 +699,7 @@ export class Site {
         }
         mounted.instance = instance;
       } catch (error) {
-        mounted.failed = (error as Error).message;
-        this.notify();
+        this.fail(mounted, error);
         if (!this.destroyed) this.layout();
       }
     })();
@@ -727,11 +726,22 @@ export class Site {
       if (method === 'time') mounted.instance.time?.(value!);
       else mounted.instance[method]();
     } catch (error) {
-      mounted.failed = (error as Error).message;
-      this.notify();
+      this.fail(mounted, error);
     }
   }
-  /** The extension's data for this item, loaded on first need. */
+  /**
+   * Names an extension's failure in the item's status. A failed extension no longer draws the
+   * picture, so the media shows its own again, and the other extensions hear that it does.
+   */
+  private fail(mounted: Mounted, error: unknown) {
+    mounted.failed = (error as Error).message;
+    this.notify();
+    if (this.destroyed || !mounted.request?.replacePicture) return;
+    const replaced = this.replaced;
+    this.layout();
+    if (this.replaced !== replaced)
+      for (const each of this.mounted.values()) if (!each.failed) void this.send(each);
+  }
   private async dataFor(id: string) {
     const companion = this.options.companion;
     if (!companion || this.dataError || companion.extensions?.[id] === undefined) return null;
@@ -802,8 +812,7 @@ export class Site {
         layout: (request: LayoutRequest) => this.request(mounted, request),
       });
     } catch (error) {
-      mounted.failed = (error as Error).message;
-      this.notify();
+      this.fail(mounted, error);
     }
     if (!mounted.settled) {
       mounted.settled = true;
@@ -863,11 +872,14 @@ export class Site {
         : null;
     const pixelated =
       active && [...this.mounted.values()].some((mounted) => mounted.request?.pixelated);
-    // The host's own `panel` point shows a panel's content, not one item's picture.
+    // The host's own `panel` point shows a panel's content, not one item's picture, and a failed
+    // extension draws no picture.
     const replacing =
       active &&
       this.point !== 'panel' &&
-      [...this.mounted.values()].some((mounted) => mounted.request?.replacePicture);
+      [...this.mounted.values()].some(
+        (mounted) => !mounted.failed && mounted.request?.replacePicture,
+      );
     if (
       JSON.stringify(crop) !== JSON.stringify(this.crop) ||
       pixelated !== this.pixelated ||
