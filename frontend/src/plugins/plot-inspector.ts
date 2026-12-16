@@ -931,15 +931,22 @@ export function plotInspector(
       enabled = active;
       ready = true;
       hidden = new Set(Object.keys(selection).filter((name) => selection[name] === false));
-      canvas.tabIndex = active ? 0 : -1;
-      canvas.setAttribute('role', active ? 'application' : 'img');
-      canvas.setAttribute(
+      // Each update of the chart sets these again, mostly to what they were: only changes are
+      // written, so live updates leave the page's style alone.
+      const set = (name: string, value: string) => {
+        if (canvas.getAttribute(name) !== value) canvas.setAttribute(name, value);
+      };
+      set('tabindex', active ? '0' : '-1');
+      set('role', active ? 'application' : 'img');
+      set(
         'aria-label',
         ctx.translate('charts.inspector.label', { name: ctx.panel.title || ctx.panel.metric }),
       );
-      canvas.setAttribute('aria-describedby', hint.id);
-      hint.textContent = ctx.translate('charts.inspector.instructions');
-      canvas.style.touchAction = active ? 'pan-y' : '';
+      set('aria-describedby', hint.id);
+      const instructions = ctx.translate('charts.inspector.instructions');
+      if (hint.textContent !== instructions) hint.textContent = instructions;
+      if (canvas.style.touchAction !== (active ? 'pan-y' : ''))
+        canvas.style.touchAction = active ? 'pan-y' : '';
       steps = undefined;
       if (active) {
         refresh();

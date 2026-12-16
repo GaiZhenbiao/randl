@@ -6,9 +6,9 @@ import { expect as baseExpect } from '@playwright/test';
 import { createServer } from '../backend/dist/server.js';
 import { launchBrowser, listen } from './helpers.mjs';
 
-// Swiping between a section's pages of panels: touch drags and touchpad scrolls move the pages
-// with the finger, stretch past the ends, and settle on a page; a Coverflow panel in the
-// section keeps its own swipes.
+// Swiping between a section's pages of panels with the browser's own scrolling: touch drags and
+// touchpad scrolls move the pages with the finger and settle on a page; a Coverflow panel in
+// the section keeps its own swipes.
 // npm run build
 // PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/path/to/chrome node tests/swipe-browser.mjs
 const expect = baseExpect.configure({ timeout: 10000 });
@@ -102,7 +102,8 @@ try {
     grid = section.locator('.section-grid'),
     label = section.locator('.section-page'),
     pageAt = (index) => grid.locator(`.charts[data-page="${index}"]`),
-    track = grid.locator('.section-track');
+    // The pages scroll with the browser's own scrolling, which marks them while they move.
+    pages = grid.locator('.section-pages');
   await expect(label).toHaveText('1–2');
   await expect(section.locator('[data-panel-id="p0"] canvas').first()).toBeVisible();
   const unit = (await grid.evaluate((node) => node.clientWidth)) + 32,
@@ -113,16 +114,14 @@ try {
           node.querySelector('.charts.current').getBoundingClientRect().left -
           node.getBoundingClientRect().left,
       ),
-    rest = async () => {
-      await expect(grid).not.toHaveClass(/swiping/);
-      await expect(track).not.toHaveAttribute('style', /transform/);
-    },
+    rest = () => expect(pages).not.toHaveClass(/swiping/),
     cdp = await page.context().newCDPSession(page);
-  // A touch drag that starts on a chart takes the pages with the finger, the next page beside
-  // the current one; released past halfway, they settle on the next page.
+  // A touch drag on a panel's header takes the pages with the finger, the next page beside the
+  // current one; released past halfway, they settle on the next page. (On a chart, horizontal
+  // drags read its values.)
   async function drag(from, pagesMoved, during) {
     const box = await from.boundingBox(),
-      x = box.x + box.width / 2,
+      x = box.x + box.width * 0.8,
       y = box.y + box.height / 2;
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await cdp.send('Input.dispatchTouchEvent', {
@@ -138,8 +137,8 @@ try {
     await page.waitForTimeout(300);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
-  await drag(section.locator('[data-panel-id="p0"] canvas').first(), 0.6, async () => {
-    await expect(grid).toHaveClass(/swiping/);
+  await drag(section.locator('[data-panel-id="p0"] .chart-header'), 0.6, async () => {
+    await expect(pages).toHaveClass(/swiping/);
     await expect(pageAt(1)).toHaveCSS('visibility', 'visible');
     await expect.poll(shift).toBeLessThan(-0.55 * unit);
     assert.ok((await shift()) > -0.65 * unit, String(await shift()));
@@ -149,23 +148,23 @@ try {
   await rest();
   await expect(section.locator('[data-panel-id="p1"]')).toBeVisible();
   // A drag that moves too little, released still, stays on its page.
-  await drag(section.locator('[data-panel-id="p1"] canvas').first(), 0.3);
+  await drag(section.locator('[data-panel-id="p1"] .chart-header'), 0.3);
   await rest();
   await expect(label).toHaveText('3–4');
   checks.push('a touch drag moves the pages with the finger and settles on the nearest page');
 
-  // Past the last page the pages stretch like a rubber band and spring back.
+  // Past the last page the pages go no farther (the browser's rubber band aside).
   await page.getByRole('button', { name: 'Next panels in Paged', exact: true }).click();
   await expect(label).toHaveText('5–6');
   await rest();
   const shifts = [];
-  await drag(section.locator('[data-panel-id="p3"] canvas').first(), 0.5, async () => {
+  await drag(section.locator('[data-panel-id="p3"] .chart-header'), 0.5, async () => {
     shifts.push(await shift());
   });
-  assert.ok(shifts[0] < 0 && shifts[0] > -0.5 * unit * 0.6, 'stretches less: ' + shifts);
+  assert.ok(shifts[0] <= 0 && shifts[0] > -0.5 * unit * 0.6, 'goes no farther: ' + shifts);
   await expect(label).toHaveText('5–6');
   await rest();
-  checks.push('past the last page the pages stretch and spring back');
+  checks.push('past the last page the pages go no farther');
 
   // A horizontal touchpad scroll pages the same way; a vertical one scrolls the page.
   const box = await section.locator('[data-panel-id="p3"]').boundingBox();
@@ -207,12 +206,16 @@ try {
   );
   await expect(label).toHaveText('1–2');
   await rest();
-  const between = moving.filter((frame) => frame.shift < -0.1 * unit && frame.shift > -0.9 * unit);
+  // The page that becomes current does so once they settle; meanwhile they move together.
+  const between = moving.filter(
+    (frame) => Math.abs(frame.shift) > 0.1 * unit && Math.abs(frame.shift) < 0.9 * unit,
+  );
   assert.ok(between.length >= 3, 'the pages slide: ' + JSON.stringify(moving.map((f) => f.shift)));
   checks.push('the page buttons slide the pages');
   // A page with fewer rows: the section's height moves to it with the pages, and back.
   const rowsSection = page.locator('section.metric-section[data-section-id="rows"]'),
     rowsGrid = rowsSection.locator('.section-grid'),
+    rowsPages = rowsGrid.locator('.section-pages'),
     rowsLabel = rowsSection.locator('.section-page');
   await rowsSection.scrollIntoViewIfNeeded();
   await expect(rowsLabel).toHaveText('1–4');
@@ -221,7 +224,7 @@ try {
     page.getByRole('button', { name: 'Next panels in Rows', exact: true }).click(),
   );
   await expect(rowsLabel).toHaveText('5–5');
-  await expect(rowsGrid).not.toHaveClass(/swiping/);
+  await expect(rowsPages).not.toHaveClass(/swiping/);
   const short = (await rowsGrid.boundingBox()).height;
   assert.ok(short < tall * 0.7, `${short} < ${tall}`);
   const heights = shrinking.map((frame) => frame.height);
@@ -241,7 +244,7 @@ try {
     growing.filter((height) => height > short + 10 && height < tall - 10).length >= 3,
     'the height moves back: ' + growing,
   );
-  await expect(rowsGrid).not.toHaveClass(/swiping/);
+  await expect(rowsPages).not.toHaveClass(/swiping/);
   assert.ok(Math.abs((await rowsGrid.boundingBox()).height - tall) < 1);
   checks.push("a page with fewer rows: the section's height moves with the pages");
   // Other sections keep their compositor layers while a section's pages move: a chart moved
@@ -251,8 +254,8 @@ try {
   const turn = async () => {
     for (const name of ['Next panels in Rows', 'Previous panels in Rows']) {
       await page.getByRole('button', { name, exact: true }).click();
-      await expect(rowsGrid).toHaveClass(/swiping/);
-      await expect(rowsGrid).not.toHaveClass(/swiping/);
+      await expect(rowsPages).toHaveClass(/swiping/);
+      await expect(rowsPages).not.toHaveClass(/swiping/);
     }
   };
   await turn();
@@ -292,27 +295,28 @@ try {
   assert.ok(trees.length > 2, 'the layer tree was recorded: ' + trees.length);
   assert.deepEqual(outside, [], 'layers outside the moving section changed');
   checks.push("other sections keep their layers while a section's pages move");
-  // A panel menu still opens over the section after its own.
+  // A panel menu opens whole over the sections, outside the section whose pages scroll (which
+  // clips what reaches past it), its every item on top.
   const lastRow = rowsSection.locator('[data-panel-id="r2"]');
   await lastRow.hover();
   await lastRow.getByRole('button', { name: 'Panel actions', exact: true }).click();
-  const lastItem = page.locator('.panel-actions-menu .bx--overflow-menu-options__btn').last();
-  await expect(lastItem).toBeVisible();
-  await lastItem.scrollIntoViewIfNeeded();
-  const itemBox = await lastItem.boundingBox();
-  assert.ok(
-    itemBox.y + itemBox.height > (await afterSection.boundingBox()).y,
-    'the menu reaches past the section',
-  );
-  assert.ok(
-    await lastItem.evaluate((element, [x, y]) => element.contains(document.elementFromPoint(x, y)), [
-      itemBox.x + itemBox.width / 2,
-      itemBox.y + itemBox.height / 2,
-    ]),
-    'the menu is on top',
-  );
+  const menu = page.locator('.panel-actions-menu'),
+    items = menu.locator('.bx--overflow-menu-options__btn');
+  await expect(items.last()).toBeVisible();
+  assert.equal(await menu.evaluate((node) => !!node.closest('[data-section-id]')), false);
+  for (const item of await items.all()) {
+    const box = await item.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= 900, 'in view: ' + JSON.stringify(box));
+    assert.ok(
+      await item.evaluate(
+        (element, [x, y]) => element.contains(document.elementFromPoint(x, y)),
+        [box.x + box.width / 2, box.y + box.height / 2],
+      ),
+      'the menu is on top',
+    );
+  }
   await page.keyboard.press('Escape');
-  checks.push('a panel menu opens over the section after its own');
+  checks.push('a panel menu opens whole over the sections');
   // The pages beside the current one stay mounted: turning back and forth moves charts that
   // are drawn already, rather than building them again. Those beside are hidden at rest.
   await expect(rowsGrid.locator('.charts[data-page="1"]')).toHaveCSS('visibility', 'hidden');
@@ -331,7 +335,9 @@ try {
   // Panels draw half a screen before they come into view.
   await page.evaluate(() => (document.querySelector('main').scrollTop = 0));
   const afterTop = await afterSection.evaluate((node) => node.getBoundingClientRect().top),
-    fresh = await browser.newPage({ viewport: { width: 1440, height: Math.round(afterTop - 250) } });
+    fresh = await browser.newPage({
+      viewport: { width: 1440, height: Math.round(afterTop - 250) },
+    });
   fresh.on('pageerror', (error) => errors.push(error.message));
   await fresh.goto(`${origin}/test/pages/workspace?view=${view.id}`);
   const below = fresh.locator('section.metric-section[data-section-id="after"]');

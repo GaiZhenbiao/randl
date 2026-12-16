@@ -1243,9 +1243,11 @@
           title={$t('panel.toolbar.settings')}
           iconDescription={$t('panel.toolbar.settings')}
           on:click={onedit}
-        /><OverflowMenu
+        /><!-- In a portal, so a section whose pages scroll does not clip it; in place at full
+        screen, whose top layer would cover a portal. --><OverflowMenu
           size="sm"
           flipped
+          portalMenu={!expanded}
           menuOptionsClass="panel-actions-menu"
           title={$t('panel.menu.label')}
           aria-label={$t('panel.menu.label')}

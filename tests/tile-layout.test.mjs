@@ -12,9 +12,7 @@ const module = async (name, replace = (code) => code) =>
       ).outputText,
     ),
   ).toString('base64');
-const swipe = await module('swipe.ts', (code) =>
-  code.replace("'wheel-gestures'", `'${import.meta.resolve('wheel-gestures')}'`),
-);
+const swipe = await module('swipe.ts');
 const js = await module('plugins/tile-view.ts', (code) => code.replace("'../swipe'", `'${swipe}'`));
 const {
   gridGeometry,

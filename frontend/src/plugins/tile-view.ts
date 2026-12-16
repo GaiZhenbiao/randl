@@ -3,7 +3,7 @@
 // in Finder's icon view. Only rows that intersect the viewport, plus one row above and below,
 // are mounted; the rest are space of their computed height, so the scrollbar stays accurate.
 
-import { Swipe } from '../swipe';
+import { ScrollSwipe } from '../swipe';
 
 export const tileGap = 8;
 
@@ -444,6 +444,11 @@ export type CarouselHooks = {
   peek: (index: number, element: HTMLElement) => void;
   /** Releases what `peek` created before the element is emptied or removed. */
   unpeek?: (index: number, element: HTMLElement) => void;
+  /**
+   * What the item shows, as a string: a refresh keeps the current item's content while its key
+   * stays the same, so a video in it plays on. Without it, a refresh redraws the current item.
+   */
+  key?: (index: number) => string;
   /** An item's name, for the current item's accessible name. */
   name: (index: number) => string;
   /** The current item changed. */
@@ -656,9 +661,10 @@ export function flowBlend(
  * buttons, and below a tab list of the items or of `tabs` that choose the items. Items keep
  * their element while they are shown, so moving animates them into place with transforms
  * only. It never rotates by itself. Left and Right on the current item move one item, Home and
- * End to the ends, and a click on a neighbor shows it. On the stage, touch drags and touchpad
- * scrolls swipe between the items (`Swipe`), which move continuously between two layouts
- * (`flowBlend`), the current item at the finger's pace. The previous and next buttons show
+ * End to the ends, and a click on a neighbor shows it. The stage scrolls sideways between the
+ * items with the browser's own scrolling (`ScrollSwipe`), so touchpads and touchscreens glide
+ * and snap as they do anywhere in that browser; the items move continuously between two
+ * layouts (`flowBlend`), the current item at the scroll's pace. The previous and next buttons show
  * to a mouse over the stage, not after a touch or touchpad gesture. On the tab list the same
  * keys move between tabs.
  */
@@ -674,9 +680,11 @@ export class Carousel {
   private next: HTMLButtonElement;
   private count = 0;
   private stageShows = -1;
+  /** The key (`CarouselHooks.key`) of what the current item's content shows. */
+  private stagedKey: string | undefined;
   private observer: ResizeObserver;
   /** Touch and touchpad swiping between the items. */
-  private swipe: Swipe;
+  private swipe: ScrollSwipe;
   private icons: (() => void)[] = [];
   private reduced = matchMedia('(prefers-reduced-motion: reduce)');
   private frame = 0;
@@ -702,7 +710,19 @@ export class Carousel {
     this.stage.className = 'carousel-stage carousel-instant';
     this.previous = this.button(false);
     this.next = this.button(true);
-    this.stage.append(this.previous, this.next);
+    this.swipe = new ScrollSwipe(this.stage, {
+      count: () => this.count,
+      index: () => this.index,
+      unit: () => this.scrub(),
+      // The items show between two layouts; at rest they take their place at once.
+      show: (position) => this.render(false, position === undefined),
+      choose: (index) => {
+        this.index = index;
+        this.hooks.change?.(index);
+      },
+    });
+    // The items and the buttons stay in view while the stage scrolls.
+    this.swipe.view!.append(this.previous, this.next);
     this.strip.className = 'carousel-strip';
     this.chipScroller.className = 'carousel-chip-scroller';
     this.chipScroller.append(this.chips);
@@ -715,17 +735,6 @@ export class Carousel {
     this.region.append(this.stage, this.strip);
     host.append(this.region);
     this.region.addEventListener('keydown', this.keydown);
-    this.swipe = new Swipe(this.stage, {
-      count: () => this.count,
-      index: () => this.index,
-      unit: () => this.scrub(),
-      // The items show between two layouts; at rest they take their place at once.
-      show: (position) => this.render(false, position === undefined),
-      choose: (index) => {
-        this.index = index;
-        this.hooks.change?.(index);
-      },
-    });
     // A new stage size places the items without animating them.
     this.observer = new ResizeObserver(() => this.render(false, true));
     this.observer.observe(this.stage);
@@ -751,17 +760,15 @@ export class Carousel {
     this.render(refresh);
   }
   go(index: number) {
-    const next = Math.max(0, Math.min(this.count - 1, index));
+    const next = Math.max(0, Math.min(this.count - 1, index)),
+      moved = next !== this.index;
     // A key or button during a swipe ends it; the items move on from where they show.
-    if (this.swipe.active) {
-      this.swipe.stop();
-      void this.stage.offsetWidth;
-      if (next === this.index) return this.render(false);
-    }
-    if (next === this.index) return;
+    if (!moved && !this.swipe.active) return;
     this.index = next;
+    this.swipe.jump(next);
+    void this.stage.offsetWidth;
     this.render(false);
-    this.hooks.change?.(next);
+    if (moved) this.hooks.change?.(next);
   }
   /** Places the items again, as when an item's aspect became known; they move there. */
   layout() {
@@ -773,13 +780,42 @@ export class Carousel {
       element = document.createElement('div');
       element.className = 'carousel-item';
       element.dataset.index = String(index);
+      // The item's index may change while it shows the same content (`restage`).
       element.onclick = () => {
-        if (index !== this.index) this.go(index);
+        const at = Number(element!.dataset.index);
+        if (at !== this.index) this.go(at);
       };
       this.items.set(index, element);
       this.previous.before(element);
     }
     return element;
+  }
+  /**
+   * New data that move the item shown to another index, as when a run before it logs its first
+   * file, move its element there with its content, so a video in it plays on; the item that
+   * was at that index is drawn again as a neighbor.
+   */
+  private restage() {
+    const from = this.stageShows,
+      to = this.index,
+      element = this.items.get(from);
+    if (
+      from < 0 ||
+      from === to ||
+      !element ||
+      this.stagedKey === undefined ||
+      this.hooks.key?.(to) !== this.stagedKey
+    )
+      return;
+    const displaced = this.items.get(to);
+    if (displaced) {
+      this.hooks.unpeek?.(to, displaced);
+      displaced.remove();
+    }
+    this.items.delete(from);
+    this.items.set(to, element);
+    element.dataset.index = String(to);
+    this.stageShows = to;
   }
   /** The layout with `index` current. */
   private flow(index: number) {
@@ -848,6 +884,7 @@ export class Carousel {
         requestAnimationFrame(() => this.stage.classList.remove('carousel-instant')),
       );
     }
+    if (refresh) this.restage();
     // Items moving out of the window are removed; the current item's content moves aside as
     // a preview, and the new current item gets its live content.
     for (const [index, element] of this.items)
@@ -859,7 +896,9 @@ export class Carousel {
         element.remove();
         this.items.delete(index);
       }
-    if (this.stageShows !== this.index || refresh) {
+    // New data redraw the current item unless it still shows the same thing.
+    const kept = this.stagedKey !== undefined && this.hooks.key?.(this.index) === this.stagedKey;
+    if (this.stageShows !== this.index || (refresh && !kept)) {
       const old = this.items.get(this.stageShows);
       if (old) {
         this.hooks.release(this.stageShows, old);
@@ -879,6 +918,7 @@ export class Carousel {
         if (element.firstChild) this.hooks.unpeek?.(index, element);
         element.replaceChildren();
         this.stageShows = index;
+        this.stagedKey = this.hooks.key?.(index);
         this.hooks.stage(index, element);
       } else if (
         (!current || this.stageShows !== index) &&
@@ -945,6 +985,8 @@ export class Carousel {
       }, flowDuration + 40);
     if (focused) this.items.get(this.index)?.focus({ preventScroll: true });
     this.renderStrip();
+    // The scroll follows the current item and the items' size.
+    if (!dragging) this.swipe.sync();
   }
   // The strip: the tabs, or the items with their count; hidden with fewer than two.
   private renderStrip() {

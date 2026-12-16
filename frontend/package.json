@@ -15,8 +15,7 @@
     "echarts": "^6.1.0",
     "markdown-it": "^15.0.2",
     "mediabunny": "^1.66.5",
-    "svelte": "^5.57.2",
-    "wheel-gestures": "^2.3.0"
+    "svelte": "^5.57.2"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.0.0",

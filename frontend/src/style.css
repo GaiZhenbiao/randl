@@ -1481,34 +1481,29 @@ aside {
 .section-grid:has(.bx--overflow-menu--open) {
   z-index: 1;
 }
-/* A section's mounted pages: the one a turn began on (or the current one) sets the height, and
-   the others sit beside it, a page and pageGap apart, clipped from view and hidden at rest. The
-   track keeps its layer between turns rather than gaining and dropping one with each. */
-.section-pages {
-  overflow-x: clip;
-}
+/* A section's mounted pages lie on its track a page and pageGap apart, where its pages scroll
+   (ScrollSwipe): the one a turn began on (or the current one) sets the height, and the others,
+   beside it, are hidden at rest. A section of one page does not scroll, and what it holds may
+   reach past it. */
 .section-track {
   position: relative;
 }
-.section-grid.pageable .section-track {
-  will-change: transform;
+.section-grid.pageable .section-track > .charts {
+  width: var(--page-width, 100%);
+  margin-left: calc(var(--page) * var(--page-unit, 0px));
 }
-.section-track > .charts.beside {
+.section-grid.pageable .section-track > .charts.beside {
   position: absolute;
   top: 0;
-  left: calc(var(--page-offset) * (100% + 32px));
-  width: 100%;
+  left: calc(var(--page) * var(--page-unit, 0px));
+  margin-left: 0;
 }
-.section-grid:not(.swiping) .section-track > .charts:not(.current) {
+.section-pages:not(.swiping) > .section-track > .charts:not(.current) {
   visibility: hidden;
 }
-/* While the pages move, the section's height moves between theirs and clips the taller one. */
-.section-grid.swiping {
-  overflow: clip;
-}
-/* Horizontal touch drags on a section with pages are its own; vertical ones scroll. */
-.section-grid.pageable {
-  touch-action: pan-y;
+.section-grid:not(.pageable) > .section-pages.swipe-scroller {
+  overflow: visible;
+  scroll-snap-type: none;
 }
 .panel-corner {
   transition: opacity 100ms ease-out;
@@ -5900,8 +5895,45 @@ aside {
   flex: 1;
   min-height: 0;
   margin: 8px 8px 0;
+}
+/* A region that swipes with the browser's own scrolling (ScrollSwipe): it scrolls sideways
+   over its rail, snapping to each item, without a scroll bar; a vertical scroll and one past
+   its ends stay with it rather than turning the page or going back. Its view stays in place. */
+.swipe-scroller {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.swipe-scroller::-webkit-scrollbar {
+  display: none;
+}
+.swipe-rail {
+  position: relative;
+  height: 100%;
+}
+.swipe-paging .swipe-snap {
+  scroll-snap-stop: always;
+}
+.swipe-snap {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  scroll-snap-align: start;
+}
+/* A horizontal touch drag on a Coverflow chart, whose inspector keeps horizontal drags to
+   itself (inline `pan-y`), swipes between the items. On a section's pages the inspector keeps
+   them, and a drag anywhere else on the section turns the page. */
+.swipe-view [style*='touch-action: pan-y'] {
+  touch-action: pan-x pan-y !important;
+}
+.swipe-view {
+  position: sticky;
+  left: 0;
+  height: 100%;
   overflow: hidden;
-  touch-action: pan-y;
   /* The items stack at zero and below, under the previous and next buttons. */
   isolation: isolate;
 }

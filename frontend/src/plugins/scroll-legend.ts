@@ -25,7 +25,13 @@ export function scrollLegend(
     positions: number[] = [0],
     drag: { x: number; scroll: number; id: number } | undefined,
     dragged = false;
-  const nodes = new Map<number, HTMLButtonElement>();
+  const nodes = new Map<number, HTMLButtonElement>(),
+    /** The name each label shows. */
+    labels = new WeakMap<HTMLElement, string>();
+  /** Sets an attribute only when it changes. */
+  const set = (element: Element, name: string, value: string) => {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  };
   const touch = matchMedia('(pointer: coarse)');
   const height = () => (touch.matches ? 44 : 28);
   function layout() {
@@ -59,8 +65,8 @@ export function scrollLegend(
       available = vertical ? viewport.clientHeight : viewport.clientWidth;
     const first = Math.max(0, at(offset) - 1),
       last = Math.min(items.length, at(offset + available) + 2);
-    viewport.dataset.before = String(offset > 2);
-    viewport.dataset.after = String(offset + available < positions.at(-1)! - 2);
+    set(viewport, 'data-before', String(offset > 2));
+    set(viewport, 'data-after', String(offset + available < positions.at(-1)! - 2));
     track.style.width = vertical ? '100%' : positions.at(-1) + 'px';
     track.style.height = vertical ? positions.at(-1) + 'px' : height() + 'px';
     let restoreFocus = false;
@@ -145,16 +151,26 @@ export function scrollLegend(
         nodes.set(index, button);
         track.insertBefore(button, nextNode || null);
       }
-      button.tabIndex = index === focusIndex ? 0 : -1;
-      button.style.left = vertical ? '0' : positions[index] + 'px';
-      button.style.top = vertical ? positions[index] + 'px' : '0';
-      button.style.width = vertical ? '100%' : positions[index + 1] - positions[index] + 'px';
-      button.title = item.title || item.name;
-      button.setAttribute('aria-label', item.name);
-      button.setAttribute('aria-pressed', String(selected[item.name] !== false));
-      button.children[0].setAttribute('style', 'background:' + item.color);
-      seriesLabel(button.children[1] as HTMLElement, item.name);
-      if (item.title) (button.children[1] as HTMLElement).title = item.title;
+      // Live updates draw the legend again with mostly the same items: only what changed is
+      // written, so the page does no style or layout work for the rest.
+      const label = button.children[1] as HTMLElement;
+      set(button, 'tabindex', index === focusIndex ? '0' : '-1');
+      set(
+        button,
+        'style',
+        vertical
+          ? `left: 0; top: ${positions[index]}px; width: 100%;`
+          : `left: ${positions[index]}px; top: 0; width: ${positions[index + 1] - positions[index]}px;`,
+      );
+      set(button, 'title', item.title || item.name);
+      set(button, 'aria-label', item.name);
+      set(button, 'aria-pressed', String(selected[item.name] !== false));
+      set(button.children[0], 'style', 'background:' + item.color);
+      if (labels.get(label) !== item.name) {
+        seriesLabel(label, item.name);
+        labels.set(label, item.name);
+      }
+      set(label, 'title', item.title || item.name);
     }
     if (restoreFocus) nodes.get(Math.max(0, at(offset)))?.focus({ preventScroll: true });
   }
@@ -188,12 +204,13 @@ export function scrollLegend(
       selected = selection;
       const position = ctx.panel.settings?.legendPosition || 'top';
       vertical = ['left', 'right'].includes(position);
-      viewport.dataset.position = position;
+      set(viewport, 'data-position', position);
       if (['top', 'left'].includes(position)) {
         if (element.firstChild !== viewport) element.prepend(viewport);
       } else if (element.lastChild !== viewport) element.append(viewport);
-      viewport.hidden = ctx.panel.settings?.legend === false || !items.length;
-      viewport.setAttribute('aria-label', ctx.translate('charts.legend.label'));
+      const hidden = ctx.panel.settings?.legend === false || !items.length;
+      if (viewport.hidden !== hidden) viewport.hidden = hidden;
+      set(viewport, 'aria-label', ctx.translate('charts.legend.label'));
       layout();
       render();
     },

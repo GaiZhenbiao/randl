@@ -13,7 +13,7 @@
   import PanelCard from './Panel.svelte';
   import CopyPanelToReport from './CopyPanelToReport.svelte';
   import { columnLimit, columnsFor, cardWidth } from './section-layout';
-  import { Swipe } from './swipe';
+  import { ScrollSwipe } from './swipe';
   import type { Run, View, Panel, Plugin, PlotSettings, SectionLayout, Section } from './types';
   import { resolvePlotSettings } from './plot-settings';
   let {
@@ -160,11 +160,13 @@
         (!search && !hiddenPattern) || panels.some((panel) => panelSection(panel) === section.id),
     ),
   );
-  // Swiping between a section's pages: touch drags and touchpad scrolls move the pages with the
-  // finger and settle on a page. A section keeps the pages beside the current one mounted, so a
-  // turn moves panels that are already drawn: off the page they are hidden panels, keeping or
-  // releasing their renderers like panels outside the viewport. Pages sit beside the one a turn
-  // began on (`turning`) until it settles, so nothing mounts or moves under it mid-turn.
+  // Swiping between a section's pages with the browser's own scrolling (`ScrollSwipe`): the
+  // pages lie side by side, a page and pageGap apart, on the section's track, which scrolls and
+  // snaps a page at a time. A section keeps the pages beside the current one mounted, so a turn
+  // moves panels that are already drawn: off the page they are hidden panels, keeping or
+  // releasing their renderers like panels outside the viewport. The pages mounted are those
+  // beside the one a turn began on (`turning`) until it settles, so nothing mounts under it
+  // mid-turn.
   const pageGap = 32;
   let turning = $state<Record<string, number>>({});
   function mountedPages(id: string, page: number, pages: number) {
@@ -178,11 +180,10 @@
       const { [id]: _, ...rest } = turning;
       turning = rest;
     }
-    node.querySelector<HTMLElement>('.section-track')?.style.removeProperty('transform');
-    node.style.removeProperty('height');
+    node.querySelector<HTMLElement>('.section-pages')?.style.removeProperty('height');
   }
   /** Each shown section's pager, which the page buttons move. */
-  const pagers = new Map<string, Swipe>();
+  const pagers = new Map<string, ScrollSwipe>();
   function turnPage(id: string, page: number) {
     const swipe = pagers.get(id);
     if (swipe) swipe.slide(page);
@@ -191,47 +192,66 @@
   function pager(node: HTMLElement, params: { id: string; pages: number; page: number }) {
     let current = params,
       chosen = -1;
-    const unit = () => node.clientWidth + pageGap,
-      swipe = new Swipe(node, {
-        count: () => current.pages,
-        index: () => current.page,
-        unit,
-        show: (position) => {
-          const id = current.id,
-            track = node.querySelector<HTMLElement>('.section-track');
-          if (position === undefined) return endTurn(node, id);
-          let base = turning[id];
-          if (base === undefined) turning = { ...turning, [id]: (base = current.page) };
-          const first = Math.max(0, Math.min(current.pages - 1, Math.floor(position)));
-          if (track) track.style.transform = `translateX(${-(position - base) * unit()}px)`;
-          // Pages with fewer rows are shorter: the section's height moves between the two
-          // pages' heights as the pages do, so what follows the section moves smoothly too.
-          const height = (page: number) =>
-            node.querySelector<HTMLElement>(`.section-track > .charts[data-page="${page}"]`)
-              ?.offsetHeight;
-          const from = height(first),
-            to = height(first + 1) ?? from,
-            t = Math.max(0, Math.min(1, position - first));
-          if (from !== undefined && to !== undefined)
-            node.style.height = from + (to - from) * t + 'px';
+    const scroller = node.querySelector<HTMLElement>('.section-pages')!,
+      track = scroller.querySelector<HTMLElement>('.section-track')!,
+      unit = () => scroller.clientWidth + pageGap,
+      // Pages lie a unit apart, each as wide as the section.
+      place = () => {
+        track.style.setProperty('--page-unit', unit() + 'px');
+        track.style.setProperty('--page-width', scroller.clientWidth + 'px');
+      },
+      swipe = new ScrollSwipe(
+        scroller,
+        {
+          count: () => current.pages,
+          index: () => current.page,
+          unit,
+          show: (position) => {
+            const id = current.id;
+            if (position === undefined) return endTurn(node, id);
+            if (turning[id] === undefined) turning = { ...turning, [id]: current.page };
+            // Pages with fewer rows are shorter: the section's height moves between the two
+            // pages' heights as the pages do, so what follows the section moves smoothly too.
+            const first = Math.max(0, Math.min(current.pages - 1, Math.floor(position))),
+              height = (page: number) =>
+                track.querySelector<HTMLElement>(`:scope > .charts[data-page="${page}"]`)
+                  ?.offsetHeight,
+              from = height(first),
+              to = height(first + 1) ?? from,
+              t = Math.max(0, Math.min(1, position - first));
+            if (from !== undefined && to !== undefined)
+              scroller.style.height = from + (to - from) * t + 'px';
+          },
+          choose: (index) => {
+            chosen = index;
+            pageBySection = { ...pageBySection, [current.id]: index };
+          },
         },
-        choose: (index) => {
-          chosen = index;
-          pageBySection = { ...pageBySection, [current.id]: index };
-        },
+        { rail: track, paging: true },
+      ),
+      // A new width moves the pages and the scroll with it.
+      observer = new ResizeObserver(() => {
+        place();
+        swipe.sync();
       });
+    place();
+    swipe.sync();
+    observer.observe(scroller);
     pagers.set(params.id, swipe);
     return {
       update(next: typeof params) {
         // A resize or a reorder changing the page during a swipe ends it.
         if (swipe.active && next.page !== current.page && next.page !== chosen) {
-          swipe.stop();
+          swipe.jump(next.page);
           endTurn(node, next.id);
         }
         current = next;
+        // The scroll follows a page or page count chosen otherwise, as by keys.
+        swipe.sync();
       },
       destroy() {
         if (pagers.get(current.id) === swipe) pagers.delete(current.id);
+        observer.disconnect();
         swipe.destroy();
       },
     };
@@ -1138,7 +1158,7 @@
               class:current={shownPage === page}
               class:beside={shownPage !== (turning[section.id] ?? page)}
               data-page={shownPage}
-              style:--page-offset={shownPage - (turning[section.id] ?? page)}
+              style:--page={shownPage}
               style:grid-template-columns={'repeat(' + g.columns + ', minmax(0,1fr))'}
               aria-hidden={shownPage === page ? undefined : 'true'}
               inert={shownPage !== page}

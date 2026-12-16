@@ -1549,9 +1549,34 @@ try {
     .toEqual(['Preview unavailable', 'Preview unavailable', 'Preview unavailable']);
   for (const id of lateRuns) await lateUpload(id, 1);
   await expect.poll(lateFrames).toEqual(['clip_1', 'clip_1', 'clip_1']);
+  checks.push('videos uploaded after their rows show their first frames once they arrive');
+  // Other runs logging new videos change the panel's data but not the current item's file:
+  // its video plays on in the same element rather than starting over at every update.
+  const lateSlide = panel('late').locator('.carousel-slide'),
+    lateVideo = lateSlide.locator('video');
+  await lateSlide.locator('.media-play').click();
+  await expect(lateVideo).toHaveCount(1);
+  await lateVideo.evaluate((video) => (video.dataset.kept = 'yes'));
+  const shownRun = /^\d+ of \d+: (\w+)/.exec(await lateSlide.getAttribute('aria-label'))[1],
+    others = lateRuns.filter((id) => !id.endsWith('/' + shownRun));
+  for (const id of others) {
+    await lateUpload(id, 2);
+    await lateRow(id, 2);
+  }
+  await expect
+    .poll(() =>
+      panel('late')
+        .locator('.carousel-peek .media-poster')
+        .evaluateAll((all) => all.map((poster) => poster.getAttribute('src')?.match(/clip_\d/)?.[0])),
+    )
+    .toEqual(['clip_2', 'clip_2']);
+  // Finishing the runs changes the data again.
   for (const id of lateRuns)
     await call(`/files/${id}/file_stream`, { files: {}, complete: true, exitcode: 0 });
-  checks.push('videos uploaded after their rows show their first frames once they arrive');
+  await page.waitForTimeout(2500);
+  await expect(lateVideo).toHaveAttribute('data-kept', 'yes');
+  await expect(lateVideo).toHaveJSProperty('paused', false);
+  checks.push("Coverflow keeps the current video playing while other runs log new videos");
 
   // Videos of several runs: first-frame posters, playback while partly visible, full screen
   // in the grid and Coverflow, and Coverflow's run strip. The runs log SDK media descriptors

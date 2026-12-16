@@ -89,7 +89,9 @@ export function create({
     /** Each entry's tiles: one entry per run (or per step). */
     groups: Tile[][] = [],
     gridLayout: Parameters<TileGrid['layout']>[0] | undefined,
-    shown = '';
+    shown = '',
+    /** What the panel's settings give every item it shows (`shown` without the entries). */
+    looks = '';
   const owner = {},
     icons = new Map<HTMLElement, () => void>(),
     /** What Coverflow shows, kept while the panel stays. */
@@ -936,6 +938,9 @@ export function create({
         release: (_, slide) => release(slide),
         peek: (index, peek) => peek.append(frame(view.items[index], 'peek')),
         unpeek: (_, peek) => release(peek),
+        // A Coverflow item keeps its player through new data that leave its file as it was,
+        // as when other runs of a live view log new media.
+        key: (index) => stageKey(view, view.items[index]),
         name: (index) => tileName(view.items[index], true),
         aspect: (index) => itemAspect(view.items, index),
         change: (index) => {
@@ -979,6 +984,26 @@ export function create({
     );
     views.set(made, view);
     return made;
+  }
+  /** What a Coverflow item shows: its file and caption, the companion data and the settings. */
+  function stageKey(view: Flow, tile: Tile | undefined) {
+    if (!tile) return '';
+    const { entry } = tile;
+    return JSON.stringify([
+      looks,
+      view.tabs,
+      entry.run,
+      entry.runName,
+      entry.metric,
+      entry.step,
+      tile.index,
+      tile.files,
+      tile.item ?? null,
+      !!tile.missing,
+      companionOf(tile) ?? null,
+      // An item without a file names the position it has none at.
+      tile.item ? null : (ctx!.data.x ?? null),
+    ]);
   }
   function dropCarousel(made: Carousel) {
     made.destroy();
@@ -1102,16 +1127,15 @@ export function create({
             Object.values(next.panel.settings?.extensions || {}).some(Boolean)));
       // New content rebuilds the items in view (the browser cache serves their files); a new
       // size or panel width only lays them out again.
-      const content = JSON.stringify([
-          entries,
-          next.options,
-          next.locale,
-          next.dark,
-          next.panel.settings?.mediaAcross,
-          next.data.xAxis,
-          next.data.x,
-          extensionsShown,
-        ]),
+      looks = JSON.stringify([
+        next.options,
+        next.locale,
+        next.dark,
+        next.panel.settings?.mediaAcross,
+        next.data.xAxis,
+        extensionsShown,
+      ]);
+      const content = JSON.stringify([entries, looks, next.data.x]),
         rebuild = content !== shown;
       shown = content;
 
