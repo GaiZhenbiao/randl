@@ -246,6 +246,37 @@ test('a live delta that changes nothing returns the drawn copy and records its r
   api.clearCache();
 });
 
+test('a streamed live update that adds no point returns the drawn copy', async (t) => {
+  api.clearCache();
+  const { series, sampled, queryMs: _, ...metadata } = chart(),
+    lines = (...values) => values.map((value) => JSON.stringify(value) + '\n').join(''),
+    replies = [
+      lines(
+        { metadata },
+        { changed: [{ replace: series[0] }] },
+        {
+          done: true,
+          sampled,
+          revision: 'r1',
+          removed: [],
+        },
+      ),
+      lines({ metadata }, { changed: [] }, { done: true, sampled, revision: 'r2', removed: [] }),
+    ];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response(replies.shift(), { headers: { 'content-type': 'application/x-ndjson' } }),
+  );
+  const request = { runs: ['a'], metrics: ['v'], pixels: 512 },
+    load = (revision) =>
+      loadChart('/api/chart', request, `[["a",${revision}]]`, new AbortController().signal);
+  const drawn = await load(1);
+  assert.equal(await load(2), drawn);
+  api.clearCache();
+});
+
 test('sameChart ignores the revision and query time but not series or metadata changes', async () => {
   const { sameChart } = await import(await moduleURL('../frontend/src/chart-data.ts'));
   const base = { ...chart(), revision: 'r1' };

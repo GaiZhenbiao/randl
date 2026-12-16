@@ -1610,8 +1610,28 @@
     // A hidden tab keeps the latest state of each changed run and applies them together when
     // it is shown again, so live runs cost a background tab only their messages.
     let held: { runs: Map<string, Run>; removed: Set<string>; workspace: boolean } | null = null;
-    events.addEventListener('ready', () => void refresh());
-    events.addEventListener('reset', () => void refresh());
+    // Merges changed and removed runs into the list; returns how many runs are new to it.
+    const merge = (changed: Run[], removed: string[]) => {
+      const changes = new Map<string, Run>(changed.map((r: Run) => [r.id, r]));
+      runs = runs
+        .filter((r) => !removed.includes(r.id))
+        .map((r) => {
+          const next = changes.get(r.id);
+          changes.delete(r.id);
+          return next || r;
+        })
+        .concat([...changes.values()]);
+      return changes.size;
+    };
+    // On reconnect, held changes join the list as a visible tab's would have, and the
+    // snapshot that follows replaces it.
+    const reload = () => {
+      if (held) merge([...held.runs.values()], [...held.removed]);
+      held = null;
+      void refresh();
+    };
+    events.addEventListener('ready', reload);
+    events.addEventListener('reset', reload);
     events.onerror = () => {
       void api('/api/auth/status')
         .then((status) => {
@@ -1625,16 +1645,7 @@
           .filter((r: Run) => !project || r.entity + '/' + r.project === project)
           .map((r: Run) => r.id),
       ).catch((error) => (notice = apiMessage(error)));
-      const changes = new Map<string, Run>(changed.map((r: Run) => [r.id, r]));
-      runs = runs
-        .filter((r) => !removed.includes(r.id))
-        .map((r) => {
-          const next = changes.get(r.id);
-          changes.delete(r.id);
-          return next || r;
-        })
-        .concat([...changes.values()]);
-      if (workspace || changes.size) {
+      if (merge(changed, removed) || workspace) {
         workspaceRevision++;
         void refresh(false, false);
       }
