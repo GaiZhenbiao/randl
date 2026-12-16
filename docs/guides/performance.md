@@ -66,7 +66,12 @@ A running run changes its revision with every row it logs. Panels batch those ch
   up at once.
 - While you hover, updates wait for the first tick at least 1 second after the hovered
   run or cursor last changed.
-- A live update draws once, when all its points have arrived.
+- A live update draws once, when all its points have arrived. A run's new revision often
+  adds no point to a panel's metrics; the panel then normally keeps its drawing instead of
+  drawing the same chart again.
+- A browser tab that is hidden holds live run changes, and the reload a reconnect asks for,
+  and applies the latest state of each run when it is shown again, so a background tab does no
+  chart or run list work for them.
 
 Any other change, such as a setting or a different run selection, applies at once.
 

@@ -126,7 +126,10 @@
   type Entry =
     | { kind: 'run'; key: string; run: Run; index: number; lastPinned: boolean }
     | { kind: 'group'; key: string; label: string; name: string; ids: string[] };
+  // Every live run update rebuilds the entries, so pin checks use a set.
+  let pinnedIds = $derived(new Set(pinned));
   let entries = $derived.by(() => {
+    const isPinned = (id: string | undefined) => id !== undefined && pinnedIds.has(id);
     if (!groupBy)
       return runs.map(
         (run, index) =>
@@ -135,7 +138,7 @@
             key: run.id,
             run,
             index,
-            lastPinned: pinned.includes(run.id) && !pinned.includes(runs[index + 1]?.id),
+            lastPinned: isPinned(run.id) && !isPinned(runs[index + 1]?.id),
           }) as Entry,
       );
     const groups = new Map<
@@ -164,14 +167,14 @@
       });
       if (!collapsedGroups.includes(key)) {
         const items = [...group.items].sort(
-          (a, b) => Number(pinned.includes(b.run.id)) - Number(pinned.includes(a.run.id)),
+          (a, b) => Number(isPinned(b.run.id)) - Number(isPinned(a.run.id)),
         );
         items.forEach((item, index) =>
           result.push({
             kind: 'run',
             key: item.run.id,
             ...item,
-            lastPinned: pinned.includes(item.run.id) && !pinned.includes(items[index + 1]?.run.id),
+            lastPinned: isPinned(item.run.id) && !isPinned(items[index + 1]?.run.id),
           }),
         );
       }
