@@ -641,7 +641,10 @@ try {
     await neighbours.getByRole('button', { name: 'Next item', exact: true }).click();
     await expect(currentSlide).toHaveAttribute('aria-label', /^2 of 3: /);
     await expect(currentSlide.locator('.extension-layer')).toHaveCount(1);
-    await currentSlide.getByRole('button', { name: /^Play / }).click();
+    // A pointer click where the button shows: Playwright's own click first scrolls its target
+    // into view, which for an item in Coverflow's sticky view past the first is the rail's start.
+    const flowPlay = await currentSlide.getByRole('button', { name: /^Play / }).boundingBox();
+    await page.mouse.click(flowPlay.x + flowPlay.width / 2, flowPlay.y + flowPlay.height / 2);
     const flowVideo = currentSlide.locator('video');
     await expect.poll(() => flowVideo.evaluate((el) => el.readyState)).toBeGreaterThanOrEqual(1);
     await flowVideo.evaluate(async (el) => {
