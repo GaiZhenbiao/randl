@@ -487,7 +487,9 @@
     { id: 'server', name: 'server.title', icon: Activity },
     { id: 'app-settings', name: 'app.settings.title', icon: SettingsAdjust },
   ];
-  let runs = $state<Run[]>([]),
+  // Runs are replaced, never edited in place: a raw array keeps a live update from tracking and
+  // invalidating every field of every run each reader touched.
+  let runs = $state.raw<Run[]>([]),
     projects = $state<ProjectSummary[]>([]),
     views = $state<any[]>([]),
     plugins = $state<Plugin[]>([]),
@@ -575,8 +577,29 @@
       localStorage.setItem('randl.runs-sidebar', runsPreference);
     }
   }
-  let projectRuns = $derived(
-    runs.filter((r) => !project || r.entity + '/' + r.project === project),
+  // Whether a run belongs to the project `entity/project`, compared without building a string
+  // for each run: every live run update filters the whole run list.
+  const inProject = (run: Run, id: string) =>
+    id.length === run.entity.length + 1 + run.project.length &&
+    id[run.entity.length] === '/' &&
+    id.startsWith(run.entity) &&
+    id.endsWith(run.project);
+  let projectRuns = $derived(project ? runs.filter((r) => inProject(r, project)) : runs);
+  // The project's runs as far as their colors and value columns need them: IDs, names and
+  // creation indexes, which a live update does not change. The array keeps its identity until
+  // one of them does, so colors are not resolved again for every update.
+  let shownIdentities: Run[] = [];
+  const runIdentities = $derived(
+    (shownIdentities =
+      shownIdentities.length === projectRuns.length &&
+      projectRuns.every(
+        (run, i) =>
+          run.id === shownIdentities[i].id &&
+          run.name === shownIdentities[i].name &&
+          run.color_index === shownIdentities[i].color_index,
+      )
+        ? shownIdentities
+        : projectRuns),
   );
   // Workspace views show runs created after their last visibility choice, so the first
   // SDK run of an empty project appears without a reload. Arriving runs are added
@@ -612,7 +635,7 @@
       ),
     ),
   ]);
-  let valuesKey = $derived(JSON.stringify([valueFields, projectRuns.map((r) => r.id).sort()]));
+  let valuesKey = $derived(JSON.stringify([valueFields, runIdentities.map((r) => r.id).sort()]));
   async function fetchRunValues(ids: string[], columns = valueFields) {
     if (!ids.length || !columns.length) return;
     // The endpoint accepts 10,000 runs per request; larger projects load in batches.
@@ -657,31 +680,32 @@
     }
   }
   let matchingIdSet = $derived(matchingIds ? new Set(matchingIds) : null);
+  // Every live run update filters and sorts the run list; pin checks use this set.
+  let pinnedIds = $derived(new Set<string>(sidebarView?.body.pinned || []));
   let searchQuery = $derived(runSearchQuery(search));
+  let sortField = $derived(sort.replace(/^-/, '')),
+    descending = $derived(sort.startsWith('-'));
   let filtered = $derived(
     projectRuns
       .filter(
         (r) =>
-          (sidebarView?.body.pinned || []).includes(r.id) ||
+          pinnedIds.has(r.id) ||
           ((!matchingIdSet || matchingIdSet.has(r.id)) &&
-            (r.display_name + ' ' + r.name + ' ' + r.id).toLowerCase().includes(searchQuery)),
+            (!searchQuery ||
+              (r.display_name + ' ' + r.name + ' ' + r.id).toLowerCase().includes(searchQuery))),
       )
       .sort((a, b) => {
-        const pinned = groupBy
-          ? 0
-          : Number((sidebarView?.body.pinned || []).includes(b.id)) -
-            Number((sidebarView?.body.pinned || []).includes(a.id));
+        const pinned = groupBy ? 0 : Number(pinnedIds.has(b.id)) - Number(pinnedIds.has(a.id));
         if (pinned) return pinned;
-        const field = sort.replace(/^-/, ''),
-          av = runField(a, field),
-          bv = runField(b, field);
+        const av = runField(a, sortField),
+          bv = runField(b, sortField);
         if (av == null) return bv == null ? 0 : 1;
         if (bv == null) return -1;
         const delta =
           typeof av === 'number' && typeof bv === 'number'
             ? av - bv
             : String(av).localeCompare(String(bv), undefined, { numeric: true });
-        return sort.startsWith('-') ? -delta : delta;
+        return descending ? -delta : delta;
       }),
   );
   let currentRun = $derived(
@@ -694,10 +718,16 @@
   const comparisonIds = $derived(
     idSet(view?.body.solo.length ? view.body.solo : view?.body.visible),
   );
+  // The runs every panel compares. A live update to a run outside them keeps the same array,
+  // so the panels have nothing to recompute.
+  let shownSelected: Run[] = [];
   let selected = $derived(
-    activeRun
-      ? [runs.find((r) => r.id === activeRun!.id) || activeRun]
-      : filtered.filter((r) => comparisonIds.has(r.id)),
+    (shownSelected = sameRuns(
+      shownSelected,
+      activeRun
+        ? [runs.find((r) => r.id === activeRun!.id) || activeRun]
+        : filtered.filter((r) => comparisonIds.has(r.id)),
+    )),
   );
   /** Compared runs of this project that the sidebar search or filters leave out of the list. */
   const hiddenByFilter = $derived(
@@ -706,6 +736,11 @@
       : projectRuns.reduce((count, run) => count + (comparisonIds.has(run.id) ? 1 : 0), 0) -
           selected.length,
   );
+  function sameRuns(previous: Run[], next: Run[]) {
+    return next.length === previous.length && next.every((run, i) => run === previous[i])
+      ? previous
+      : next;
+  }
   // Every live run update rebuilds these maps; unchanged ones keep their identity, so panels
   // redraw for the data and colors that changed rather than all at once.
   function steady(previous: Record<string, string>, next: Record<string, string>) {
@@ -720,14 +755,14 @@
   const storedColors = $derived(
     (shownStored = steady(
       shownStored,
-      resolveRunColors(projectRuns, {
+      resolveRunColors(runIdentities, {
         ...sidebarView?.body.runColors,
         ...view?.body.runColors,
       }),
     )),
   );
   const resolvedColors = $derived(
-    (shownResolved = steady(shownResolved, resolveRunColors(projectRuns, storedColors, dark))),
+    (shownResolved = steady(shownResolved, resolveRunColors(runIdentities, storedColors, dark))),
   );
   // Run names everywhere (RunName.svelte) take the project's run colours.
   $effect(() => runColors.set(resolvedColors));
@@ -1572,6 +1607,9 @@
   $effect(() => {
     if (!authenticated) return;
     const events = new EventSource('/api/events');
+    // A hidden tab keeps the latest state of each changed run and applies them together when
+    // it is shown again, so live runs cost a background tab only their messages.
+    let held: { runs: Map<string, Run>; removed: Set<string>; workspace: boolean } | null = null;
     events.addEventListener('ready', () => void refresh());
     events.addEventListener('reset', () => void refresh());
     events.onerror = () => {
@@ -1581,28 +1619,58 @@
         })
         .catch(() => {});
     };
-    events.onmessage = (event) => {
-      const update = JSON.parse(event.data);
+    const apply = (changed: Run[], removed: string[], workspace: boolean) => {
       void fetchRunValues(
-        update.runs
+        changed
           .filter((r: Run) => !project || r.entity + '/' + r.project === project)
           .map((r: Run) => r.id),
       ).catch((error) => (notice = apiMessage(error)));
-      const changes = new Map<string, Run>(update.runs.map((r: Run) => [r.id, r]));
+      const changes = new Map<string, Run>(changed.map((r: Run) => [r.id, r]));
       runs = runs
-        .filter((r) => !update.removed.includes(r.id))
+        .filter((r) => !removed.includes(r.id))
         .map((r) => {
           const next = changes.get(r.id);
           changes.delete(r.id);
           return next || r;
         })
         .concat([...changes.values()]);
-      if (update.workspace || changes.size) {
+      if (workspace || changes.size) {
         workspaceRevision++;
         void refresh(false, false);
       }
     };
-    return () => events.close();
+    events.onmessage = (event) => {
+      const update = JSON.parse(event.data);
+      if (!document.hidden && !held) return apply(update.runs, update.removed, update.workspace);
+      held ??= { runs: new Map(), removed: new Set(), workspace: false };
+      for (const id of update.removed as string[]) {
+        held.runs.delete(id);
+        held.removed.add(id);
+      }
+      for (const run of update.runs as Run[]) {
+        held.runs.set(run.id, run);
+        held.removed.delete(run.id);
+      }
+      held.workspace ||= update.workspace;
+      shown();
+    };
+    const shown = () => {
+      if (document.hidden || !held) return;
+      const pending = held,
+        known = new Map(runs.map((run) => [run.id, run.revision]));
+      held = null;
+      // A run the list already has in a later state, from a refresh meanwhile, stays as it is.
+      apply(
+        [...pending.runs.values()].filter((run) => !((known.get(run.id) ?? -1) > run.revision)),
+        [...pending.removed],
+        pending.workspace,
+      );
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      events.close();
+      document.removeEventListener('visibilitychange', shown);
+    };
   });
   let automaticSignature = $derived(
     view?.body.generation === 'automatic'

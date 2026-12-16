@@ -38,6 +38,31 @@ function patchMetrics(
   }
   return after;
 }
+// Fields that identify a response rather than describe what it draws.
+const unseen = new Set(['series', 'revision', 'queryMs']);
+/**
+ * Whether `next`, built from `previous` by a delta, draws exactly what `previous` draws: the
+ * same series objects in the same order (applying a change always makes a new one) and equal
+ * metadata apart from the response's revision and query time.
+ */
+export function sameChart(previous: ChartData, next: ChartData) {
+  if (previous === next) return true;
+  if (previous.entries || next.entries) return false;
+  if (
+    previous.series.length !== next.series.length ||
+    previous.series.some((series, i) => series !== next.series[i])
+  )
+    return false;
+  const keys = (data: ChartData) => Object.keys(data).filter((key) => !unseen.has(key));
+  const before = keys(previous),
+    after = keys(next);
+  return (
+    before.length === after.length &&
+    after.every(
+      (key) => JSON.stringify((previous as any)[key]) === JSON.stringify((next as any)[key]),
+    )
+  );
+}
 export function applyChartDiff(previous: ChartData, response: any): ChartData {
   if (response.unchanged) return previous;
   if (!response.delta) return response;

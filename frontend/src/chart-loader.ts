@@ -10,7 +10,7 @@ import {
   streamed,
   type CacheEntry,
 } from './api';
-import { applyChartDiff, applySeriesChange } from './chart-data';
+import { applyChartDiff, applySeriesChange, sameChart } from './chart-data';
 import { bucketWidth, clipChart } from '../../backend/src/chart-diff';
 import { selectionToken } from '../../backend/src/chart-selection';
 import panelLimits from '../../backend/src/panel-limits.json';
@@ -335,18 +335,25 @@ export function loadChart(
           return post();
         })
         .finally(() => clearTimeout(timer));
-      const data: ChartData =
+      const next: ChartData =
           response === undefined
             ? partial()
             : response.unchanged || response.delta
               ? applyChartDiff(start!, response)
               : response,
-        latest = peek(identity);
-      if (!latest || order >= latest.order)
+        latest = peek(identity),
+        stores = !latest || order >= latest.order,
+        // A live run's new revision often adds no point to this chart's metrics. The result is
+        // then the decoded copy already stored for this request, the object its panel draws,
+        // so the panel keeps its drawing instead of drawing the same chart again.
+        kept = stores && base?.id === identity && sameChart(start!, next),
+        data = kept ? decoded(identity, base!.entry) : next;
+      if (stores)
         store(identity, family, {
-          json: response?.unchanged ? base!.entry.json : JSON.stringify(data),
+          json: kept ? base!.entry.json : JSON.stringify(data),
           versions,
-          revision: data.revision,
+          // A kept copy's text may name an earlier revision; the entry records this one.
+          revision: response?.unchanged ? response.revision : next.revision,
           order,
           meta: family && {
             family,

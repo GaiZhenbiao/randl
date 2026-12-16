@@ -201,3 +201,56 @@ test('a stored panel-width response serves the narrower cell-width request of a 
   assert.equal(storedChart('/api/chart', request(4096), versions).current, false);
   api.clearCache();
 });
+
+test('a live delta that changes nothing returns the drawn copy and records its revision', async (t) => {
+  api.clearCache();
+  const { series, ...metadata } = { ...chart(), revision: 'r1' },
+    bodies = [],
+    replies = [
+      { ...metadata, series },
+      {
+        delta: true,
+        metadata: { ...metadata, revision: 'r2', queryMs: 7 },
+        changed: [],
+        removed: [],
+      },
+      {
+        delta: true,
+        metadata: { ...metadata, revision: 'r3' },
+        changed: [
+          {
+            id: 'a',
+            metadata: { id: 'a', name: 'A' },
+            metrics: { v: { upsert: [[2, 1]], remove: [] } },
+          },
+        ],
+        removed: [],
+      },
+    ];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response(JSON.stringify(replies.shift()), {
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  const request = { runs: ['a'], metrics: ['v'], pixels: 512 },
+    load = (revision) =>
+      loadChart('/api/chart', request, `[["a",${revision}]]`, new AbortController().signal);
+  const drawn = await load(1);
+  assert.equal(await load(2), drawn, 'no new point: the panel keeps the object it draws');
+  assert.equal(storedChart('/api/chart', request, '[["a",2]]').read(), drawn);
+  const grown = await load(3);
+  assert.equal(bodies[2].baseRevision, 'r2', 'the next request names the latest revision');
+  assert.notEqual(grown, drawn);
+  assert.deepEqual(grown.series[0].values.v.at(-1), [2, 1]);
+  api.clearCache();
+});
+
+test('sameChart ignores the revision and query time but not series or metadata changes', async () => {
+  const { sameChart } = await import(await moduleURL('../frontend/src/chart-data.ts'));
+  const base = { ...chart(), revision: 'r1' };
+  assert.equal(sameChart(base, { ...base, revision: 'r2', queryMs: 9 }), true);
+  assert.equal(sameChart(base, { ...base, series: [{ ...base.series[0] }] }), false);
+  assert.equal(sameChart(base, { ...base, sampled: true }), false);
+  assert.equal(sameChart(base, { ...base, xRange: [0, 4] }), false);
+});

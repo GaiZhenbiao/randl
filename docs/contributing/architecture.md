@@ -167,7 +167,10 @@ and whether the workspace changed.
 
 Each run's `revision` increases when its data changes. The browser (`App.svelte`) replaces
 its run rows from the event; panels whose runs' revisions changed request a diff from
-`/api/chart`. If reading the metadata fails, the server sends a `reset` event and clients
+`/api/chart`. A diff that changes none of a panel's series or metadata resolves to the
+decoded response the panel already draws, so the panel is not updated. While the tab is
+hidden, the browser holds the latest metadata of each changed run and applies it when the
+tab is shown again. If reading the metadata fails, the server sends a `reset` event and clients
 reload their snapshot, as they do on reconnect (`ready`).
 
 Every send checks the client's session first, so a signed-out client stops receiving data.

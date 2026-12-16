@@ -230,7 +230,9 @@ names of every series, plain metrics first, matching `data.metrics`.
   holding focus. Changes made while it is hidden are kept, and the latest one is applied
   when it shows again. A panel that returns without changes is not updated.
 - Live runs: new points from running runs reach a panel on a shared 2-second tick, and
-  not while the pointer is hovering a chart. Other changes apply at once.
+  not while the pointer is hovering a chart. A live update that changes nothing in the
+  panel's data normally does not call `update`, and a hidden browser tab takes live updates
+  only when it is shown again. Other changes apply at once.
 - While a history response streams in, `update` receives partial data (see
   [Scalar history data](#scalar-history-data)).
 - The host schedules updates across animation frames and does not wait for a returned

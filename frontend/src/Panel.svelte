@@ -866,20 +866,31 @@
     if (!untrack(() => data)) status = 'common.status.loading';
     loading = true;
     const progressive = liveKey !== liveOnly;
-    void loadChart(endpoint, request, versions, controller.signal, (partial) => {
-      // A live update keeps the chart as it is until its new points are all in.
-      if (controller.signal.aborted || !progressive) return;
-      // Runs that have not arrived yet are named from the run list for the legend.
-      const names = new Map(untrack(() => runs).map((run) => [run.id, run.display_name]));
-      show(
-        {
-          ...partial,
-          series: partial.series.map((s) => (s.name ? s : { ...s, name: names.get(s.id) || s.id })),
-        },
-        id,
-        true,
-      );
-    })
+    // A live update keeps the chart as it is until its new points are all in, so it takes no
+    // partial charts.
+    void loadChart(
+      endpoint,
+      request,
+      versions,
+      controller.signal,
+      progressive
+        ? (partial) => {
+            if (controller.signal.aborted) return;
+            // Runs that have not arrived yet are named from the run list for the legend.
+            const names = new Map(untrack(() => runs).map((run) => [run.id, run.display_name]));
+            show(
+              {
+                ...partial,
+                series: partial.series.map((s) =>
+                  s.name ? s : { ...s, name: names.get(s.id) || s.id },
+                ),
+              },
+              id,
+              true,
+            );
+          }
+        : undefined,
+    )
       .then((result) => {
         if (!controller.signal.aborted) show(result, id);
       })
