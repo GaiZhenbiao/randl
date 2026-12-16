@@ -388,7 +388,13 @@ try {
   const slide = section.locator('.carousel-slide');
   await expect(slide).toHaveAttribute('aria-label', /^1 of 6: /);
   await expect.poll(() => slide.evaluate((el) => el.style.transform)).toBe('none');
-  await drag(slide, 0.3);
+  // Past half an item's scroll, so the scroll snaps to the next one; a drag of a share of the
+  // section's width can pass more than one item and snap beyond it.
+  const pitch = await section
+    .locator('.carousel-stage .swipe-snap')
+    .nth(1)
+    .evaluate((snap) => parseFloat(snap.style.left));
+  await drag(slide, (0.6 * pitch) / unit);
   await expect(slide).toHaveAttribute('aria-label', /^2 of 6: /);
   await expect(label).toHaveText('1–2');
   await rest();
