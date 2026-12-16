@@ -19,6 +19,7 @@ import { mediaItems, type MediaItem } from '../../../backend/src/media-items';
 import type { MediaEntry, PanelContext, Renderer } from '../types';
 import type { ExtensionsAPI, Site, SiteUse } from '../extensions/host';
 import { mediaClock } from '../extensions/clock';
+import { videoControls } from './video-controls';
 
 // Image, audio and video panels: a virtualized grid of tiles, one per logged file, at the
 // host's item size; a logged list (W&B `images/separated`, `videos`, `audio`) is one tile per
@@ -141,12 +142,11 @@ export function create({
         ...siteItem(tile),
         use,
         status: use !== 'peek',
-        // A video showing extensions has no browser full-screen button (noFullscreen).
-        // Its play button moves to a corner, off what the extensions draw over the picture.
+        // A video showing extensions has no full-screen button (`.media-extended`), as the
+        // browser's full screen shows the bare video. Its play button moves to a corner, off
+        // what the extensions draw over the picture.
         // The item drops its caption line, whose space the tile gives back.
         onActive: (active) => {
-          const video = contentOf(frame).querySelector('video');
-          if (video) noFullscreen(video, active);
           frame.classList.toggle('media-extended', active);
           downloadButton(tile, frame, use, active);
           // Grid tiles decide their items' heights; a Coverflow neighbour may show none.
@@ -409,16 +409,6 @@ export function create({
   /** How a tile's file fits its box: images may fill grid tiles, cropped (option `fit`). */
   const pictureFit = (use: SiteUse) =>
     kind() === 'image' && use === 'tile' && ctx!.options.fit === 'cover' ? 'cover' : 'contain';
-  /**
-   * The browser's own full screen shows the video element alone, without what extensions draw
-   * over it, so a video showing extensions has no full-screen button; the panel's full screen
-   * and Quick Look show both.
-   */
-  function noFullscreen(video: HTMLVideoElement, hidden: boolean) {
-    const list = (video as HTMLVideoElement & { controlsList?: DOMTokenList }).controlsList;
-    if (hidden) list?.add('nofullscreen');
-    else list?.remove('nofullscreen');
-  }
   // Extensions turned on or off, or moved, change items' sizes; the sites follow the panel's
   // choices themselves, so the items stay and only lay out again.
   // What released sites left behind may no longer hold, so items without a site forget it.
@@ -664,9 +654,9 @@ export function create({
   function startPlayer(tile: Tile, frame: HTMLElement, auto = false) {
     const media = document.createElement(kind() === 'audio' ? 'audio' : 'video'),
       site = sites.get(frame);
-    // Set before the controls, which read it when they are built.
-    if (site?.active && media instanceof HTMLVideoElement) noFullscreen(media, true);
-    media.controls = true;
+    // Audio has the browser's controls; a video has the dashboard's (video-controls.ts), which
+    // sit above what extensions draw and are the same in every browser.
+    media.controls = media instanceof HTMLAudioElement;
     media.preload = 'metadata';
     mute(media, auto && !sound);
     media.addEventListener('volumechange', choose);
@@ -690,6 +680,25 @@ export function create({
     for (const button of box.querySelectorAll('button')) releaseIcon(button);
     box.replaceChildren(media);
     syncMedia(frame);
+    const stopControls =
+      media instanceof HTMLVideoElement
+        ? videoControls(
+            media,
+            box,
+            frame,
+            {
+              label: ctx!.translate('media.controls.label'),
+              play: ctx!.translate('media.controls.play'),
+              pause: ctx!.translate('media.controls.pause'),
+              seek: ctx!.translate('media.controls.seek'),
+              mute: ctx!.translate('media.controls.mute'),
+              unmute: ctx!.translate('media.controls.unmute'),
+              volume: ctx!.translate('media.controls.volume'),
+              fullScreen: ctx!.translate('media.controls.fullScreen'),
+            },
+            tabbable,
+          )
+        : undefined;
     let stopClock: (() => void) | undefined;
     if (site && media instanceof HTMLVideoElement) {
       stopClock = mediaClock(media, (time) => site.time(time));
@@ -702,6 +711,7 @@ export function create({
       media,
       () => {
         stopClock?.();
+        stopControls?.();
         site?.time({ time: 0, playing: false, rate: 1 });
         if (frame.isConnected) placeholder(tile, frame, tabbable);
       },

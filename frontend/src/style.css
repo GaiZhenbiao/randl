@@ -6143,6 +6143,8 @@ aside {
 }
 .media-frame .media-play {
   position: relative;
+  /* Above what extensions add over the item, as the video's controls are. */
+  z-index: 3;
   background-color: var(--cds-ui-01);
 }
 .media-frame .media-play:hover {
@@ -6169,8 +6171,308 @@ aside {
 .media-frame.media-extended > .media-box > .media-play svg {
   fill: #ffffff;
 }
-.media-frame.media-extended video::-webkit-media-controls-overlay-play-button {
+/* A video's own controls (video-controls.ts), the same in every browser, laid out as video sites
+   lay theirs out, in the theme's color, with square buttons, rails and labels and round knobs: a position bar across the player above a row
+   of buttons, over a shade that keeps them legible on any picture, above the picture and
+   everything extensions add. They fade in while the video is paused, the pointer moves over the
+   item or they hold the focus; hidden, they take no pointer events. Narrow tiles get smaller
+   buttons, then drop the time. */
+.media-controls {
+  --media-controls-row: 40px;
+  --media-controls-icon: 24px;
+  --media-controls-text: 13px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 0 12px;
+  color: #fff;
+  container-type: inline-size;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 250ms cubic-bezier(0, 0, 0.2, 1);
+}
+.media-controls::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(100% + 40px);
+  background: linear-gradient(rgb(0 0 0 / 0%), rgb(0 0 0 / 30%) 45%, rgb(0 0 0 / 65%));
+  pointer-events: none;
+}
+.media-controls.media-controls-shown {
+  opacity: 1;
+  pointer-events: auto;
+}
+.media-controls > * {
+  position: relative;
+}
+@container (max-width: 480px) {
+  .media-controls-row {
+    --media-controls-row: 32px;
+    --media-controls-icon: 20px;
+    --media-controls-text: 12px;
+  }
+}
+/* The position bar: a thin rail that thickens under the pointer, with what is loaded, where the
+   pointer is and what has played, a round handle and the time at the pointer above it. */
+.media-controls-progress {
+  height: 14px;
+  cursor: pointer;
+  touch-action: none;
+}
+.media-controls-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  height: 3px;
+  background: rgb(255 255 255 / 20%);
+  transform-origin: 50% 100%;
+  transition: transform 100ms cubic-bezier(0.4, 0, 1, 1);
+}
+.media-controls-progress:hover .media-controls-rail,
+.media-controls-scrubbing .media-controls-rail,
+.media-controls-progress:focus-visible .media-controls-rail {
+  transform: scaleY(1.67);
+}
+.media-controls-loaded,
+.media-controls-hovered,
+.media-controls-played,
+.media-controls-volume-level {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+.media-controls-loaded {
+  background: rgb(255 255 255 / 40%);
+}
+.media-controls-hovered {
+  background: rgb(255 255 255 / 50%);
+  opacity: 0;
+}
+.media-controls-pointing .media-controls-hovered {
+  opacity: 1;
+}
+.media-controls-played {
+  background: var(--cds-interactive-01);
+}
+.media-controls-handle,
+.media-controls-volume-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 50%;
+  transform: scale(0);
+  transition: transform 100ms cubic-bezier(0.4, 0, 1, 1);
+  pointer-events: none;
+}
+.media-controls-handle {
+  bottom: 1px;
+  background: var(--cds-interactive-01);
+}
+.media-controls-progress:hover .media-controls-handle,
+.media-controls-scrubbing .media-controls-handle,
+.media-controls-progress:focus-visible .media-controls-handle {
+  transform: scale(1);
+}
+.media-controls-preview {
+  position: absolute;
+  bottom: 18px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: rgb(28 28 28 / 90%);
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-out;
+}
+.media-controls-pointing .media-controls-preview {
+  opacity: 1;
+}
+.media-controls-row {
+  display: flex;
+  align-items: center;
+  height: var(--media-controls-row);
+  margin-bottom: 4px;
+}
+.media-controls-spacer {
+  flex: 1;
+}
+.media-controls-button {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--media-controls-row);
+  height: var(--media-controls-row);
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  opacity: 0.9;
+  cursor: pointer;
+  transition: opacity 100ms ease-out;
+}
+.media-controls-button:hover {
+  opacity: 1;
+}
+.media-controls-button svg {
+  width: var(--media-controls-icon);
+  height: var(--media-controls-icon);
+  fill: currentColor;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 50%));
+}
+.media-controls-button:focus-visible,
+.media-controls [role='slider']:focus-visible {
+  outline: 2px solid var(--cds-interactive-01);
+  outline-offset: -2px;
+}
+/* A button's name shows above it while the pointer rests on it. */
+.media-controls-button[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  padding: 5px 9px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: #fff;
+  background: rgb(28 28 28 / 90%);
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 100ms ease-out;
+}
+.media-controls-play[data-tooltip]::after {
+  left: 0;
+  transform: none;
+}
+.media-controls-full-screen[data-tooltip]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.media-controls-button[data-tooltip]:hover::after {
+  opacity: 1;
+  transition-delay: 300ms;
+}
+/* Sound, with its volume slider sliding out beside it under the pointer or the focus. */
+.media-controls-sound-group {
+  display: flex;
+  align-items: center;
+}
+.media-controls-volume {
+  position: relative;
+  width: 0;
+  height: var(--media-controls-row);
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+  transition:
+    width 200ms cubic-bezier(0.4, 0, 1, 1),
+    margin 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+.media-controls-sound-group:hover .media-controls-volume,
+.media-controls-sound-group:focus-within .media-controls-volume,
+.media-controls-volume.media-controls-adjusting {
+  width: 64px;
+  margin: 0 6px;
+}
+.media-controls-volume-rail {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  background: rgb(255 255 255 / 20%);
+}
+.media-controls-volume-level {
+  background: #fff;
+}
+.media-controls-volume-handle {
+  top: 50%;
+  margin-top: -6px;
+  background: #fff;
+  transform: none;
+}
+.media-controls-time {
+  flex: none;
+  padding: 0 8px;
+  font-size: var(--media-controls-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 0 2px rgb(0 0 0 / 50%);
+}
+@container (max-width: 240px) {
+  .media-controls-time {
+    display: none;
+  }
+}
+/* The browser's full screen shows the bare video, without what extensions draw. */
+.media-frame.media-extended .media-controls-full-screen {
   display: none;
+}
+/* Play or pause, flashed in a circle in the middle when a click on the picture or a key toggles
+   it. */
+.media-controls-bezel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(0 0 0 / 50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.media-controls-bezel svg {
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
+}
+.media-controls-bezel-on {
+  animation: media-controls-bezel 500ms linear forwards;
+}
+@keyframes media-controls-bezel {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .media-controls,
+  .media-controls-rail,
+  .media-controls-handle,
+  .media-controls-volume,
+  .media-controls-preview,
+  .media-controls-button,
+  .media-controls-button[data-tooltip]::after {
+    transition: none;
+  }
+  .media-controls-bezel-on {
+    animation: none;
+  }
 }
 /* A video that extensions draw on downloads as shown from a small round button in the frame's
    upper left corner, which shows while the pointer or focus is on the frame, and always on

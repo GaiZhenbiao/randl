@@ -471,8 +471,10 @@ try {
       }, (frame + 0.5) / 10);
       await expect(layer).toHaveAttribute('data-frame', String(frame));
     }
-    // Videos with extensions have no browser full-screen button.
-    assert.equal(await markedVideo.evaluate((el) => el.controlsList.contains('nofullscreen')), true);
+    // A video has the dashboard's controls in place of the browser's; with extensions they have
+    // no full-screen button, as the browser's full screen shows the bare video.
+    assert.equal(await markedVideo.evaluate((el) => el.controls), false);
+    await expect(marked.locator('.media-controls-full-screen').first()).toBeHidden();
     // Download as shown: the button composes the video with what the extension draws, in a
     // dialog that a viewer may cancel, and leaves the tile's player as it was.
     const markedFrame = marked.locator('.media-frame').first(),
@@ -832,14 +834,34 @@ try {
     });
     await expect(layer).toHaveAttribute('data-frame', '37');
     assert.equal(await markedVideo.evaluate((el) => el.style.objectPosition), '-100000px -100000px');
-    // The video itself, with its controls, takes pointer events in its control bar.
+    // An extension's surface over the whole item, as one that turns a view by dragging, leaves
+    // the video's controls on top and working: the pointer over the surface shows them.
+    const surface = await marked
+      .locator('.extension-layer')
+      .first()
+      .evaluateHandle((layer) => {
+        const cover = document.createElement('div');
+        cover.className = 'test-surface';
+        cover.style.cssText = 'position:absolute;inset:0;pointer-events:auto';
+        layer.append(cover);
+        return cover;
+      });
+    const soundButton = marked.locator('.media-controls-sound').first();
+    await marked.locator('.test-surface').first().hover();
+    await expect(soundButton).toBeVisible();
     assert.equal(
-      await markedVideo.evaluate((el) => {
-        const box = el.getBoundingClientRect();
-        return document.elementFromPoint(box.left + box.width / 2, box.bottom - 12) === el;
+      await soundButton.evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
       }),
       true,
+      'the sound button is on top of the surface',
     );
+    const mutedBefore = await markedVideo.evaluate((el) => el.muted);
+    await soundButton.click();
+    assert.equal(await markedVideo.evaluate((el) => el.muted), !mutedBefore);
+    await soundButton.click();
+    await surface.evaluate((cover) => cover.remove());
     const invertedPoint = await showsInverted();
     // Downloaded as shown, the composition shows the inverted picture too: the hidden media
     // draws nothing over the picture layer.
@@ -989,8 +1011,16 @@ try {
     auto.locator('video').evaluateAll((all) => all.filter((el) => !el.paused && el.muted).length);
   await expect.poll(playing).toBe(6);
   assert.ok((await auto.locator('video').count()) <= 6, 'at most six videos per panel');
-  // The browser's own controls carry the sound toggle; the panel adds none.
+  // Every video has the dashboard's controls in place of the browser's, which carry its sound.
   await expect(auto.locator('.media-unmute')).toHaveCount(0);
+  assert.ok(
+    await auto
+      .locator('video')
+      .evaluateAll((all) =>
+        all.every((el) => !el.controls && el.parentElement.querySelector(':scope > .media-controls')),
+      ),
+    'videos have the dashboard controls',
+  );
   assert.ok(
     await auto
       .locator('video')
@@ -1007,14 +1037,15 @@ try {
             .length,
         [playing, muted],
       );
-  // Turning a video's sound on, as its control does, gives it sound; the others keep playing muted.
+  // Turning a video's sound on with its sound button gives it sound; the others keep playing
+  // muted.
   await auto
     .locator('video')
     .first()
-    .evaluate((el) => {
-      el.dataset.mark = 'chosen';
-      el.muted = false;
-    });
+    .evaluate((el) => (el.dataset.mark = 'chosen'));
+  const chosenFrame = auto.locator('.media-frame:has(video[data-mark="chosen"])');
+  await chosenFrame.hover();
+  await chosenFrame.locator('.media-controls-sound').click();
   await expect.poll(() => count(null, false)).toBe(1);
   await expect.poll(playing).toBe(5);
   // Off screen, nothing plays: autoplay is released and the video the viewer took over is held.

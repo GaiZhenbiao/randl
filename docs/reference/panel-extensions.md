@@ -127,8 +127,8 @@ item:
 - `crop: [x, y, width, height]`, in the item's pixels (its `width` and `height`, else the
   picture's own), shows only that part of the picture
   in the content box, as when a video is an atlas of panels and one of them is the picture. The
-  host crops the media element itself with `object-view-box`, so a video's own controls stay
-  over what it shows and keep working; the item's aspect follows the crop. `geometry.crop` then
+  host crops the media element itself with `object-view-box`, so the video keeps its events,
+  playback and time; the item's aspect follows the crop. `geometry.crop` then
   holds it, and `picture` is the box the crop fills. Browsers without `object-view-box` show the
   whole picture, and `geometry.crop` stays null, so an extension can tell. The first extension
   that asks for a crop at an item gets it; `null` removes it.
@@ -145,8 +145,8 @@ item:
   `picture` layer instead, as a perspective view of a panorama, an undistorted lens or a false
   colour view. The host places the picture of the item's video, image or poster far outside its
   box (`object-position`), and clears the content's own background, such as an image's
-  checkerboard. The element stays with its events, playback and time, and a video's controls
-  and the play button show over the `picture` layer and keep working. `context.media` still
+  checkerboard. The element stays with its events, playback and time, and the video's controls
+  and play button show over the `picture` layer and keep working. `context.media` still
   draws the whole frame with `drawImage`, which ignores `object-position` and `object-view-box`.
   `geometry.pictureReplaced` is true while any extension at the item asks for it and the item
   has a picture to hide; the host's `panel` point never hides one. A crop still sets the item's
@@ -161,13 +161,16 @@ make it from every `update`.
 
 `element` and `picture` pass pointer events through, but an element an extension adds inside
 `element` with `pointer-events: auto` receives them, as a surface that turns a view by dragging.
-Such a surface leaves the media's controls reachable: for a video, the bottom band where the
-browser draws its control bar, the bottom 64 CSS pixels in Chromium, and the play button in the
-item's lower left corner before the video starts. The browser shows a playing video's controls
-only while the pointer is over the video itself, so they appear when it rests in that band, and
-the menu of the controls' overflow button reaches above it, under the surface. A surface takes
-wheel events only with a modifier or a trackpad pinch (`ctrlKey` on the wheel event), so the
-page keeps scrolling under the pointer.
+Such a surface may cover the whole item: a video has the dashboard's own controls (a position
+bar above a row of play or pause, sound and volume, the time and full screen, about 60 CSS
+pixels tall, less in small tiles) along the bottom of its box, above everything extensions add,
+in place of the browser's own, which every browser draws in places of its own that a page can
+neither find nor reach through a surface. The bar shows while the video is
+paused, while the pointer moves over the item, its surface included, or while the bar holds the
+focus, and fades out a few seconds after the pointer rests on a playing video; hidden, it takes
+no pointer events. Before the video starts, its play button is in the item's lower left corner,
+above the extensions' layers too. A surface takes wheel events only with a modifier or a
+trackpad pinch (`ctrlKey` on the wheel event), so the page keeps scrolling under the pointer.
 
 ### Theme and text
 
@@ -213,10 +216,9 @@ in every layout:
 - **Coverflow and Quick Look**: the current item's extensions are live (`use: 'stage'`). The
   neighbours, under 3D transforms, get instances with `use: 'peek'` at time 0, unless the
   manifest says `peek: false`.
-- **Videos**: the item's media time drives `time`. While extensions show over a video it has
-  no browser full-screen button (`controlsList="nofullscreen"`, which browsers without that
-  list ignore), because the browser's full screen shows the bare video element; the panel's
-  full screen and Quick Look show both.
+- **Videos**: the item's media time drives `time`. While extensions show over a video its
+  controls have no full-screen button, because the browser's full screen shows the bare video
+  element; the panel's full screen and Quick Look show both.
 - **Images**: `geometry.picture` follows the image's own size, letterboxed or, with the image
   panel's **Fill** option in the grid, covering the box and cropped; there is no `time`.
 
