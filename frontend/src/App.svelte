@@ -65,7 +65,7 @@
   import { parseRoute, pageURL } from './routes';
   import Login from './Login.svelte';
   import LanguagePicker from './LanguagePicker.svelte';
-    import FilterBuilder from './FilterBuilder.svelte';
+  import FilterBuilder from './FilterBuilder.svelte';
   import Filter from 'carbon-icons-svelte/lib/Filter.svelte';
   import PanelEditor from './PanelEditor.svelte';
   import Workspace from './Workspace.svelte';
@@ -513,11 +513,7 @@
   // Panel extensions (docs/reference/panel-extensions.md) find the extensions installed here.
   $effect(() => installedPlugins.set(plugins));
   $effect(() => {
-    if (
-      notice === 'runs.pin.limit' &&
-      sidebarView &&
-      (sidebarView.body.pinned || []).length < 20
-    )
+    if (notice === 'runs.pin.limit' && sidebarView && (sidebarView.body.pinned || []).length < 20)
       notice = '';
   });
   let themeChoice = $state(localStorage.getItem('randl.theme') || 'system');
@@ -608,7 +604,9 @@
     const through = view?.body.visibleThrough;
     if (!view || view.body.run || through === undefined || view.project !== project) return;
     const visible = new Set(view.body.visible),
-      added = projectRuns.filter((run) => run.created > through && !visible.has(run.id)).map((run) => run.id),
+      added = projectRuns
+        .filter((run) => run.created > through && !visible.has(run.id))
+        .map((run) => run.id),
       room = selectionLimits.maxSelectedRuns - view.body.visible.length;
     if (!added.length || room <= 0) return;
     view.body.visible = [...view.body.visible, ...added.slice(0, room)];
@@ -642,8 +640,9 @@
     const loaded: { id: string; values: Record<string, unknown> }[] = [];
     for (let offset = 0; offset < ids.length; offset += 10000)
       loaded.push(
-        ...(await api('/api/run-values', { runs: ids.slice(offset, offset + 10000), fields: columns }))
-          .runs,
+        ...(
+          await api('/api/run-values', { runs: ids.slice(offset, offset + 10000), fields: columns })
+        ).runs,
       );
     runValues = {
       ...runValues,
@@ -927,10 +926,8 @@
   }
   function saveFailure(error: unknown, snapshot: View): Message {
     if (!(error instanceof ApiError)) return 'views.errors.offline';
-    if (error.code === 'VIEW_CONFLICT')
-      return 'views.errors.changedElsewhere';
-    if (error.code === 'VIEW_DELETED')
-      return 'views.errors.deletedSaveNew';
+    if (error.code === 'VIEW_CONFLICT') return 'views.errors.changedElsewhere';
+    if (error.code === 'VIEW_DELETED') return 'views.errors.deletedSaveNew';
     if (error.code === 'VISIBLE_RUN_LIMIT' || error.code === 'SOLO_RUN_LIMIT') {
       const field = error.code === 'VISIBLE_RUN_LIMIT' ? 'visible' : 'solo';
       return limitMessage(field, 0, snapshot.body[field].length);
@@ -1096,7 +1093,9 @@
       const failure = document.getElementById('save-failure');
       if (failure?.contains(document.activeElement)) return;
       if (failure)
-        return (failure.querySelector<HTMLElement>('.save-failure-actions button') || failure).focus();
+        return (
+          failure.querySelector<HTMLElement>('.save-failure-actions button') || failure
+        ).focus();
       if (document.activeElement && document.activeElement !== document.body) return;
       if (!inDrawer && document.querySelector('.view-controls')) return focusViewControls();
       const runList = document.getElementById('run-list');
@@ -1165,7 +1164,11 @@
   }
   /** A failed target that never reached the server has no saved copy to reload. */
   function neverSaved(target: View | null) {
-    if (target && pendingDiscard && (promotedViews.get(target.id) || target.id) === pendingDiscard.id)
+    if (
+      target &&
+      pendingDiscard &&
+      (promotedViews.get(target.id) || target.id) === pendingDiscard.id
+    )
       return true;
     return !!target && !(versions.get(promotedViews.get(target.id) || target.id) || target.version);
   }
@@ -1190,9 +1193,7 @@
         viewDeleted = true;
         retrySave = false;
         saveError = 'views.errors.deletedSaveNew';
-      } else
-        saveError =
-          'views.errors.reloadFailed';
+      } else saveError = 'views.errors.reloadFailed';
       settleFailureFocus();
       return;
     }
@@ -1217,8 +1218,7 @@
           pendingDiscard = null;
           conflicted = true;
           retrySave = false;
-          saveError =
-            'views.errors.changedElsewhere';
+          saveError = 'views.errors.changedElsewhere';
           settleFailureFocus();
           return;
         }
@@ -1609,7 +1609,15 @@
     const events = new EventSource('/api/events');
     // A hidden tab keeps the latest state of each changed run and applies them together when
     // it is shown again, so live runs cost a background tab only their messages.
-    let held: { runs: Map<string, Run>; removed: Set<string>; workspace: boolean } | null = null;
+    // A reconnect while hidden is held too: the snapshot it asks for follows the held changes.
+    let held: {
+      runs: Map<string, Run>;
+      removed: Set<string>;
+      workspace: boolean;
+      resync: boolean;
+    } | null = null;
+    const hold = () =>
+      (held ??= { runs: new Map(), removed: new Set(), workspace: false, resync: false });
     // Merges changed and removed runs into the list; returns how many runs are new to it.
     const merge = (changed: Run[], removed: string[]) => {
       const changes = new Map<string, Run>(changed.map((r: Run) => [r.id, r]));
@@ -1623,12 +1631,10 @@
         .concat([...changes.values()]);
       return changes.size;
     };
-    // On reconnect, held changes join the list as a visible tab's would have, and the
-    // snapshot that follows replaces it.
+    // On reconnect, a visible tab takes a new snapshot; a hidden one takes it when shown.
     const reload = () => {
-      if (held) merge([...held.runs.values()], [...held.removed]);
-      held = null;
-      void refresh();
+      hold().resync = true;
+      shown();
     };
     events.addEventListener('ready', reload);
     events.addEventListener('reset', reload);
@@ -1653,16 +1659,16 @@
     events.onmessage = (event) => {
       const update = JSON.parse(event.data);
       if (!document.hidden && !held) return apply(update.runs, update.removed, update.workspace);
-      held ??= { runs: new Map(), removed: new Set(), workspace: false };
+      hold();
       for (const id of update.removed as string[]) {
-        held.runs.delete(id);
-        held.removed.add(id);
+        held!.runs.delete(id);
+        held!.removed.add(id);
       }
       for (const run of update.runs as Run[]) {
-        held.runs.set(run.id, run);
-        held.removed.delete(run.id);
+        held!.runs.set(run.id, run);
+        held!.removed.delete(run.id);
       }
-      held.workspace ||= update.workspace;
+      held!.workspace ||= update.workspace;
       shown();
     };
     const shown = () => {
@@ -1676,6 +1682,8 @@
         [...pending.removed],
         pending.workspace,
       );
+      // After a reconnect the snapshot replaces the list, so it is newer than any held change.
+      if (pending.resync) void refresh();
     };
     document.addEventListener('visibilitychange', shown);
     return () => {
@@ -1774,7 +1782,10 @@
     }
     // The choice covers every run known now; runs created later start visible.
     if (!view.body.run)
-      view.body.visibleThrough = projectRuns.reduce((latest, run) => Math.max(latest, run.created), 0);
+      view.body.visibleThrough = projectRuns.reduce(
+        (latest, run) => Math.max(latest, run.created),
+        0,
+      );
     view.body.visible = visible;
     view.body.solo = solo;
     save(true, view, feedback);
@@ -1789,7 +1800,10 @@
   const railPages = new Set(['lineage', 'studies', 'knowledge', 'plans']);
   let pageRail = $state<HTMLDivElement>();
   async function compareInWorkspace(ids: string[]) {
-    if (!view || !selection(view.body.visible, ids, message('lineage.compare.done', { count: ids.length })))
+    if (
+      !view ||
+      !selection(view.body.visible, ids, message('lineage.compare.done', { count: ids.length }))
+    )
       return;
     await navigate('workspace');
   }
@@ -1838,7 +1852,11 @@
           ? { ...definitions[metric], hidden: definitions[metric].hidden && definition.hidden }
           : definition;
     }
-    return { metrics: [...new Set(parts.flatMap((part) => part.metrics))].sort(), kinds, definitions };
+    return {
+      metrics: [...new Set(parts.flatMap((part) => part.metrics))].sort(),
+      kinds,
+      definitions,
+    };
   }
   function loadCatalog(ids: string[]) {
     ids = [...ids].sort();
@@ -2080,14 +2098,19 @@
     const list = document.getElementById('run-list');
     if (!list) return;
     const name = () =>
-      list.querySelector<HTMLElement>('[data-run-id="' + CSS.escape(id) + '"] [data-control="name"]');
+      list.querySelector<HTMLElement>(
+        '[data-run-id="' + CSS.escape(id) + '"] [data-control="name"]',
+      );
     const target = filtered.findIndex((run) => run.id === id);
     // The list mounts only nearby rows: scroll toward the run until its row exists.
     for (let attempt = 0; target >= 0 && !name() && attempt < 4; attempt++) {
       const first = list.querySelector<HTMLElement>('[data-run-id]');
       const index = first ? filtered.findIndex((run) => run.id === first.dataset.runId) : 0;
-      const offset = first ? first.getBoundingClientRect().top - list.getBoundingClientRect().top : 0;
-      list.scrollTop += offset + (target - index) * (first?.offsetHeight || 36) - list.clientHeight / 2;
+      const offset = first
+        ? first.getBoundingClientRect().top - list.getBoundingClientRect().top
+        : 0;
+      list.scrollTop +=
+        offset + (target - index) * (first?.offsetHeight || 36) - list.clientHeight / 2;
       await nextFrame();
       await nextFrame();
     }
@@ -2187,9 +2210,7 @@
       const run = runs.find((r) => r.id === target.run);
       if (
         run &&
-        ['metrics', 'overview', 'config', 'logs', 'files', 'artifacts'].includes(
-          target.runTab!,
-        )
+        ['metrics', 'overview', 'config', 'logs', 'files', 'artifacts'].includes(target.runTab!)
       )
         await details(run, false, target.runTab);
       else missing(target.project, 'runs.errors.notFound');
@@ -2273,7 +2294,9 @@
       await tool('project_update', { id: item.id, archived });
       await refresh(false, false);
       lastDeleted = [];
-      runFeedback = message(archived ? 'projects.archived' : 'projects.restored', { name: item.name });
+      runFeedback = message(archived ? 'projects.archived' : 'projects.restored', {
+        name: item.name,
+      });
       feedbackUndo = () => archiveProject(item, !archived);
     } catch (error) {
       notice = apiMessage(error);
@@ -2620,15 +2643,9 @@
      While the save-failure notice shows, it says the same. -->
 {#snippet saveStatus()}
   {@const failed = dirty && saving === 'views.saveStatus.notSaved'}
-  <span
-    class="save-status"
-    class:has-notice={failed}
-    hidden={barStage >= 2}
-    aria-hidden="true">{$t(saving)}</span
-  ><span
-    class="bx--visually-hidden"
-    aria-live="polite">{failed ? '' : $t(saving)}</span
-  >
+  <span class="save-status" class:has-notice={failed} hidden={barStage >= 2} aria-hidden="true"
+    >{$t(saving)}</span
+  ><span class="bx--visually-hidden" aria-live="polite">{failed ? '' : $t(saving)}</span>
 {/snippet}
 <!-- The page's title and controls: one row in the header at every width. -->
 {#snippet pageLead()}{#if page === 'workspace' || page === 'run'}{@render runsToggle()}{/if}{/snippet}
@@ -2646,7 +2663,10 @@
       />{/if}
     <!-- The workspace's view picker names the page. -->
     <h1 class:bx--visually-hidden={page === 'workspace'}>
-      {#if currentRun?.display_name}<RunName id={currentRun.id} name={currentRun.display_name} />{:else}{(page === 'workspace'
+      {#if currentRun?.display_name}<RunName
+          id={currentRun.id}
+          name={currentRun.display_name}
+        />{:else}{page === 'workspace'
           ? $t('nav.workspace')
           : page === 'overview'
             ? project
@@ -2657,8 +2677,8 @@
               : page === 'app-settings'
                 ? $t('app.settings.title')
                 : page === 'not-found'
-                ? $t(routeError || 'app.errors.pageNotFound')
-                : $t(pages.find((p) => p.id === page)?.name))}{/if}
+                  ? $t(routeError || 'app.errors.pageNotFound')
+                  : $t(pages.find((p) => p.id === page)?.name)}{/if}
     </h1>
     {#if page === 'run' && currentRun && barStage < 3}<RunStateTag run={currentRun} />{/if}
   </div>
@@ -2706,7 +2726,10 @@
           encodeURIComponent(currentRun.id)}{@const lineageLabel = $t(
           'runs.actions.showInLineage',
         )}{@const showLineage = (event: MouseEvent) =>
-          interceptLink(event, () => void openLineage([currentRun!.id]))}{#if !iconRunActions}<Button
+          interceptLink(
+            event,
+            () => void openLineage([currentRun!.id]),
+          )}{#if !iconRunActions}<Button
             class="run-lineage"
             kind="ghost"
             size="small"
@@ -2761,17 +2784,17 @@
     >
       <svelte:fragment slot="actions"
         >{#if !retrying}<div class="save-failure-actions">
-          {#if neverSaved(failedView || view)}<NotificationActionButton on:click={discardDraft}
-              >{$t('views.unsaved.discard')}</NotificationActionButton
-            >{:else if viewDeleted}<NotificationActionButton on:click={discardDeletedView}
-              >{$t('views.unsaved.discard')}</NotificationActionButton
-            >{:else}<NotificationActionButton on:click={reloadSaved}
-              >{$t('views.unsaved.reload')}</NotificationActionButton
-            >{/if}{#if conflicted}<NotificationActionButton on:click={recoverView}
-              >{$t('views.unsaved.saveAsNew')}</NotificationActionButton
-            >{:else if retrySave}<NotificationActionButton on:click={retryFailedSave}
-              >{$t('common.action.retry')}</NotificationActionButton
-            >{/if}
+            {#if neverSaved(failedView || view)}<NotificationActionButton on:click={discardDraft}
+                >{$t('views.unsaved.discard')}</NotificationActionButton
+              >{:else if viewDeleted}<NotificationActionButton on:click={discardDeletedView}
+                >{$t('views.unsaved.discard')}</NotificationActionButton
+              >{:else}<NotificationActionButton on:click={reloadSaved}
+                >{$t('views.unsaved.reload')}</NotificationActionButton
+              >{/if}{#if conflicted}<NotificationActionButton on:click={recoverView}
+                >{$t('views.unsaved.saveAsNew')}</NotificationActionButton
+              >{:else if retrySave}<NotificationActionButton on:click={retryFailedSave}
+                >{$t('common.action.retry')}</NotificationActionButton
+              >{/if}
           </div>{/if}</svelte:fragment
       >
     </InlineNotification>{/if}
@@ -2837,7 +2860,9 @@
       <Tabs autoWidth bind:selected={settingsTab}>
         <Tab label={$t('app.settings.tabs.general')} /><Tab
           label={$t('app.settings.tabs.plugins')}
-        /><Tab label={$t('app.settings.tabs.storage')} /><Tab label={$t('app.settings.tabs.hosts')} />
+        /><Tab label={$t('app.settings.tabs.storage')} /><Tab
+          label={$t('app.settings.tabs.hosts')}
+        />
         <svelte:fragment slot="content">
           <TabContent
             ><div class="form-stack">
@@ -2876,7 +2901,9 @@
           <TabContent
             >{#if settingsTab === 1}{@render pluginSettingsContent()}{/if}</TabContent
           >
-          <TabContent>{#if settingsTab === 2}<StorageSettings />{/if}</TabContent>
+          <TabContent
+            >{#if settingsTab === 2}<StorageSettings />{/if}</TabContent
+          >
           <TabContent
             >{#if settingsTab === 3}<HostsSettings
                 projects={projects.map((item) => item.id)}
@@ -2944,7 +2971,8 @@
               isSelected={!!project &&
                 (page === item.id || (page === 'run' && item.id === 'workspace'))}
               on:click={(event) => followNavigation(event, () => openProjectPage(item.id))}
-            />{/each}{/if}<SideNavDivider /><li class="bx--side-nav__item">
+            />{/each}{/if}<SideNavDivider />
+        <li class="bx--side-nav__item">
           <button
             type="button"
             class="bx--side-nav__link"
@@ -2957,7 +2985,7 @@
             ></button
           >
         </li>
-<SideNavLink
+        <SideNavLink
           href="/?page=app-settings"
           id="app-settings"
           icon={SettingsAdjust}
@@ -3013,14 +3041,16 @@
         {#if page === 'workspace' || page === 'run'}
           <div class="runs-heading">
             <h2 tabindex="-1">{$t('runs.list.title')}<span>{$number(filtered.length)}</span></h2>
-            <span
-              class="heading-control"
+            <span class="heading-control"
               ><Button
                 kind="ghost"
                 size="small"
                 icon={Filter}
                 hideTooltip
-                title={$t(sidebarFilterCount ? 'runs.filter.buttonWithCount' : 'runs.filter.button', { count: sidebarFilterCount })}
+                title={$t(
+                  sidebarFilterCount ? 'runs.filter.buttonWithCount' : 'runs.filter.button',
+                  { count: sidebarFilterCount },
+                )}
                 iconDescription={$t('runs.filter.button')}
                 tooltipAlignment="end"
                 on:click={(event) => {
@@ -3036,7 +3066,9 @@
                 size="small"
                 icon={GroupObjects}
                 hideTooltip
-                title={groupBy ? $t('runs.group.buttonWithField', { field: fieldLabel(groupBy, $t) }) : $t('runs.group.button')}
+                title={groupBy
+                  ? $t('runs.group.buttonWithField', { field: fieldLabel(groupBy, $t) })
+                  : $t('runs.group.button')}
                 iconDescription={$t('runs.group.button')}
                 tooltipAlignment="end"
                 on:click={(event) => openRunControl('group', event)}
@@ -3047,13 +3079,17 @@
                 size="small"
                 icon={sort.startsWith('-') ? SortDescending : SortAscending}
                 hideTooltip
-                title={$t(sort.startsWith('-') ? 'runs.sort.buttonDescending' : 'runs.sort.buttonAscending', {
-                  field: fieldLabel(sort.replace(/^-/, ''), $t),
-                })}
+                title={$t(
+                  sort.startsWith('-') ? 'runs.sort.buttonDescending' : 'runs.sort.buttonAscending',
+                  {
+                    field: fieldLabel(sort.replace(/^-/, ''), $t),
+                  },
+                )}
                 iconDescription={$t('runs.sort.button')}
                 tooltipAlignment="end"
                 on:click={(event) => openRunControl('sort', event)}
-              />{#if sort !== '-created'}<span class="control-dot" aria-hidden="true"></span>{/if}</span
+              />{#if sort !== '-created'}<span class="control-dot" aria-hidden="true"
+                ></span>{/if}</span
             >{#if width <= 760}<Button
                 kind="ghost"
                 size="small"
@@ -3110,7 +3146,9 @@
                     void tick().then(() => document.getElementById('run-list')?.focus());
                   }}><Close size={16} /></button
                 >{:else}<span class="solo-spacer"></span>{/if}{/if}
-            <span class="color-spacer"></span><span class="name-heading">{$t('runs.list.nameColumn')}</span>
+            <span class="color-spacer"></span><span class="name-heading"
+              >{$t('runs.list.nameColumn')}</span
+            >
           </div>
           {#if !filtered.length}<div class="runs-empty">
               <p>{$t(projectRuns.length ? 'runs.empty.noMatches' : 'runs.empty.none')}</p>
@@ -3150,23 +3188,30 @@
             onchange={selection}
             ondetails={details}
           />
-          {#if page === 'workspace' || filtered.length !== projectRuns.length}<div class="side-footer">
-            {#if page === 'workspace'}<span
-                >{#if hiddenByFilter > 0}{$t(
-                    view?.body.solo.length
-                      ? 'runs.list.summary.soloedHidden'
-                      : 'runs.list.summary.visibleHidden',
-                    { count: selected.length, hidden: hiddenByFilter },
-                  )}{:else}{$t(view?.body.solo.length ? 'runs.list.summary.soloed' : 'runs.list.summary.visible', {
-                    count: selected.length,
-                  })}{/if}</span
-              >{/if}{#if filtered.length !== projectRuns.length}<span
-                >{$t('runs.list.summary.shownOfTotal', {
-                  shown: filtered.length,
-                  total: projectRuns.length,
-                })}</span
-              >{/if}
-          </div>{/if}
+          {#if page === 'workspace' || filtered.length !== projectRuns.length}<div
+              class="side-footer"
+            >
+              {#if page === 'workspace'}<span
+                  >{#if hiddenByFilter > 0}{$t(
+                      view?.body.solo.length
+                        ? 'runs.list.summary.soloedHidden'
+                        : 'runs.list.summary.visibleHidden',
+                      { count: selected.length, hidden: hiddenByFilter },
+                    )}{:else}{$t(
+                      view?.body.solo.length
+                        ? 'runs.list.summary.soloed'
+                        : 'runs.list.summary.visible',
+                      {
+                        count: selected.length,
+                      },
+                    )}{/if}</span
+                >{/if}{#if filtered.length !== projectRuns.length}<span
+                  >{$t('runs.list.summary.shownOfTotal', {
+                    shown: filtered.length,
+                    total: projectRuns.length,
+                  })}</span
+                >{/if}
+            </div>{/if}
         {/if}
         {#if width > 760}<SidebarResize
             id="runs"
@@ -3322,7 +3367,7 @@
           onCompare={compareInWorkspace}
           onPage={(next, params) => void openPage(next, params)}
           rail={pageRail}
-            narrow={width <= 760}
+          narrow={width <= 760}
         />{:else if page === 'studies' && project}{#key project}<StudiesPage
             {project}
             runs={projectRuns}
@@ -3353,9 +3398,9 @@
             {dark}
             onRun={(run) => details(run)}
             onPage={(next, params) => void openPage(next, params)}
-          />{/key}{:else if page === 'server' && !project}<div class="project-page-content"><ServerOverview {dark} /></div>{:else if page === 'app-settings' && !project}<div
-          class="project-page-content"
-        >
+          />{/key}{:else if page === 'server' && !project}<div class="project-page-content">
+          <ServerOverview {dark} />
+        </div>{:else if page === 'app-settings' && !project}<div class="project-page-content">
           {@render appSettingsPage()}
         </div>{:else}<ProjectPages
           revision={workspaceRevision}
@@ -3396,8 +3441,7 @@
       onClose={() => (runControl = '')}
       >{#if runControl === 'group'}<Choice
           selectionClearedText={$t('common.combobox.selectionCleared')}
-          filterResultsText={(count) =>
-            resultCount(count, $t)}
+          filterResultsText={(count) => resultCount(count, $t)}
           on:keydown={(event) => {
             if (
               event.key === 'Escape' &&
@@ -3408,7 +3452,8 @@
           shouldFilterItem={filterChoice}
           portalMenu
           wrapOptions
-          translateWithId={(id) => $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+          translateWithId={(id) =>
+            $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
           translateWithIdSelection={() => $t('common.combobox.clear')}
           labelText={$t('runs.group.field')}
           items={[
@@ -3431,8 +3476,7 @@
           }}
         />{:else}<Choice
           selectionClearedText={$t('common.combobox.selectionCleared')}
-          filterResultsText={(count) =>
-            resultCount(count, $t)}
+          filterResultsText={(count) => resultCount(count, $t)}
           on:keydown={(event) => {
             if (
               event.key === 'Escape' &&
@@ -3443,7 +3487,8 @@
           shouldFilterItem={filterChoice}
           portalMenu
           wrapOptions
-          translateWithId={(id) => $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+          translateWithId={(id) =>
+            $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
           translateWithIdSelection={() => $t('common.combobox.clear')}
           labelText={$t('runs.sort.field')}
           items={fields.map((id) => ({ id, text: fieldLabel(id, $t) }))}
@@ -3484,7 +3529,10 @@
           void saveRunAction();
         }}
       >
-        <TextInput labelText={$t('runs.fields.displayName')} bind:value={runName} />{#if runActionError}<InlineNotification
+        <TextInput
+          labelText={$t('runs.fields.displayName')}
+          bind:value={runName}
+        />{#if runActionError}<InlineNotification
             kind="error"
             title={$t(runActionError)}
             closeButtonDescription={$t('common.notification.close')}
@@ -3498,12 +3546,10 @@
             }}
           />{/if}
         <div class="popover-footer">
-          <Button kind="ghost" size="small" on:click={() => (runAction = '')}>{$t('common.action.cancel')}</Button
-          ><Button
-            kind="primary"
-            size="small"
-            disabled={runBusy}
-            type="submit">{$t('runs.rename.save')}</Button
+          <Button kind="ghost" size="small" on:click={() => (runAction = '')}
+            >{$t('common.action.cancel')}</Button
+          ><Button kind="primary" size="small" disabled={runBusy} type="submit"
+            >{$t('runs.rename.save')}</Button
           >
         </div>
       </form></ContextPopover
@@ -3644,9 +3690,7 @@
             <strong>{pluginName(p, $t)}</strong><span
               >{p.version}{p.builtin ? ' · ' + $t('plugins.builtIn') : ''}{p.kind === 'extension'
                 ? ' · ' + $t('plugins.extension')
-                : ''} · {$t(
-                p.enabled ? 'plugins.status.enabled' : 'plugins.status.disabled',
-              )}</span
+                : ''} · {$t(p.enabled ? 'plugins.status.enabled' : 'plugins.status.disabled')}</span
             >
           </div>
           <div class="plugin-actions">
@@ -3665,7 +3709,8 @@
                 kind="ghost"
                 size="small"
                 disabled={pluginBusy}
-                on:click={() => managePlugin('remove', p.id)}>{$t('plugins.actions.uninstall')}</Button
+                on:click={() => managePlugin('remove', p.id)}
+                >{$t('plugins.actions.uninstall')}</Button
               >
             {/if}
           </div>
@@ -3687,8 +3732,7 @@
     ><div class="form-stack">
       <Choice
         selectionClearedText={$t('common.combobox.selectionCleared')}
-        filterResultsText={(count) =>
-          resultCount(count, $t)}
+        filterResultsText={(count) => resultCount(count, $t)}
         on:keydown={(event) => {
           if (
             event.key === 'Escape' &&
@@ -3699,7 +3743,8 @@
         shouldFilterItem={filterChoice}
         portalMenu
         wrapOptions
-        translateWithId={(id) => $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
+        translateWithId={(id) =>
+          $t(id === 'open' ? 'common.combobox.open' : 'common.combobox.close')}
         translateWithIdSelection={() => $t('common.combobox.clear')}
         labelText={$t('projects.create.namespace')}
         items={[...new Set(['local', ...projects.map((p) => p.id.split('/')[0])])].map((id) => ({
@@ -3711,7 +3756,8 @@
         bind:selectedId={projectOwnerItem}
         on:input={(event) => {
           // Typing a custom namespace replaces an earlier menu choice.
-          if ((event.target as HTMLInputElement).value !== projectOwnerItem) projectOwnerItem = undefined;
+          if ((event.target as HTMLInputElement).value !== projectOwnerItem)
+            projectOwnerItem = undefined;
         }}
         on:select={(event) => (projectOwner = String(event.detail.selectedId || projectOwner))}
       />
@@ -3756,7 +3802,8 @@
         : $t('runs.stop.bodyMultiple', {
             count: stopTargets.length,
           })}
-    </p>{#if stopError}<InlineNotification
+    </p>
+    {#if stopError}<InlineNotification
         kind="error"
         lowContrast
         hideCloseButton
@@ -3818,7 +3865,9 @@
       <TextInput
         labelText={$t('views.dialog.name')}
         bind:value={viewName}
-      />{#if viewMode === 'create'}<Select labelText={$t('views.dialog.startWith')} bind:selected={viewStart}
+      />{#if viewMode === 'create'}<Select
+          labelText={$t('views.dialog.startWith')}
+          bind:selected={viewStart}
           ><SelectItem value="current" text={$t('views.dialog.startCurrent')} /><SelectItem
             value="empty"
             text={$t('views.dialog.startEmpty')}
